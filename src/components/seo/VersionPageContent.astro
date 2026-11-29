@@ -41,12 +41,12 @@ const currentHref = getVersionPageHref(lang, spec);
 	]}
 >
 	<div class="top-controls">
-		<LangToggle client:load />
+		<LangToggle initialLang={lang} client:load />
 		<ThemeToggle client:load />
 	</div>
 
 	<main class="container">
-		<nav class="breadcrumb-nav animate-fade-up" aria-label="Breadcrumb">
+		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={homeHref} data-astro-prefetch="tap">{copy.breadcrumbHome}</a>
 			<span class="sep">/</span>
 			<a href={hubHref} data-astro-prefetch="tap">{copy.breadcrumbConvert}</a>
@@ -54,24 +54,22 @@ const currentHref = getVersionPageHref(lang, spec);
 			<span aria-current="page">{copy.breadcrumbCurrent}</span>
 		</nav>
 
-		<header class="animate-fade-up stagger-1">
+		<header>
 			<div class="brand-name">{t.heading}</div>
 			<h1>{copy.h1}</h1>
 			<p class="description">{copy.lead}</p>
 		</header>
 
-		<div class="animate-fade-up stagger-2">
-			<Converter
-				client:load
-				t={t}
-				lang={lang}
-				initialDirection={spec.direction}
-				initialJavaVersion={spec.javaVersionId}
-				initialBedrockVersion={spec.bedrockVersionId}
-			/>
-		</div>
+		<Converter
+			client:load
+			t={t}
+			lang={lang}
+			initialDirection={spec.direction}
+			initialJavaVersion={spec.javaVersionId}
+			initialBedrockVersion={spec.bedrockVersionId}
+		/>
 
-		<div class="flat-details animate-fade-up stagger-3">
+		<div class="flat-details">
 			<!-- Version Notes (Clean & Minimal) -->
 			<section class="flat-section" aria-labelledby="notes-heading">
 				<h2 id="notes-heading" class="flat-section-title">{copy.notesHeading}</h2>
@@ -129,9 +127,7 @@ const currentHref = getVersionPageHref(lang, spec);
 			</nav>
 		</div>
 
-		<div class="animate-fade-up stagger-4">
-			<Footer t={t} lang={lang} />
-		</div>
+		<Footer t={t} lang={lang} />
 	</main>
 </Layout>
 
@@ -204,85 +200,6 @@ const currentHref = getVersionPageHref(lang, spec);
 		margin: 0;
 	}
 
-	.flat-subdesc {
-		font-size: 12.5px;
-		color: var(--color-text-muted);
-		margin-top: 2px;
-	}
-
-	.specs-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: 14px 20px;
-	}
-
-	.spec-item {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: 0;
-		background: transparent;
-		border: none;
-	}
-
-	.spec-label {
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--color-text-muted);
-	}
-
-	.spec-value {
-		font-size: 16px;
-		font-weight: 700;
-		color: var(--color-text);
-	}
-
-	.spec-sub {
-		font-size: 12px;
-		color: var(--color-text-muted);
-		font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-	}
-
-	.mapping-block {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		padding-top: 4px;
-	}
-
-	.mapping-stats {
-		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: 12px 20px;
-	}
-
-	@media (min-width: 540px) {
-		.mapping-stats {
-			grid-template-columns: repeat(4, 1fr);
-		}
-	}
-
-	.stat-item {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		padding: 0;
-		background: transparent;
-		border: none;
-	}
-
-	.stat-num {
-		font-size: 16px;
-		font-weight: 700;
-		color: var(--color-text);
-	}
-
-	.stat-label {
-		font-size: 12px;
-		color: var(--color-text-muted);
-		font-weight: 500;
-	}
-
 	.notes-grid {
 		display: flex;
 		flex-direction: column;
@@ -313,7 +230,7 @@ const currentHref = getVersionPageHref(lang, spec);
 	@media (min-width: 540px) {
 		.related-grid {
 			grid-template-columns: repeat(2, 1fr);
-			gap: 4px 12px;
+			gap: 4px 28px;
 		}
 	}
 
@@ -321,6 +238,7 @@ const currentHref = getVersionPageHref(lang, spec);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		min-height: 44px;
 		padding: 8px 10px;
 		margin: 0 -10px;
 		border-radius: var(--radius-sm);
@@ -349,7 +267,9 @@ const currentHref = getVersionPageHref(lang, spec);
 	}
 
 	.flat-inline-link {
-		display: inline-block;
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 		padding: 6px 10px;
 		margin-left: -10px;
 		border-radius: var(--radius-sm);

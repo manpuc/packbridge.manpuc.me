@@ -89,7 +89,7 @@ export function InAppBrowserNotice({ t }: { t: Translation }) {
           border-radius: var(--radius-md);
           box-shadow: var(--shadow-md);
           color: var(--color-text);
-          animation: inAppNoticeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+          animation: inAppNoticeIn 0.3s var(--spring-smooth) both;
         }
         /* 言語提案バナー（画面下）が表示されている間は、その上に積む */
         body:has(.lang-suggestion-toast) .in-app-notice {

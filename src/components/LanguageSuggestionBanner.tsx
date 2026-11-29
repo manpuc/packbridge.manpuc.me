@@ -137,7 +137,7 @@ export default function LanguageSuggestionBanner() {
           left: 50%;
           transform: translateX(-50%);
           z-index: 9999;
-          animation: slideUpFade 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          animation: slideUpFade 0.25s var(--spring-smooth) forwards;
           max-width: calc(100vw - 32px);
           width: max-content;
         }
@@ -212,7 +212,9 @@ export default function LanguageSuggestionBanner() {
           background: transparent;
           color: var(--color-text-muted);
           cursor: pointer;
-          padding: 4px;
+          width: 44px;
+          height: 44px;
+          padding: 0;
           border-radius: 50%;
           display: flex;
           align-items: center;

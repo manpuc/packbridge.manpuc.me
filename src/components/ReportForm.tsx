@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, MotionConfig } from 'framer-motion';
 import { ChevronDown, Copy, Check, ExternalLink, Lock, Send, AlertTriangle, ArrowLeft, Download } from 'lucide-react';
 import type { Language } from '@/lib/i18n';
 import { getReportStrings, LAST_CONVERSION_KEY, APP_VERSION } from '@/lib/i18n/report';
@@ -23,7 +23,7 @@ type Kind = 'conversion' | 'ui' | 'other';
 type AutoKey = 'direction' | 'file' | 'log' | 'env' | 'version';
 type SentMode = 'formspree' | 'github' | null;
 
-const spring = { type: 'spring', stiffness: 300, damping: 30 } as const;
+const spring = { type: 'spring', stiffness: 400, damping: 30 } as const;
 
 export default function ReportForm({ lang, backToHome }: { lang: Language; backToHome: string }) {
   const s = getReportStrings(lang);
@@ -226,75 +226,79 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
 
   if (sentMode === 'formspree') {
     return (
-      <motion.section
-        key="sent-formspree"
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={spring}
-        className="card report-sent"
-        aria-live="polite"
-        style={{ textAlign: 'center', padding: '32px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}
-      >
-        <div
-          className="report-sent-icon"
-          style={{
-            width: '48px',
-            height: '48px',
-            borderRadius: '50%',
-            backgroundColor: 'var(--color-success)',
-            color: 'white',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
+      <MotionConfig reducedMotion="user">
+        <motion.section
+          key="sent-formspree"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={spring}
+          className="card report-sent"
+          aria-live="polite"
+          style={{ textAlign: 'center', padding: '32px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}
         >
-          <Check size={28} />
-        </div>
-        <h2 style={{ fontSize: '22px', fontWeight: 700 }}>{s.sentDirectTitle}</h2>
-        <p style={{ color: 'var(--color-text-muted)', maxWidth: '440px', lineHeight: 1.6 }}>{s.sentDirectBody}</p>
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setSentMode(null);
-              setSummary('');
-              setExpected('');
-              setSteps('');
+          <div
+            className="report-sent-icon"
+            style={{
+              width: '48px',
+              height: '48px',
+              borderRadius: '50%',
+              backgroundColor: 'var(--color-success)',
+              color: 'white',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
-            {s.again}
-          </button>
-          <a href={homeHref} className="btn-link primary">
-            <ArrowLeft size={16} />
-            {backToHome}
-          </a>
-        </div>
-      </motion.section>
+            <Check size={28} />
+          </div>
+          <h2 style={{ fontSize: '22px', fontWeight: 700 }}>{s.sentDirectTitle}</h2>
+          <p style={{ color: 'var(--color-text-muted)', maxWidth: '440px', lineHeight: 1.6 }}>{s.sentDirectBody}</p>
+          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setSentMode(null);
+                setSummary('');
+                setExpected('');
+                setSteps('');
+              }}
+            >
+              {s.again}
+            </button>
+            <a href={homeHref} className="btn-link primary">
+              <ArrowLeft size={16} />
+              {backToHome}
+            </a>
+          </div>
+        </motion.section>
+      </MotionConfig>
     );
   }
 
   if (sentMode === 'github') {
     return (
-      <motion.section
-        key="sent-github"
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={spring}
-        className="card report-sent"
-        aria-live="polite"
-      >
-        <div className="report-sent-icon"><ExternalLink size={22} /></div>
-        <h2>{s.sentTitle}</h2>
-        <p>{s.sentBody}</p>
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <button type="button" className="secondary" onClick={() => setSentMode(null)}>{s.again}</button>
-          <a href={homeHref} className="btn-link primary">
-            <ArrowLeft size={16} />
-            {backToHome}
-          </a>
-        </div>
-      </motion.section>
+      <MotionConfig reducedMotion="user">
+        <motion.section
+          key="sent-github"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={spring}
+          className="card report-sent"
+          aria-live="polite"
+        >
+          <div className="report-sent-icon"><ExternalLink size={22} /></div>
+          <h2>{s.sentTitle}</h2>
+          <p>{s.sentBody}</p>
+          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button type="button" className="secondary" onClick={() => setSentMode(null)}>{s.again}</button>
+            <a href={homeHref} className="btn-link primary">
+              <ArrowLeft size={16} />
+              {backToHome}
+            </a>
+          </div>
+        </motion.section>
+      </MotionConfig>
     );
   }
 

@@ -34,24 +34,24 @@ const hubHref = getConvertHubHref(lang);
 	breadcrumbs={[{ name: hubCopy.breadcrumbConvert, path: hubHref }]}
 >
 	<div class="top-controls">
-		<LangToggle client:load />
+		<LangToggle initialLang={lang} client:load />
 		<ThemeToggle client:load />
 	</div>
 
 	<main class="container">
-		<nav class="breadcrumb-nav animate-fade-up" aria-label="Breadcrumb">
+		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={homeHref} data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
 			<span class="sep">/</span>
 			<span aria-current="page">{hubCopy.breadcrumbConvert}</span>
 		</nav>
 
-		<header class="animate-fade-up stagger-1">
+		<header>
 			<div class="brand-name">{t.heading}</div>
 			<h1>{hubCopy.h1}</h1>
 			<p class="description">{hubCopy.lead}</p>
 		</header>
 
-		<div class="hub-body animate-fade-up stagger-2">
+		<div class="hub-body">
 			<section class="hub-section">
 				<div class="hub-section-header">
 					<h2 class="hub-section-title">{hubCopy.j2bHeading}</h2>
@@ -111,9 +111,7 @@ const hubHref = getConvertHubHref(lang);
 			</section>
 		</div>
 
-		<div class="animate-fade-up stagger-4">
-			<Footer t={t} lang={lang} />
-		</div>
+		<Footer t={t} lang={lang} />
 	</main>
 </Layout>
 

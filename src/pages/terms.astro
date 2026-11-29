@@ -19,24 +19,24 @@ const hubCopy = getConvertHubCopy(lang);
 	noindex
 >
 	<div class="top-controls">
-		<LangToggle client:load />
+		<LangToggle initialLang={lang} client:load />
 		<ThemeToggle client:load />
 	</div>
 
 	<main class="container">
-		<nav class="breadcrumb-nav animate-fade-up" aria-label="Breadcrumb">
+		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href="/" data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
 			<span class="sep">/</span>
 			<span aria-current="page">{t.terms}</span>
 		</nav>
 
-		<header class="animate-fade-up stagger-1">
+		<header>
 			<div class="brand-name">{t.heading}</div>
 			<h1>{t.terms}</h1>
 			<p class="description">{t.termsLastUpdatedLabel}: {t.termsLastUpdated}</p>
 		</header>
 
-		<div class="terms-grid animate-fade-up stagger-2">
+		<div class="terms-grid">
 			{
 				t.termsSections.map((item, idx) => (
 					<>
@@ -50,7 +50,7 @@ const hubCopy = getConvertHubCopy(lang);
 			}
 		</div>
 
-		<div class="terms-footer animate-fade-up stagger-3">
+		<div class="terms-footer">
 			<p class="os-text">
 				{t.openSourceText}
 			</p>
@@ -69,9 +69,7 @@ const hubCopy = getConvertHubCopy(lang);
 			</div>
 		</div>
 
-		<div class="animate-fade-up stagger-4">
-			<Footer t={t} lang={lang} />
-		</div>
+		<Footer t={t} lang={lang} />
 	</main>
 </Layout>
 

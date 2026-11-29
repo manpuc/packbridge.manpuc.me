@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState } from 'react';
+import { motion } from 'framer-motion';
 import { ChevronDown } from 'lucide-react';
 import type { ConversionDirection } from '@/lib/pack/types';
 import type { Translation } from '@/lib/i18n';
@@ -48,8 +48,8 @@ const IosSwitch = ({ checked, onChange }: { checked: boolean, onChange: (c: bool
         }}
         transition={{
           type: 'spring',
-          stiffness: 450,
-          damping: 28,
+          stiffness: 420,
+          damping: 30,
         }}
         style={{
           width: '20px',
@@ -107,21 +107,17 @@ function BetaOptionItem({
         <span style={{ color: 'var(--color-text)' }}>{label}</span>
         <IosSwitch checked={checked} onChange={onChange} />
       </div>
-      <AnimatePresence>
-        {checked && warningText && (
-          <motion.div
-            key={`desc-${id}`}
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="beta-desc-wrapper"
-            onClick={(e) => e.stopPropagation()}
-          >
+      {warningText && (
+        <div
+          className="t-acc-panel"
+          data-open={checked ? "true" : "false"}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="t-acc-panel-inner">
             <p className="beta-option-desc">{warningText}</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -161,6 +157,12 @@ export function DirectionSettings({
 
   // We determine the internal source edition based on the direction passed from Converter
   const sourceEdition = direction.startsWith('java') ? 'java' : 'bedrock';
+  const isVersionUpdate = uiDirection === 'version-update';
+  const targetEdition = isVersionUpdate ? sourceEdition : (sourceEdition === 'java' ? 'bedrock' : 'java');
+  const showEditionLabel = !isVersionUpdate || hasFile;
+  const sourceValue = isVersionUpdate
+    ? (sourceEdition === 'java' ? (sourceJavaVersion || selectedJavaVersion) : (sourceBedrockVersion || selectedBedrockVersion))
+    : (sourceEdition === 'java' ? selectedJavaVersion : selectedBedrockVersion);
 
   const handleUiDirectionChange = (newDir: 'java-to-bedrock' | 'bedrock-to-java' | 'version-update') => {
     if (newDir === 'java-to-bedrock') {
@@ -176,8 +178,6 @@ export function DirectionSettings({
   return (
     <motion.div
       layout
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
       className="card"
     >
       <FluidSegmentedControl
@@ -191,122 +191,49 @@ export function DirectionSettings({
         ]}
       />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
-        <AnimatePresence initial={false}>
-          {uiDirection !== 'version-update' && (
-            <motion.div
-              key="cross-edition"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2, ease: "easeInOut" }}
-              style={{ overflow: 'hidden' }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '4px' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>{t.sourceVersion} ({uiDirection === 'java-to-bedrock' ? 'Java' : 'Bedrock'})</span>
-                    {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
-                  </label>
-                  <div className={`select-wrapper ${!isAutoDetected ? 'disabled' : ''}`} style={{ opacity: !isAutoDetected ? 0.7 : 1 }}>
-                    {hasFile ? (
-                      <select
-                        className="select-input"
-                        value={uiDirection === 'java-to-bedrock' ? selectedJavaVersion : selectedBedrockVersion}
-                        disabled={true}
-                      >
-                        {uiDirection === 'java-to-bedrock'
-                          ? JAVA_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                          : BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                        }
-                      </select>
-                    ) : (
-                      <div className="select-input" style={{ display: 'flex', alignItems: 'center', color: 'var(--color-text-muted)' }}>
-                        {t.uploadToAutoDetect}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)' }}>
-                    {t.targetVersion} ({uiDirection === 'java-to-bedrock' ? 'Bedrock' : 'Java'})
-                  </label>
-                  <div className="select-wrapper">
-                    <select
-                      className="select-input"
-                      value={uiDirection === 'java-to-bedrock' ? selectedBedrockVersion : selectedJavaVersion}
-                      onChange={(e) => uiDirection === 'java-to-bedrock' ? setSelectedBedrockVersion(e.target.value) : setSelectedJavaVersion(e.target.value)}
-                    >
-                      {uiDirection === 'java-to-bedrock'
-                        ? BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                        : JAVA_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                      }
-                    </select>
-                  </div>
-                </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '4px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}>
+            <span>{t.sourceVersion}{showEditionLabel ? ` (${sourceEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}</span>
+            {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
+          </label>
+          <div className={`select-wrapper ${!isAutoDetected ? 'disabled' : ''}`}>
+            {hasFile ? (
+              <select
+                className="select-input"
+                value={sourceValue}
+                disabled={true}
+              >
+                {sourceEdition === 'java'
+                  ? JAVA_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
+                  : BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
+                }
+              </select>
+            ) : (
+              <div className="select-input" style={{ display: 'flex', alignItems: 'center', color: 'var(--color-text-muted)' }}>
+                {t.uploadToAutoDetect}
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            )}
+          </div>
+        </div>
 
-        <AnimatePresence initial={false}>
-          {uiDirection === 'version-update' && (
-            <motion.div
-              key="version-update"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2, ease: "easeInOut" }}
-              style={{ overflow: 'hidden' }}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)' }}>
+            {t.targetVersion}{showEditionLabel ? ` (${targetEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}
+          </label>
+          <div className="select-wrapper">
+            <select
+              className="select-input"
+              value={targetEdition === 'java' ? selectedJavaVersion : selectedBedrockVersion}
+              onChange={(e) => targetEdition === 'java' ? setSelectedJavaVersion(e.target.value) : setSelectedBedrockVersion(e.target.value)}
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '4px' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>{t.sourceVersion} {hasFile ? `(${sourceEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}</span>
-                    {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
-                  </label>
-                  <div className={`select-wrapper ${!isAutoDetected ? 'disabled' : ''}`} style={{ opacity: !isAutoDetected ? 0.7 : 1 }}>
-                    {hasFile ? (
-                      <select
-                        className="select-input"
-                        value={sourceEdition === 'java' ? (sourceJavaVersion || selectedJavaVersion) : (sourceBedrockVersion || selectedBedrockVersion)}
-                        disabled={true}
-                      >
-                        {sourceEdition === 'java'
-                          ? JAVA_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                          : BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                        }
-                      </select>
-                    ) : (
-                      <div className="select-input" style={{ display: 'flex', alignItems: 'center', color: 'var(--color-text-muted)' }}>
-                        {t.uploadToAutoDetect}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)' }}>
-                    {t.targetVersion} {hasFile ? `(${sourceEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}
-                  </label>
-                  <div className="select-wrapper">
-                    <select
-                      className="select-input"
-                      value={sourceEdition === 'java' ? selectedJavaVersion : selectedBedrockVersion}
-                      onChange={(e) => sourceEdition === 'java' ? setSelectedJavaVersion(e.target.value) : setSelectedBedrockVersion(e.target.value)}
-                    >
-                      {sourceEdition === 'java'
-                        ? JAVA_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                        : BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                      }
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              {targetEdition === 'java'
+                ? JAVA_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
+                : BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
+              }
+            </select>
+          </div>
+        </div>
       </div>
 
       <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--color-border)' }}>

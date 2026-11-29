@@ -24,7 +24,7 @@ const t = getTranslation(lang);
 	lang={lang}
 >
 	<div class="top-controls">
-		<LangToggle client:load />
+		<LangToggle initialLang={lang} client:load />
 		<ThemeToggle client:load />
 	</div>
 

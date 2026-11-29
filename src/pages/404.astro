@@ -42,9 +42,7 @@ const t = getTranslation(lang);
 	.error-code {
 		font-size: 80px;
 		font-weight: 800;
-		background: var(--color-text-gradient);
-		-webkit-background-clip: text;
-		-webkit-text-fill-color: transparent;
+		color: var(--color-text);
 		line-height: 1;
 		margin-bottom: 24px;
 		display: block;
@@ -75,7 +73,7 @@ const t = getTranslation(lang);
 		padding: 12px 32px;
 		border-radius: 12px;
 		font-weight: 600;
-		transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+		transition: transform 0.18s var(--spring-smooth), opacity 0.18s ease;
 		text-decoration: none;
 	}
 
@@ -85,8 +83,7 @@ const t = getTranslation(lang);
 	}
 
 	.btn-primary:hover {
-		transform: scale(1.03);
-		box-shadow: var(--shadow-lg);
-		opacity: 0.9;
+		transform: scale(1.015);
+		opacity: 0.92;
 	}
 </style>

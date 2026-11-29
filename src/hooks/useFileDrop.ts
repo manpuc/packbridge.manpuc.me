@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 
 interface UseFileDropOptions {
-  onDrop?: (files: FileList) => void;
+  onDrop?: (files: FileList, coords?: { x: number; y: number }) => void;
   onEmptyDrop?: () => void;
   onDragStartFiles?: () => void;
   accept?: string[];
@@ -54,7 +54,7 @@ export function useFileDrop(options: UseFileDropOptions = {}) {
 
       const files = e.dataTransfer?.files;
       if (files && files.length > 0) {
-        optionsRef.current.onDrop?.(files);
+        optionsRef.current.onDrop?.(files, { x: e.clientX, y: e.clientY });
       } else if (wasDraggingFiles) {
         optionsRef.current.onEmptyDrop?.();
       }

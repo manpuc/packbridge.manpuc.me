@@ -15,7 +15,7 @@ interface ConversionReportProps {
   t: Translation;
 }
 
-const springTransition = { type: "spring", stiffness: 350, damping: 28 } as const;
+const springTransition = { type: "spring", stiffness: 400, damping: 30 } as const;
 const PAGE_SIZE = 20;
 
 export function ConversionReport({
@@ -122,7 +122,7 @@ export function ConversionReport({
           <motion.h2
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.05, duration: 0.25 }}
+            transition={{ duration: 0.2 }}
             style={{ fontSize: '20px', fontWeight: 800, textAlign: 'center', margin: 0 }}
           >
             {t.summaryTitle}
@@ -130,7 +130,7 @@ export function ConversionReport({
           <motion.p
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ delay: 0.12 }}
+            transition={{ delay: 0.04, duration: 0.2 }}
             style={{
               fontSize: '13px',
               color: 'var(--color-text-muted)',
@@ -156,16 +156,13 @@ export function ConversionReport({
 
         {/* Action Buttons */}
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.35, duration: 0.3 }}
+          transition={{ delay: 0.08, duration: 0.2 }}
           className="report-actions"
         >
           {downloadUrl && (
-            <motion.a
-              whileHover={{ scale: 1.015 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ type: "spring", stiffness: 400, damping: 25 }}
+            <a
               href={downloadUrl}
               download={`${fileName.replace(/\.(zip|mcpack)$/i, '')}_converted.${direction.endsWith('bedrock') ? 'mcpack' : 'zip'}`}
               onClick={() => {
@@ -176,27 +173,25 @@ export function ConversionReport({
             >
               <Download size={20} className="report-btn-icon" />
               <span>{t.btnDownload}</span>
-            </motion.a>
+            </a>
           )}
-          <motion.button
-            whileHover={{ scale: 1.015 }}
-            whileTap={{ scale: 0.98 }}
-            transition={{ type: "spring", stiffness: 400, damping: 25 }}
+          <button
+            type="button"
             className="secondary report-reset-btn"
             onClick={onReset}
           >
             <RefreshCw size={17} className="report-btn-icon" />
             <span>{t.btnReset}</span>
-          </motion.button>
+          </button>
         </motion.div>
       </motion.div>
 
       {(report.skippedCount > 0 || report.errorCount > 0 || warningCount > 0) && (
         <motion.div
           layout
-          initial={{ opacity: 0, y: 16 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
+          transition={{ delay: 0.12, duration: 0.2 }}
           className="card unsupported-card"
         >
           <button
@@ -352,13 +347,11 @@ export function ConversionReport({
 function SummaryItem({ label, value, color, index }: { label: string, value: number, color?: string, index: number }) {
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.85, y: 8 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
       transition={{
-        type: "spring",
-        stiffness: 380,
-        damping: 24,
-        delay: 0.15 + index * 0.06
+        ...springTransition,
+        delay: 0.04 + index * 0.03
       }}
       className="summary-card-metric"
       style={{
@@ -373,10 +366,7 @@ function SummaryItem({ label, value, color, index }: { label: string, value: num
         overflow: 'hidden'
       }}
     >
-      <motion.span
-        initial={{ scale: 0.6 }}
-        animate={{ scale: 1 }}
-        transition={{ type: "spring", stiffness: 450, damping: 20, delay: 0.2 + index * 0.06 }}
+      <span
         style={{
           fontSize: '24px',
           fontWeight: 800,
@@ -386,7 +376,7 @@ function SummaryItem({ label, value, color, index }: { label: string, value: num
         }}
       >
         {value}
-      </motion.span>
+      </span>
       <span
         style={{
           fontSize: '11px',

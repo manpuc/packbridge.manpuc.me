@@ -28,29 +28,25 @@ const hubCopy = getConvertHubCopy(lang);
 	noindex
 >
 	<div class="top-controls">
-		<LangToggle client:load />
+		<LangToggle initialLang={lang} client:load />
 		<ThemeToggle client:load />
 	</div>
 
 	<main class="container">
-		<nav class="breadcrumb-nav animate-fade-up" aria-label="Breadcrumb">
+		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={`/${lang}`} data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
 			<span class="sep">/</span>
 			<span aria-current="page">{s.pageTitle}</span>
 		</nav>
 
-		<header class="animate-fade-up stagger-1">
+		<header>
 			<div class="brand-name">{t.heading}</div>
 			<h1>{s.pageTitle}</h1>
 			<p class="description">{s.pageDescription}</p>
 		</header>
 
-		<div class="animate-fade-up stagger-2">
-			<ReportForm client:load lang={lang} backToHome={t.backToHome} />
-		</div>
+		<ReportForm client:load lang={lang} backToHome={t.backToHome} />
 
-		<div class="animate-fade-up stagger-4">
-			<Footer t={t} lang={lang} />
-		</div>
+		<Footer t={t} lang={lang} />
 	</main>
 </Layout>

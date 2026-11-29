@@ -1,6 +1,6 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Upload } from 'lucide-react';
 import JSZip from 'jszip';
 import { convertPackWithWorker } from '@/lib/pack/worker-client';
@@ -67,6 +67,7 @@ export default function Converter({
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
   const [enablePbrConversion, setEnablePbrConversion] = useState(false);
   const [enableModelConversion, setEnableModelConversion] = useState(false);
+  const [dropOrigin, setDropOrigin] = useState<{ x: number; y: number; seq: number } | null>(null);
 
   const hasTrackedInteractRef = useRef(false);
   const lastInputMethodRef = useRef<'drop' | 'file_picker'>('drop');
@@ -110,7 +111,7 @@ export default function Converter({
     } catch { /* ignore */ }
   };
 
-  const handleFile = useCallback((selectedFile: File, inputMethod: 'drop' | 'file_picker' = 'drop') => {
+  const handleFile = useCallback((selectedFile: File, inputMethod: 'drop' | 'file_picker' = 'drop', coords?: { x: number; y: number }) => {
     lastInputMethodRef.current = inputMethod;
     fileBufferRef.current = null;
     autoSwitchedFileRef.current = null;
@@ -119,6 +120,11 @@ export default function Converter({
     const lowerName = selectedFile.name.toLowerCase();
 
     if (lowerName.endsWith('.zip') || lowerName.endsWith('.mcpack')) {
+      if (inputMethod === 'drop' && coords && (coords.x !== 0 || coords.y !== 0)) {
+        setDropOrigin((prev) => ({ x: coords.x, y: coords.y, seq: (prev?.seq ?? 0) + 1 }));
+      } else {
+        setDropOrigin(null);
+      }
       setFile(selectedFile);
       setZipInstance(null); // Reset instance, will be loaded in preview useEffect
       setReport(null);
@@ -168,10 +174,10 @@ export default function Converter({
   }, [t.errorInvalidFile]);
 
   // Window-wide drag and drop hook
-  const onFileDrop = useCallback((files: FileList) => {
+  const onFileDrop = useCallback((files: FileList, coords?: { x: number; y: number }) => {
     const droppedFile = files[0];
     if (droppedFile) {
-      handleFile(droppedFile, 'drop');
+      handleFile(droppedFile, 'drop', coords);
     } else {
       handleEmptyDrop();
     }
@@ -621,6 +627,7 @@ export default function Converter({
     try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
     fileBufferRef.current = null;
     autoSwitchedFileRef.current = null;
+    setDropOrigin(null);
     setFile(null);
     setZipInstance(null);
     setIconUrl(null);
@@ -636,11 +643,12 @@ export default function Converter({
   };
 
   return (
-    <motion.div
-      layout
-      className="converter-root"
-      style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
-    >
+    <MotionConfig reducedMotion="user">
+      <motion.div
+        layout
+        className="converter-root"
+        style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
+      >
       <AnimatePresence>
         {isDragging && typeof document !== 'undefined' && createPortal(
           <motion.div
@@ -699,7 +707,7 @@ export default function Converter({
         t={t}
       />
 
-      <AnimatePresence mode="wait">
+      <AnimatePresence initial={false} mode="wait">
         {!report ? (
           <DropZone
             file={file}
@@ -709,6 +717,7 @@ export default function Converter({
             notice={notice}
             isProcessing={isProcessing}
             progress={progress}
+            dropOrigin={dropOrigin}
             onFileSelect={handleFile}
             onEmptyDrop={handleEmptyDrop}
             onPickerOpen={() => trackUploadInteract('picker_open')}
@@ -749,8 +758,6 @@ export default function Converter({
 
       <motion.div
         layout
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
         style={{
           fontSize: '12px',
           color: 'var(--color-text-muted)',
@@ -767,6 +774,7 @@ export default function Converter({
         .spin { animation: spin 1s linear infinite; }
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
       `}</style>
-    </motion.div>
+      </motion.div>
+    </MotionConfig>
   );
 }

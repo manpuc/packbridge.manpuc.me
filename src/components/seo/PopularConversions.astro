@@ -145,6 +145,7 @@ const hubHref = getConvertHubHref(lang);
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
+		min-height: 44px;
 		padding: 8px 12px;
 		border-radius: var(--radius-sm);
 		border: none;
@@ -167,7 +168,9 @@ const hubHref = getConvertHubHref(lang);
 	}
 
 	.hub-link {
-		display: inline-block;
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 		padding: 8px 12px;
 		margin-left: -12px;
 		border-radius: var(--radius-sm);

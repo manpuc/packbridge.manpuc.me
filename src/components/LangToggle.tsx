@@ -1,11 +1,51 @@
 import { useState, useEffect, useRef } from 'react';
-import { Languages, Check } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Check } from 'lucide-react';
+import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { SUPPORTED_LANGUAGES, LANG_NAMES, type Language } from '@/lib/i18n';
 
-export default function LangToggle() {
+const GLYPHS: Partial<Record<Language, string>> = {
+  ja: 'あ',
+  en: 'EN',
+  ko: '한',
+  zh: '中',
+  tl: 'TL',
+  es: 'ES',
+  fr: 'FR',
+  de: 'DE',
+};
+
+const getGlyph = (lang: Language) => GLYPHS[lang] ?? lang.toUpperCase();
+
+function GlyphSvg({ glyph, cls }: { glyph: string; cls?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" width={26} height={26} aria-hidden="true">
+      <g className={cls ? `pb-g ${cls}` : 'pb-g'}>
+        <text
+          x="12"
+          y="12.5"
+          dominantBaseline="central"
+          textAnchor="middle"
+          fontSize={glyph.length > 1 ? 13.5 : 17}
+          fontWeight="700"
+          fill="currentColor"
+        >
+          {glyph}
+        </text>
+      </g>
+    </svg>
+  );
+}
+
+const SWAP_KEY = 'pb_lang_swap';
+
+interface LangToggleProps {
+  initialLang?: Language;
+}
+
+export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [currentLang, setCurrentLang] = useState<Language>('ja');
+  const [currentLang, setCurrentLang] = useState<Language>(initialLang);
+  const [swap, setSwap] = useState<{ from: Language; dir: 'up' | 'down' } | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -15,14 +55,39 @@ export default function LangToggle() {
     const detectedLang = SUPPORTED_LANGUAGES.includes(pathLang) ? pathLang : 'ja';
     setCurrentLang(detectedLang);
 
-    // Close dropdown on click outside
+    // Play post-navigation swap animation if triggered by language switch
+    try {
+      const raw = sessionStorage.getItem(SWAP_KEY);
+      if (raw) {
+        sessionStorage.removeItem(SWAP_KEY);
+        const parsed = JSON.parse(raw) as { from?: Language; dir?: 'up' | 'down' };
+        if (
+          parsed.from &&
+          parsed.from !== detectedLang &&
+          SUPPORTED_LANGUAGES.includes(parsed.from) &&
+          (parsed.dir === 'up' || parsed.dir === 'down') &&
+          !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ) {
+          setSwap({ from: parsed.from, dir: parsed.dir });
+        }
+      }
+    } catch { /* ignore */ }
+
+    // Close dropdown on click outside or Escape
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsOpen(false);
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const selectLang = (lang: Language) => {
@@ -40,39 +105,64 @@ export default function LangToggle() {
     // Construct new path: all languages use /{lang}/...
     const newPath = `/${lang}${basePath}`;
 
-    // Save choice, dismiss suggestion prompt, and redirect
+    // Save choice, dismiss suggestion prompt, record swap for next page, and redirect
+    const dir = SUPPORTED_LANGUAGES.indexOf(lang) > SUPPORTED_LANGUAGES.indexOf(currentLang) ? 'up' : 'down';
     try {
       localStorage.setItem('lang', lang);
       localStorage.setItem('lang_suggestion_dismissed', 'true');
+      sessionStorage.setItem(SWAP_KEY, JSON.stringify({ from: currentLang, dir }));
     } catch { /* ignore */ }
+
     window.location.href = window.location.origin + newPath;
   };
 
   return (
-    <div className="lang-selector-container" ref={dropdownRef} style={{ position: 'relative' }}>
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className={`icon-btn ${isOpen ? 'active' : ''}`}
-        aria-label="Select Language"
-        aria-expanded={isOpen}
-      >
-        <Languages size={20} />
-      </button>
-
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            key="lang-dropdown"
-            className="lang-dropdown"
-            data-origin="top-right"
-            initial={{ opacity: 0, scale: 0.96, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: -2 }}
-            transition={{
-              duration: 0.22,
-              ease: [0.22, 1, 0.36, 1], // transitions.dev --dropdown-ease
+    <MotionConfig reducedMotion="user">
+      <div className="lang-selector-container" ref={dropdownRef} style={{ position: 'relative' }}>
+        <button
+          onClick={() => setIsOpen(!isOpen)}
+          className={`icon-btn ${isOpen ? 'active' : ''}`}
+          aria-label="Select Language"
+          aria-expanded={isOpen}
+        >
+          <span
+            className="pb-glyph"
+            aria-hidden="true"
+            onAnimationEnd={(e) => {
+              if (e.animationName.startsWith('pb-in-')) setSwap(null);
             }}
           >
+            {swap ? (
+              <>
+                <GlyphSvg key={`out-${swap.from}-${currentLang}`} glyph={getGlyph(swap.from)} cls={`pb-out-${swap.dir}`} />
+                <GlyphSvg key={`in-${swap.from}-${currentLang}`} glyph={getGlyph(currentLang)} cls={`pb-in-${swap.dir}`} />
+              </>
+            ) : (
+              <GlyphSvg glyph={getGlyph(currentLang)} />
+            )}
+          </span>
+        </button>
+
+        <AnimatePresence>
+          {isOpen && (
+            <motion.div
+              key="lang-dropdown"
+              className="lang-dropdown"
+              data-origin="top-right"
+              initial={{ opacity: 0, scale: 0.96, y: -4 }}
+              animate={{
+                opacity: 1,
+                scale: 1,
+                y: 0,
+                transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+              }}
+              exit={{
+                opacity: 0,
+                scale: 0.98,
+                y: -2,
+                transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
+              }}
+            >
             <div className="dropdown-header">Select Language</div>
             <div className="dropdown-list">
               {SUPPORTED_LANGUAGES.map((l) => (
@@ -147,7 +237,59 @@ export default function LangToggle() {
           color: var(--color-accent-blue);
           font-weight: 600;
         }
+        .pb-glyph {
+          display: inline-grid;
+          width: 26px;
+          height: 26px;
+          place-items: center;
+          overflow: hidden;
+        }
+        .pb-glyph svg {
+          grid-area: 1 / 1;
+          display: block;
+        }
+        .pb-glyph .pb-g {
+          transform-box: view-box;
+          transform-origin: 12px 12px;
+        }
+        .pb-glyph .pb-out-up {
+          animation: pb-out-up 180ms ease-in forwards;
+        }
+        .pb-glyph .pb-in-up {
+          animation: pb-in-up 260ms var(--spring-bounce) 180ms both;
+        }
+        .pb-glyph .pb-out-down {
+          animation: pb-out-down 180ms ease-in forwards;
+        }
+        .pb-glyph .pb-in-down {
+          animation: pb-in-down 260ms var(--spring-bounce) 180ms both;
+        }
+        @keyframes pb-out-up {
+          0% { transform: translateY(0); opacity: 1; }
+          100% { transform: translateY(-11px); opacity: 0; }
+        }
+        @keyframes pb-in-up {
+          0% { transform: translateY(11px); opacity: 0; }
+          100% { transform: translateY(0); opacity: 1; }
+        }
+        @keyframes pb-out-down {
+          0% { transform: translateY(0); opacity: 1; }
+          100% { transform: translateY(11px); opacity: 0; }
+        }
+        @keyframes pb-in-down {
+          0% { transform: translateY(-11px); opacity: 0; }
+          100% { transform: translateY(0); opacity: 1; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .pb-glyph .pb-g {
+            animation: none !important;
+          }
+          .pb-glyph .pb-g[class*="pb-out-"] {
+            opacity: 0;
+          }
+        }
       `}} />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }
