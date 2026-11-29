@@ -24,8 +24,7 @@ const rs = getReportStrings(lang as Language);
 				href={reportHref(lang)}
 				class="footer-link"
 				data-astro-prefetch="tap"
-				data-umami-event="report_click"
-				data-umami-event-source="footer"
+				data-footer-report
 			>{rs.link}</a>
 		</div>
 	</div>
@@ -79,3 +78,14 @@ const rs = getReportStrings(lang as Language);
 		}
 	}
 </style>
+
+<script>
+	import { trackEvent } from "@/lib/analytics";
+
+	document.addEventListener("click", (e) => {
+		const target = e.target instanceof Element ? e.target.closest("[data-footer-report]") : null;
+		if (target) {
+			trackEvent("report_click", { source: "footer" });
+		}
+	});
+</script>
