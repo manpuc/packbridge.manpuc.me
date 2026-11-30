@@ -3017,4 +3017,179 @@ describe('convertBuffer', () => {
     )).buffer);
     expect(JSON.parse(strFromU8(bToS14['assets/minecraft/sounds.json']))['entity.zombie_pigman.ambient']).toBeDefined();
   });
+
+  it('preserves subpacks in bedrock-to-bedrock and merges richest subpack safely in bedrock-to-java (#1, #12)', async () => {
+    const manifest = strToU8(JSON.stringify({
+      format_version: 2,
+      header: { name: 'SubpackPack', description: 'SP', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 20, 0] },
+      modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+      subpacks: [
+        { folder_name: 'high', name: 'High', memory_tier: 2 },
+        { folder_name: 'high_res', name: 'HighRes', memory_tier: 3 },
+      ],
+    }));
+    const pngBase = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(10));
+    const pngHigh = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(200));
+    const pngHighRes = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(99));
+
+    const inputZip = zipSync({
+      'manifest.json': manifest,
+      'textures/blocks/stone.png': pngBase,
+      'subpacks/high/textures/blocks/stone.png': pngHigh,
+      'subpacks/high/textures/blocks/dirt.png': pngHigh,
+      'subpacks/high_res/textures/blocks/stone.png': pngHighRes,
+    });
+
+    // bedrock-to-bedrock: must keep all subpacks intact
+    const b2b = unzipSync((await convertBuffer(toArrayBuffer(inputZip), 'sp.mcpack', {
+      ...baseOptions,
+      direction: 'bedrock-to-bedrock',
+      bedrockVersionId: '1.21.50',
+    })).buffer);
+    expect(b2b['subpacks/high/textures/blocks/stone.png']).toBeDefined();
+    expect(b2b['subpacks/high_res/textures/blocks/stone.png']).toBeDefined();
+    expect(b2b['textures/blocks/stone.png']).toBeDefined();
+
+    // bedrock-to-java: richest subpack ('high') overrides root stone.png, 'high_res' is skipped
+    const b2j = await convertBuffer(toArrayBuffer(inputZip), 'sp.mcpack', {
+      ...baseOptions,
+      direction: 'bedrock-to-java',
+      javaVersionId: '1.21.4',
+    });
+    const b2jOut = unzipSync(b2j.buffer);
+    expect(decodePngToRgbaSync(b2jOut['assets/minecraft/textures/block/stone.png'])!.rgba[0]).toBe(200);
+    expect(b2j.report.details.some((d) => d.status === 'skipped' && d.reason?.includes('Inactive subpack tier (high_res)'))).toBe(true);
+  });
+
+  it('keeps snow.png as snow.png and maps tallgrass/grass/short_grass across versions (#2, #3)', async () => {
+    const png16 = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(42));
+    const j12 = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 3, description: '1.12' } })),
+        'assets/minecraft/textures/blocks/snow.png': png16,
+        'assets/minecraft/textures/blocks/tallgrass.png': png16,
+      })),
+      'j12.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+    const j12Out = unzipSync(j12.buffer);
+    expect(j12Out['textures/blocks/snow.png']).toBeDefined();
+    expect(j12Out['textures/blocks/snow_block.png']).toBeUndefined();
+    expect(j12Out['textures/blocks/tallgrass.png']).toBeDefined();
+
+    // Bedrock -> Java 26.3.0 (packFormat 97 >= 22): tallgrass.png -> short_grass.png, snow.png -> snow.png
+    const b2jModern = unzipSync((await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': strToU8(JSON.stringify({
+          format_version: 2,
+          header: { name: 'B', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 21, 50] },
+          modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+        })),
+        'textures/blocks/snow.png': png16,
+        'textures/blocks/tallgrass.png': png16,
+      })),
+      'b2j-26.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '26.3.0' }
+    )).buffer);
+    expect(b2jModern['assets/minecraft/textures/block/snow.png']).toBeDefined();
+    expect(b2jModern['assets/minecraft/textures/block/short_grass.png']).toBeDefined();
+    expect(b2jModern['assets/minecraft/textures/block/grass.png']).toBeUndefined();
+
+    // Java 1.20.1 (packFormat 15) -> Java 1.21.4 (packFormat 46): grass.png -> short_grass.png
+    const j2jUp = unzipSync((await convertBuffer(
+      toArrayBuffer(zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 15, description: '1.20.1' } })),
+        'assets/minecraft/textures/block/grass.png': png16,
+        'assets/minecraft/textures/block/snow.png': png16,
+      })),
+      'j2j-up.zip',
+      { ...baseOptions, direction: 'java-to-java', javaVersionId: '1.21.4' }
+    )).buffer);
+    expect(j2jUp['assets/minecraft/textures/block/short_grass.png']).toBeDefined();
+    expect(j2jUp['assets/minecraft/textures/block/snow.png']).toBeDefined();
+  });
+
+  it('normalizes backslash ZIP paths, rejects metadata-only packs, and reads dual metadata regardless of ZIP order (#5, #6, #7, #8, #9, #16)', async () => {
+    const png16 = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(55));
+
+    // #5 & #16: Backslash ZIP paths + hidden dotfile filtering
+    const winZip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'WinZip' } })),
+      'assets\\minecraft\\textures\\block\\stone.png': png16,
+      'dir\\.DS_Store': strToU8('junk'),
+    });
+    const winPreview = inspectZipPreview(toArrayBuffer(winZip));
+    expect(winPreview.fileKeys).toContain('assets/minecraft/textures/block/stone.png');
+    expect(winPreview.packMcmetaText).not.toBeNull();
+    const winConv = await convertBuffer(toArrayBuffer(winZip), 'win.zip', { ...baseOptions, direction: 'java-to-bedrock' });
+    const winOut = unzipSync(winConv.buffer);
+    expect(winOut['textures/blocks/stone.png']).toBeDefined();
+    expect(winOut['dir/.DS_Store']).toBeUndefined();
+
+    // #6: Metadata-only datapack / behavior pack must yield convertedCount === 0
+    const datapackRes = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 48, description: 'Datapack' } })),
+        'data/minecraft/recipes/test.json': strToU8('{}'),
+      })),
+      'datapack.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+    expect(datapackRes.report.convertedCount).toBe(0);
+
+    // #7: Dual metadata at root with manifest.json before pack.mcmeta still detects sourcePackFormat=3
+    const dualZip = zipSync({
+      'manifest.json': strToU8(JSON.stringify({
+        format_version: 2,
+        header: { name: 'Dual', description: 'Dual', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 21, 0] },
+        modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+      })),
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 3, description: 'Java 1.12' } })),
+      'assets/minecraft/textures/blocks/stone.png': png16,
+    });
+    const dualRes = unzipSync((await convertBuffer(toArrayBuffer(dualZip), 'dual.zip', {
+      ...baseOptions,
+      direction: 'java-to-java',
+      javaVersionId: '1.21.4',
+    })).buffer);
+    expect(dualRes['assets/minecraft/textures/block/stone.png']).toBeDefined();
+
+    // #8: Worker error while file.arrayBuffer() is pending rejects instead of hanging
+    const origWorker = globalThis.Worker;
+    class FailingWorker {
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onmessageerror: (() => void) | null = null;
+      constructor() {
+        setTimeout(() => {
+          this.onerror?.({ message: 'Worker script failed' } as ErrorEvent);
+        }, 5);
+      }
+      postMessage() {}
+      terminate() {}
+    }
+    (globalThis as any).Worker = FailingWorker;
+    try {
+      const slowFile = {
+        name: 'slow.zip',
+        arrayBuffer: () => new Promise<ArrayBuffer>(() => {}),
+      } as unknown as File;
+      await expect(
+        convertPackWithWorker(slowFile, { ...baseOptions, direction: 'java-to-bedrock' })
+      ).rejects.toThrow(/Worker script failed/);
+    } finally {
+      globalThis.Worker = origWorker;
+    }
+
+    // #9: migrateJavaSounds handles null/malformed sound entries on colliding keys
+    const { migrateJavaSounds } = await import('./processors/sounds');
+    const collided = migrateJavaSounds(JSON.stringify({
+      'entity.zombie_pigman.hurt': { sounds: ['mob/zombiepig/zpighurt1', null, { bad: true }] },
+      'entity.zombified_piglin.hurt': { sounds: ['mob/zombiepig/zpighurt2'] },
+    }), 15, 46);
+    expect(collided).not.toBeNull();
+    const parsedCollided = JSON.parse(collided!);
+    expect(parsedCollided['entity.zombified_piglin.hurt'].sounds).toContain('mob/zombiepig/zpighurt1');
+    expect(parsedCollided['entity.zombified_piglin.hurt'].sounds).toContain('mob/zombiepig/zpighurt2');
+  });
 });

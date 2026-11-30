@@ -57,7 +57,8 @@ export function isSafePath(path: string): boolean {
  * Checks if a path represents a macOS/system metadata file or hidden dotfile
  */
 export function isSystemHiddenFile(path: string): boolean {
-  return path.includes('__MACOSX') || (path.split('/').pop()?.startsWith('.') ?? false);
+  const normalized = path.replace(/\\/g, '/');
+  return normalized.includes('__MACOSX') || (normalized.split('/').pop()?.startsWith('.') ?? false);
 }
 
 export interface ZipSafetyTracker {
@@ -130,14 +131,16 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
   const u8 = new Uint8Array(buffer);
   const fileKeys: string[] = [];
   let totalUncompressed = 0;
-  const mcmetaCandidates: string[] = [];
-  const manifestCandidates: string[] = [];
-  const iconCandidates: string[] = [];
+  type Candidate = { raw: string; norm: string };
+  const mcmetaCandidates: Candidate[] = [];
+  const manifestCandidates: Candidate[] = [];
+  const iconCandidates: Candidate[] = [];
 
   unzipSync(u8, {
     filter: (file) => {
-      if (file.name.endsWith('/')) return false;
-      fileKeys.push(file.name);
+      const normName = file.name.replace(/\\/g, '/');
+      if (normName.endsWith('/')) return false;
+      fileKeys.push(normName);
       if (fileKeys.length > MAX_SAFE_FILE_COUNT) {
         throw createPreviewLimitError('too_many_files');
       }
@@ -148,30 +151,30 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
           throw createPreviewLimitError('uncompressed_too_large');
         }
       }
-      if (isSystemHiddenFile(file.name)) return false;
+      if (!isSafePath(normName) || isSystemHiddenFile(normName)) return false;
 
-      const base = file.name.split('/').pop() || '';
+      const base = normName.split('/').pop() || '';
       if (base === 'pack.mcmeta' && uncompressed <= 2 * 1024 * 1024) {
-        mcmetaCandidates.push(file.name);
+        mcmetaCandidates.push({ raw: file.name, norm: normName });
       } else if (base === 'manifest.json' && uncompressed <= 2 * 1024 * 1024) {
-        manifestCandidates.push(file.name);
+        manifestCandidates.push({ raw: file.name, norm: normName });
       } else if ((base === 'pack.png' || base === 'pack_icon.png') && uncompressed <= 10 * 1024 * 1024) {
-        iconCandidates.push(file.name);
+        iconCandidates.push({ raw: file.name, norm: normName });
       }
       return false;
     },
   });
 
-  const pickShallowest = (paths: string[]): string | null => {
+  const pickShallowest = (paths: Candidate[]): Candidate | null => {
     if (paths.length === 0) return null;
-    return [...paths].sort((a, b) => a.split('/').length - b.split('/').length)[0];
+    return [...paths].sort((a, b) => a.norm.split('/').length - b.norm.split('/').length)[0];
   };
 
-  const extractSingle = (targetPath: string | null): Uint8Array | null => {
-    if (!targetPath) return null;
+  const extractSingle = (target: Candidate | null): Uint8Array | null => {
+    if (!target) return null;
     try {
-      const out = unzipSync(u8, { filter: (f) => f.name === targetPath });
-      return out[targetPath] ? new Uint8Array(out[targetPath]) : null;
+      const out = unzipSync(u8, { filter: (f) => f.name === target.raw });
+      return out[target.raw] ? new Uint8Array(out[target.raw]) : null;
     } catch {
       return null;
     }
@@ -179,21 +182,35 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
 
   const bestMcmeta = pickShallowest(mcmetaCandidates);
   const bestManifest = pickShallowest(manifestCandidates);
-  const mcmetaBytes = extractSingle(bestMcmeta);
-  const manifestBytes = extractSingle(bestManifest);
-  const packMcmetaText = mcmetaBytes ? strFromU8(mcmetaBytes) : null;
-  const manifestText = manifestBytes ? strFromU8(manifestBytes) : null;
+  const bestIcon =
+    iconCandidates.find((c) => c.norm === 'pack.png') ??
+    iconCandidates.find((c) => c.norm === 'pack_icon.png') ??
+    pickShallowest(iconCandidates);
 
-  let bestIconPath: string | null = null;
-  if (iconCandidates.includes('pack.png')) {
-    bestIconPath = 'pack.png';
-  } else if (iconCandidates.includes('pack_icon.png')) {
-    bestIconPath = 'pack_icon.png';
-  } else if (iconCandidates.length > 0) {
-    bestIconPath = pickShallowest(iconCandidates);
+  let mcmetaBytes: Uint8Array | null = null;
+  let manifestBytes: Uint8Array | null = null;
+  let iconBytes: Uint8Array | null = null;
+
+  const targetRawSet = new Set<string>();
+  if (bestMcmeta) targetRawSet.add(bestMcmeta.raw);
+  if (bestManifest) targetRawSet.add(bestManifest.raw);
+  if (bestIcon) targetRawSet.add(bestIcon.raw);
+
+  if (targetRawSet.size > 0) {
+    try {
+      const combined = unzipSync(u8, { filter: (f) => targetRawSet.has(f.name) });
+      mcmetaBytes = bestMcmeta && combined[bestMcmeta.raw] ? new Uint8Array(combined[bestMcmeta.raw]) : null;
+      manifestBytes = bestManifest && combined[bestManifest.raw] ? new Uint8Array(combined[bestManifest.raw]) : null;
+      iconBytes = bestIcon && combined[bestIcon.raw] ? new Uint8Array(combined[bestIcon.raw]) : null;
+    } catch {
+      mcmetaBytes = extractSingle(bestMcmeta);
+      manifestBytes = extractSingle(bestManifest);
+      iconBytes = extractSingle(bestIcon);
+    }
   }
 
-  const iconBytes = extractSingle(bestIconPath);
+  const packMcmetaText = mcmetaBytes ? strFromU8(mcmetaBytes) : null;
+  const manifestText = manifestBytes ? strFromU8(manifestBytes) : null;
 
   return { fileKeys, packMcmetaText, manifestText, iconBytes };
 }

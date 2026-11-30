@@ -1,6 +1,5 @@
 export const blockRenames: Record<string, string> = {
   "wooden_door": "oak_door",
-  "snow": "snow_block",
   "portal": "nether_portal",
   "anvil_base": "anvil",
   "brick": "bricks",
@@ -194,8 +193,11 @@ export function normalizeLegacyPath(path: string, packFormat: number): string {
     const suffix = match[3] || '';
 
     if (prefix.includes('/block/')) {
-      if (name === 'tallgrass' && packFormat >= 4 && packFormat < 22) {
+      if ((name === 'tallgrass' || name === 'short_grass') && packFormat >= 4 && packFormat < 22) {
         return `${prefix}grass${suffix}`;
+      }
+      if (name === 'grass' && packFormat >= 22) {
+        return `${prefix}short_grass${suffix}`;
       }
       if (blockRenames[name]) {
         return `${prefix}${blockRenames[name]}${suffix}`;

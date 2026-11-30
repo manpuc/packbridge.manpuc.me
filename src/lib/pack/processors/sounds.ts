@@ -216,7 +216,9 @@ function inferJava18Category(bedrockCategory: unknown, bedrockEvent: string, jav
 }
 
 function soundEntryKey(entry: unknown): string {
-  return typeof entry === 'string' ? entry : (entry as Record<string, any>).name;
+  if (typeof entry === 'string') return entry;
+  if (isPlainObject(entry) && typeof entry.name === 'string') return entry.name;
+  return '';
 }
 
 function mergeSoundEntries(existing: unknown[], incoming: unknown[]): unknown[] {
@@ -625,22 +627,24 @@ export function migrateJavaSounds(
     }
 
     if (Array.isArray(data.sounds)) {
-      nextData.sounds = data.sounds.map((s: any) => {
-        if (isPlainObject(s) && s.type === 'event' && typeof s.name === 'string') {
-          if (!s.name.includes(':') || /^minecraft:/i.test(s.name)) {
-            const rewritten = toModernAndTarget(s.name).targetKey;
-            if (isValidJavaEventKey(rewritten)) return { ...s, name: rewritten };
+      nextData.sounds = data.sounds
+        .filter((s: unknown) => typeof s === 'string' || (isPlainObject(s) && typeof s.name === 'string'))
+        .map((s: any) => {
+          if (isPlainObject(s) && s.type === 'event' && typeof s.name === 'string') {
+            if (!s.name.includes(':') || /^minecraft:/i.test(s.name)) {
+              const rewritten = toModernAndTarget(s.name).targetKey;
+              if (isValidJavaEventKey(rewritten)) return { ...s, name: rewritten };
+            }
+            return s;
+          }
+          if (targetPackFormat <= 3) {
+            if (typeof s === 'string') return s.replace(/^minecraft:/i, '');
+            if (isPlainObject(s) && typeof s.name === 'string') {
+              return { ...s, name: s.name.replace(/^minecraft:/i, '') };
+            }
           }
           return s;
-        }
-        if (targetPackFormat <= 3) {
-          if (typeof s === 'string') return s.replace(/^minecraft:/i, '');
-          if (isPlainObject(s) && typeof s.name === 'string') {
-            return { ...s, name: s.name.replace(/^minecraft:/i, '') };
-          }
-        }
-        return s;
-      });
+        });
     }
 
     let isPrimary: boolean;

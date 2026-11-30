@@ -15,7 +15,8 @@ export async function extractFsb5(data: Uint8Array): Promise<Uint8Array | null> 
   const nameSize = view.getUint32(16, true);
   const mode = view.getUint32(24, true);
 
-  if (mode !== 4 && mode !== 5) return null;
+  // shortcut: scans for embedded OggS only; standard FMOD FSB5 Vorbis (mode=15) strips Ogg framing and needs codebook reconstruction — upgrade with an FSB5 Vorbis rebuilder/WASM if full .fsb decoding is needed
+  if (mode !== 4 && mode !== 5 && mode !== 15) return null;
 
   const dataStart = 60 + shdrSize + nameSize;
   if (dataStart >= data.length) return null;

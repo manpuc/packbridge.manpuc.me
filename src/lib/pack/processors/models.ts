@@ -76,11 +76,13 @@ export interface BedrockToJavaOutput {
   outputPath: string;
   content: string;
   warning?: string;
+  versionRank?: number;
 }
 
 export interface BedrockToJavaOptions {
   targetPackFormat?: number;
   externalGeometries?: Map<string, ExtractedBedrockGeometry>;
+  preParsedGeometries?: ExtractedBedrockGeometry[];
 }
 
 function round4(n: number): number {
@@ -179,8 +181,11 @@ function resolveEntityAlias(rawName: string, targetPackFormat: number): string {
 
 function parseVersionRank(identifier: string): number {
   const m = identifier.match(/\.v(\d+)(?:\.(\d+))?(?:\.(\d+))?$/i);
-  if (!m) return 0;
-  return (Number(m[1]) || 0) * 10000 + (Number(m[2]) || 0) * 100 + (Number(m[3]) || 0);
+  if (m) {
+    return (Number(m[1]) || 0) * 10000 + (Number(m[2]) || 0) * 100 + (Number(m[3]) || 0);
+  }
+  const suffix = identifier.match(/_v(\d+)$/i);
+  return suffix ? (Number(suffix[1]) || 0) : 0;
 }
 
 function normalizeBoxBounds(rawCoords: number[]): { origin: Vec3; size: Vec3 } {
@@ -1512,7 +1517,7 @@ export function bedrockToJavaModels(
   options?: BedrockToJavaOptions
 ): BedrockToJavaOutput[] {
   const targetPackFormat = options?.targetPackFormat ?? 46;
-  const geometries = extractBedrockGeometriesFromJson(geoJsonStr);
+  const geometries = options?.preParsedGeometries ?? extractBedrockGeometriesFromJson(geoJsonStr);
   if (geometries.length === 0) return [];
 
   const localMap = new Map<string, ExtractedBedrockGeometry>();
@@ -1571,7 +1576,10 @@ export function bedrockToJavaModels(
     if (!result) continue;
     const prev = bestByOutputPath.get(result.outputPath);
     if (!prev || geo.versionRank >= prev.rank) {
-      bestByOutputPath.set(result.outputPath, { rank: geo.versionRank, output: result });
+      bestByOutputPath.set(result.outputPath, {
+        rank: geo.versionRank,
+        output: { ...result, versionRank: geo.versionRank },
+      });
     }
   }
 

@@ -477,5 +477,39 @@ describe('3D Custom Model Converter (Geo <-> JSON/CEM)', () => {
       const zombieGeo = JSON.parse(strFromU8(out['models/entity/zombie.geo.json']));
       expect(zombieGeo['minecraft:geometry'][0].bones[0].cubes).toHaveLength(1);
     });
+
+    it('prefers higher versionRank across separate Bedrock geometry files regardless of ZIP order (#11)', async () => {
+      const manifest = strToU8(JSON.stringify({
+        format_version: 2,
+        header: { name: 'Models', description: 'M', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 21, 50] },
+        modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+      }));
+      const v2Geo = JSON.stringify({
+        format_version: '1.12.0',
+        'minecraft:geometry': [{
+          description: { identifier: 'geometry.villager_v2', texture_width: 64, texture_height: 64 },
+          bones: [{ name: 'head', pivot: [0, 24, 0], cubes: [{ origin: [-4, 24, -4], size: [8, 10, 8], uv: [0, 0] }] }],
+        }],
+      });
+      const legacyGeo = JSON.stringify({
+        'geometry.villager': {
+          texturewidth: 64,
+          textureheight: 64,
+          bones: [{ name: 'body', pivot: [0, 24, 0], cubes: [{ origin: [-4, 12, -3], size: [8, 12, 6], uv: [16, 20] }] }],
+        },
+      });
+      const res = await convertBuffer(
+        toArrayBuffer(zipSync({
+          'manifest.json': manifest,
+          'models/entity/villager_v2.geo.json': strToU8(v2Geo),
+          'models/mobs.json': strToU8(legacyGeo),
+        })),
+        'villager.mcpack',
+        { ...baseOptions, direction: 'bedrock-to-java' }
+      );
+      const out = unzipSync(res.buffer);
+      const jem = JSON.parse(strFromU8(out['assets/minecraft/optifine/cem/villager.jem']));
+      expect(jem.models[0].id).toBe('head');
+    });
   });
 });

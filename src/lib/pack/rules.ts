@@ -32,8 +32,6 @@ export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
   { match: /^assets\/minecraft\/sounds\/(.*)$/, replace: 'sounds/$1' },
   { match: /^assets\/(minecraft|realms)\/lang\/(?!deprecated\.json$)([^/]+)\.(json|lang)$/i, replace: 'texts/$2.lang' },
   { match: /^assets\/realms\/textures\/(.*)$/, replace: 'textures/gui/realms/$1' },
-  { match: /^assets\/minecraft\/models\/block\/(.*)\.json$/, replace: 'models/entity/block_$1.geo.json' },
-  { match: /^assets\/minecraft\/models\/item\/(.*)\.json$/, replace: 'models/entity/item_$1.geo.json' },
   { match: /^assets\/minecraft\/texts\/splashes\.txt$/, replace: 'texts/splashes.json' },
   { match: /^pack\.png$/, replace: 'pack_icon.png' },
 ];
@@ -75,8 +73,6 @@ export const BEDROCK_TO_JAVA_RULES: PathRule[] = [
   { match: /^texts\/([^/]+)\.lang$/i, replace: 'assets/minecraft/lang/$1.json' },
   { match: /^(?:texts\/)?splashes\.json$/, replace: 'assets/minecraft/texts/splashes.txt' },
   { match: /^(?:textures\/)?flipbook_textures\.json$/i, replace: 'textures/flipbook_textures.json' },
-  { match: /^models\/entity\/block_(.*)\.geo\.json$/, replace: 'assets/minecraft/models/block/$1.json' },
-  { match: /^models\/entity\/item_(.*)\.geo\.json$/, replace: 'assets/minecraft/models/item/$1.json' },
   { match: /^pack_icon\.(png|tga)$/i, replace: 'pack.png' },
   { match: /^pack\.png$/, replace: 'pack.png' },
 ];

@@ -386,4 +386,30 @@ describe('audio processor & fsb5', () => {
     expect(extracted!.byteLength).toBe(80 - 61);
     expect(extracted![5]).toBe(0x02);
   });
+
+  it('handles 0-byte WAV JUNK chunks before fmt and FSB5 mode=15 with embedded OggS (#4, #18)', async () => {
+    // Build a 6-channel WAV with a 0-byte 'JUNK' chunk before 'fmt '
+    const wavWithJunk = new Uint8Array(52);
+    const wv = new DataView(wavWithJunk.buffer);
+    wavWithJunk.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
+    wv.setUint32(4, 44, true);
+    wavWithJunk.set([0x57, 0x41, 0x56, 0x45], 8); // WAVE
+    wavWithJunk.set([0x4a, 0x55, 0x4e, 0x4b], 12); // JUNK
+    wv.setUint32(16, 0, true); // 0-byte chunk size
+    wavWithJunk.set([0x66, 0x6d, 0x74, 0x20], 20); // fmt 
+    wv.setUint32(24, 16, true);
+    wv.setUint16(28, 1, true); // PCM
+    wv.setUint16(30, 6, true); // 6 channels
+    const res = await reencodeAudio(wavWithJunk);
+    expect(res.status).toBe('reencoded');
+    expect(mocks.execCalls.some(args => args.includes('-ac') && args.includes('2'))).toBe(true);
+
+    // FSB5 mode=15 with embedded OggS
+    const fsb15 = new Uint8Array(70);
+    const fv = new DataView(fsb15.buffer);
+    fv.setUint32(0, 0x35425346, true);
+    fv.setUint32(24, 15, true);
+    fsb15.set([0x4f, 0x67, 0x67, 0x53], 64);
+    expect(await extractFsb5(fsb15)).not.toBeNull();
+  });
 });

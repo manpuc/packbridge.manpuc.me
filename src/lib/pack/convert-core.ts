@@ -110,7 +110,7 @@ import {
   extractBedrockContainerAssetsFromJava,
   synthesizeJavaContainersFromBedrock,
 } from './processors/container-gui';
-import { isSafePath, createZipSafetyFilter, type ZipSafetyTracker } from './security';
+import { isSafePath, isSystemHiddenFile, createZipSafetyFilter, type ZipSafetyTracker } from './security';
 
 const MEDIA_EXTENSIONS = new Set(['.png', '.ogg', '.mp3', '.fsb', '.jpg', '.jpeg', '.webp']);
 
@@ -155,6 +155,17 @@ export async function convertBuffer(
     throw new Error(`Invalid or corrupted ZIP archive: ${err instanceof Error ? err.message : String(err)}`);
   }
   fileBuffer = null as unknown as ArrayBuffer;
+  if (Object.keys(sourceFiles).some((k) => k.includes('\\'))) {
+    const normalizedFiles: Record<string, Uint8Array> = Object.create(null);
+    for (const [rawKey, val] of Object.entries(sourceFiles)) {
+      const normKey = rawKey.replace(/\\/g, '/');
+      if (!isSafePath(normKey) || isSystemHiddenFile(normKey)) continue;
+      if (!Object.hasOwn(normalizedFiles, normKey) || !rawKey.includes('\\')) {
+        normalizedFiles[normKey] = val;
+      }
+    }
+    sourceFiles = normalizedFiles;
+  }
   const targetFiles: Zippable = Object.create(null);
 
   const report: PackReport = {
@@ -186,6 +197,10 @@ export async function convertBuffer(
   // Pre-scan for metadata & pack root (prefer shallowest pack.mcmeta or manifest.json, or root folder containing assets/textures)
   let packRoot = "";
   let bestRootDepth = Infinity;
+  let hasMcmetaAtBestRoot = false;
+  let hasManifestAtBestRoot = false;
+  let mcmetaDesc: unknown = undefined;
+  let manifestDesc: unknown = undefined;
   let detectedSourcePackFormat: number | null = null;
   let detectedSourceMinPackFormat: number | null = null;
   let detectedSourceBedrockMinEngine: BedrockSemver | null = null;
@@ -200,16 +215,30 @@ export async function convertBuffer(
       const parts = path.split('/');
       parts.pop();
       const depth = parts.length;
-      if (depth >= bestRootDepth) continue;
-      bestRootDepth = depth;
-      packRoot = parts.join('/') + (parts.length > 0 ? '/' : '');
+      if (depth > bestRootDepth) continue;
+      const candidateRoot = parts.join('/') + (parts.length > 0 ? '/' : '');
+      if (depth < bestRootDepth) {
+        bestRootDepth = depth;
+        packRoot = candidateRoot;
+        hasMcmetaAtBestRoot = false;
+        hasManifestAtBestRoot = false;
+        mcmetaDesc = undefined;
+        manifestDesc = undefined;
+        detectedSourcePackFormat = null;
+        detectedSourceMinPackFormat = null;
+        detectedSourceBedrockMinEngine = null;
+      } else if (candidateRoot !== packRoot) {
+        continue;
+      }
+      if ((isMcmeta && hasMcmetaAtBestRoot) || (isManifest && hasManifestAtBestRoot)) continue;
 
       try {
         const text = strFromU8(sourceFiles[path]);
         const data = parseJsonc(text) as Record<string, any>;
         if (isManifest) {
+          hasManifestAtBestRoot = true;
           if (data.header?.name) packName = String(data.header.name);
-          if (data.header?.description !== undefined) packDescription = data.header.description;
+          if (data.header?.description !== undefined) manifestDesc = data.header.description;
           if (typeof data.header?.uuid === 'string') headerUuid = data.header.uuid;
           if (typeof data.modules?.[0]?.uuid === 'string') moduleUuid = data.modules[0].uuid;
           if (Array.isArray(data.header?.min_engine_version) && data.header.min_engine_version.length >= 3) {
@@ -220,7 +249,8 @@ export async function convertBuffer(
             ];
           }
         } else if (isMcmeta) {
-          if (data.pack?.description !== undefined) packDescription = data.pack.description;
+          hasMcmetaAtBestRoot = true;
+          if (data.pack?.description !== undefined) mcmetaDesc = data.pack.description;
           const rawFormat = extractPackFormat(data.pack);
           if (rawFormat !== null) {
             detectedSourcePackFormat = rawFormat;
@@ -233,6 +263,9 @@ export async function convertBuffer(
       } catch { }
     }
   }
+  packDescription = direction.startsWith('java')
+    ? (mcmetaDesc ?? manifestDesc ?? packDescription)
+    : (manifestDesc ?? mcmetaDesc ?? packDescription);
 
   // 2. Fallback: if no pack.mcmeta/manifest.json found at top level, check for nested assets/ or textures/ directories
   if (bestRootDepth === Infinity) {
@@ -302,37 +335,39 @@ export async function convertBuffer(
     return true;
   };
 
-  // Pre-scan Bedrock subpacks (`subpacks/<folder>/...`) so the richest subpack is merged into the main pack
+  // Pre-scan Bedrock subpacks (`subpacks/<folder>/...`) so the richest subpack is merged into the main pack (bedrock-to-java only)
   let activeSubpackFolder: string | null = null;
-  const subpackCounts = new Map<string, number>();
-
-  for (const p of filePaths) {
-    if (!p.startsWith(packRoot)) continue;
-    const rel = p.substring(packRoot.length);
-    const spMatch = rel.match(/^subpacks\/([^/]+)\/(.+)$/);
-    if (spMatch) {
-      subpackCounts.set(spMatch[1], (subpackCounts.get(spMatch[1]) || 0) + 1);
-    }
-  }
-
-  if (subpackCounts.size > 0) {
-    let maxFiles = -1;
-    for (const [folder, count] of subpackCounts.entries()) {
-      if (count > maxFiles) {
-        maxFiles = count;
-        activeSubpackFolder = folder;
-      }
-    }
-  }
-
   const activeSubpackPaths = new Set<string>();
-  if (activeSubpackFolder) {
-    const spPrefix = `subpacks/${activeSubpackFolder}/`;
+  if (direction === 'bedrock-to-java') {
+    const subpackCounts = new Map<string, number>();
+
     for (const p of filePaths) {
       if (!p.startsWith(packRoot)) continue;
       const rel = p.substring(packRoot.length);
-      if (rel.startsWith(spPrefix)) {
-        activeSubpackPaths.add(rel.substring(spPrefix.length));
+      const spMatch = rel.match(/^subpacks\/([^/]+)\/(.+)$/);
+      if (spMatch) {
+        subpackCounts.set(spMatch[1], (subpackCounts.get(spMatch[1]) || 0) + 1);
+      }
+    }
+
+    if (subpackCounts.size > 0) {
+      let maxFiles = -1;
+      for (const [folder, count] of subpackCounts.entries()) {
+        if (count > maxFiles) {
+          maxFiles = count;
+          activeSubpackFolder = folder;
+        }
+      }
+    }
+
+    if (activeSubpackFolder) {
+      const spPrefix = `subpacks/${activeSubpackFolder}/`;
+      for (const p of filePaths) {
+        if (!p.startsWith(packRoot)) continue;
+        const rel = p.substring(packRoot.length);
+        if (rel.startsWith(spPrefix)) {
+          activeSubpackPaths.add(rel.substring(spPrefix.length).toLowerCase());
+        }
       }
     }
   }
@@ -370,7 +405,7 @@ export async function convertBuffer(
       if (spMatch) {
         if (spMatch[1] !== activeSubpackFolder) continue;
         rel = spMatch[2];
-      } else if (activeSubpackPaths.has(rel)) {
+      } else if (activeSubpackPaths.has(rel.toLowerCase())) {
         continue;
       }
       bedrockActiveFiles.set(rel.toLowerCase(), { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
@@ -455,7 +490,9 @@ export async function convertBuffer(
           }
         }
       }
-      pendingBedrockPbrGroups.set(groupKey, group);
+      if (options.enablePbrConversion) {
+        pendingBedrockPbrGroups.set(groupKey, group);
+      }
     }
   }
   const javaOutputPngDims = new Map<string, { width: number; height: number }>();
@@ -580,10 +617,14 @@ export async function convertBuffer(
 
     if (!cachedBedrockDirtBytes) {
       for (const [k, v] of Object.entries(sourceFiles)) {
-        if (/textures\/blocks?\/dirt\.(png|tga)$/i.test(k)) {
-          if (activeSubpackFolder && k.includes(`subpacks/${activeSubpackFolder}`)) {
-            cachedBedrockDirtBytes = v;
-            break;
+        if (!k.startsWith(packRoot)) continue;
+        const rel = k.substring(packRoot.length);
+        if (/textures\/blocks?\/dirt\.(png|tga)$/i.test(rel)) {
+          if (rel.startsWith('subpacks/')) {
+            if (activeSubpackFolder && rel.startsWith(`subpacks/${activeSubpackFolder}/`)) {
+              cachedBedrockDirtBytes = v;
+              break;
+            }
           } else if (!cachedBedrockDirtBytes) {
             cachedBedrockDirtBytes = v;
           }
@@ -591,6 +632,14 @@ export async function convertBuffer(
       }
     }
   }
+
+  const keepSourceForSky =
+    direction === 'java-to-bedrock' &&
+    filePaths.some(
+      (p) => p.startsWith(packRoot) && isJavaOverworldSkyPath(p.substring(packRoot.length)) && p.toLowerCase().endsWith('.properties')
+    );
+  let sourcePackMcmetaPath: string | null = null;
+  let sourceManifestPath: string | null = null;
 
   let processedCount = 0;
   let lastProgressTime = performance.now();
@@ -604,6 +653,9 @@ export async function convertBuffer(
     }
 
     const content = sourceFiles[path];
+    if (!keepSourceForSky) {
+      delete sourceFiles[path];
+    }
     if (!path.startsWith(packRoot)) {
       report.skippedCount++;
       report.details.push({ filename: path, status: 'skipped', reason: 'Outside of pack root directory' });
@@ -612,8 +664,8 @@ export async function convertBuffer(
 
     let relativePath = path.substring(packRoot.length);
 
-    // Resolve Bedrock subpack hierarchy (`subpacks/<folder>/...`)
-    if (direction === 'bedrock-to-java' || direction === 'bedrock-to-bedrock') {
+    // Resolve Bedrock subpack hierarchy (`subpacks/<folder>/...`) for bedrock-to-java only
+    if (direction === 'bedrock-to-java') {
       const spMatch = relativePath.match(/^subpacks\/([^/]+)\/(.+)$/);
       if (spMatch) {
         if (spMatch[1] !== activeSubpackFolder) {
@@ -622,7 +674,7 @@ export async function convertBuffer(
           continue;
         }
         relativePath = spMatch[2];
-      } else if (activeSubpackPaths.has(relativePath)) {
+      } else if (activeSubpackPaths.has(relativePath.toLowerCase())) {
         report.skippedCount++;
         report.details.push({ filename: path, status: 'skipped', reason: `Overridden by active subpack (${activeSubpackFolder})` });
         continue;
@@ -1717,17 +1769,11 @@ export async function convertBuffer(
           ...(note ? { reason: note } : {})
         });
       } else {
-        // Special metadata handling
+        // Special metadata handling (deferred to Finalization so metadata-only packs don't bypass zero-converted guard)
         if (direction === 'java-to-bedrock' && relativePath === 'pack.mcmeta') {
-          const manifestStr = generateManifestContent(packName, packDescription, headerUuid, moduleUuid, targetBedrockVersion.minEngineVersion);
-          targetFiles['manifest.json'] = [strToU8(manifestStr), { level: getFileCompressionLevel('manifest.json') }];
-          report.convertedCount++;
-          report.details.push({ filename: path, status: 'converted', outputPath: 'manifest.json' });
+          sourcePackMcmetaPath = path;
         } else if (direction === 'bedrock-to-java' && relativePath === 'manifest.json') {
-          const mcmetaStr = generateMcmetaContent(packDescription, targetJavaVersion.packFormat);
-          targetFiles['pack.mcmeta'] = [strToU8(mcmetaStr), { level: getFileCompressionLevel('pack.mcmeta') }];
-          report.convertedCount++;
-          report.details.push({ filename: path, status: 'converted', outputPath: 'pack.mcmeta' });
+          sourceManifestPath = path;
         } else if (relativePath === 'pack_icon.png' || relativePath === 'pack.png' || relativePath.endsWith('/pack_icon.png') || relativePath.endsWith('/pack.png')) {
           const iconName = direction === 'java-to-bedrock' ? 'pack_icon.png' : 'pack.png';
           if (targetFiles[iconName]) {
@@ -1882,6 +1928,14 @@ export async function convertBuffer(
   await composeLegacyJavaSheet('icons', 'assets/minecraft/textures/gui/icons.png', true);
   await composeLegacyJavaSheet('widgets', 'assets/minecraft/textures/gui/widgets.png', hasWidgetButtonSprite);
   await composeLegacyJavaSheet('bars', 'assets/minecraft/textures/gui/bars.png', true);
+  pendingBedrockHotbarParts.clear();
+  pendingBedrockLegacyGuiSheets.length = 0;
+  pendingGuiSheetEntries.icons.length = 0;
+  pendingGuiSheetEntries.widgets.length = 0;
+  pendingGuiSheetEntries.bars.length = 0;
+  pendingGuiSheetBases.icons = undefined;
+  pendingGuiSheetBases.widgets = undefined;
+  pendingGuiSheetBases.bars = undefined;
 
   // Container GUI Composition Phase
   if (direction === 'java-to-bedrock' && pendingJavaContainers.size > 0) {
@@ -2122,6 +2176,12 @@ export async function convertBuffer(
   for (const key of Object.keys(sourceFiles)) {
     delete sourceFiles[key];
   }
+  pendingJavaContainers.clear();
+  pendingBedrockContainerUi.clear();
+  pendingJavaContainerBases.clear();
+  pendingJavaContainerSprites.clear();
+  pendingJavaSkyFiles.clear();
+  pendingBedrockCubemap.clear();
 
   // Grass block side composition phase (Java grass_block_side + _overlay -> Bedrock grass_side.tga)
   if (direction === 'java-to-bedrock' && (pendingJavaGrassSide || pendingJavaGrassSideOverlay)) {
@@ -2509,18 +2569,22 @@ export async function convertBuffer(
   // 3D Custom Model & Entity Geometry Conversion Phase (Deferred for cross-file parent/.jpm/:parent inheritance)
   if (direction === 'bedrock-to-java' && options.enableModelConversion && pendingBedrockModels.length > 0) {
     const externalGeometries = new Map<string, ExtractedBedrockGeometry>();
-    for (const entry of pendingBedrockModels) {
-      for (const g of extractBedrockGeometriesFromJson(entry.rawText)) {
+    const parsedByEntry = pendingBedrockModels.map((entry) => {
+      const geos = extractBedrockGeometriesFromJson(entry.rawText);
+      for (const g of geos) {
         externalGeometries.set(g.baseIdentifier.toLowerCase(), g);
         externalGeometries.set(g.identifier.toLowerCase(), g);
       }
-    }
+      return { entry, geos };
+    });
 
-    for (const entry of pendingBedrockModels) {
+    const writtenModelRanks = new Map<string, number>();
+    for (const { entry, geos } of parsedByEntry) {
       try {
         const outputs = bedrockToJavaModels(entry.rawText, entry.relativePath, {
           targetPackFormat: targetJavaVersion.packFormat,
           externalGeometries,
+          preParsedGeometries: geos,
         });
         if (outputs.length === 0) {
           report.skippedCount++;
@@ -2530,6 +2594,10 @@ export async function convertBuffer(
         let wroteAny = false;
         for (const out of outputs) {
           if (!isSafePath(out.outputPath) || !isValidJavaAssetPath(out.outputPath)) continue;
+          const rank = out.versionRank ?? 0;
+          const prevRank = writtenModelRanks.get(out.outputPath);
+          if (prevRank !== undefined && rank < prevRank) continue;
+          writtenModelRanks.set(out.outputPath, rank);
           const alreadyWritten = Boolean(targetFiles[out.outputPath]);
           targetFiles[out.outputPath] = [strToU8(out.content), { level: getFileCompressionLevel(out.outputPath) }];
           if (!alreadyWritten) report.convertedCount++;
@@ -2654,6 +2722,17 @@ export async function convertBuffer(
     }
   }
 
+  pendingJavaGrassSide = null;
+  pendingJavaGrassSideOverlay = null;
+  pendingJavaDialFrames.clear();
+  pendingJavaDialStrips.clear();
+  pendingBedrockDialAtlases.clear();
+  pendingBedrockDialIcons.length = 0;
+  pendingBedrockPbrGroups.clear();
+  pendingBedrockModels.length = 0;
+  pendingJavaModels.length = 0;
+  cachedBedrockDirtBytes = null;
+
   // Finalization Phase
   // Only synthesize and append metadata if there was at least one legitimately converted pack file
   if (report.convertedCount > 0) {
@@ -2727,6 +2806,8 @@ export async function convertBuffer(
           targetFiles[tPath] = [strToU8(serializeLangEntries(entries)), { level: 1 }];
         }
       }
+      mergedLangs.clear();
+      mergedLangPrimaryKeys.clear();
 
       if (options.enablePbrConversion && bedrockPbrSets.size > 0) {
         for (const [baseNoExt, meta] of bedrockPbrSets.entries()) {
@@ -2763,17 +2844,12 @@ export async function convertBuffer(
         );
         targetFiles['manifest.json'] = [strToU8(manifestStr), { level: getFileCompressionLevel('manifest.json') }];
         report.convertedCount++;
-        report.details.push({ filename: 'pack.mcmeta', status: 'converted', outputPath: 'manifest.json', reason: 'Generated fallback manifest' });
-      } else if (pbrCapabilities) {
-        const manifestStr = generateManifestContent(
-          packName,
-          packDescription,
-          headerUuid,
-          moduleUuid,
-          targetBedrockVersion.minEngineVersion,
-          pbrCapabilities
-        );
-        targetFiles['manifest.json'] = [strToU8(manifestStr), { level: getFileCompressionLevel('manifest.json') }];
+        report.details.push({
+          filename: sourcePackMcmetaPath || 'pack.mcmeta',
+          status: 'converted',
+          outputPath: 'manifest.json',
+          ...(!sourcePackMcmetaPath ? { reason: 'Generated fallback manifest' } : {}),
+        });
       }
     } else if (direction === 'bedrock-to-java' || direction === 'java-to-java') {
       if (direction === 'bedrock-to-java') {
@@ -2874,13 +2950,23 @@ export async function convertBuffer(
         const mcmetaStr = generateMcmetaContent(packDescription, targetJavaVersion.packFormat);
         targetFiles['pack.mcmeta'] = [strToU8(mcmetaStr), { level: getFileCompressionLevel('pack.mcmeta') }];
         report.convertedCount++;
-        report.details.push({ filename: 'manifest.json', status: 'converted', outputPath: 'pack.mcmeta' });
+        report.details.push({ filename: sourceManifestPath || 'manifest.json', status: 'converted', outputPath: 'pack.mcmeta' });
       }
     }
-  } else if (pendingBedrockFlipbooks.length > 0) {
-    for (const { sourcePath } of pendingBedrockFlipbooks) {
+  } else {
+    if (sourcePackMcmetaPath) {
       report.skippedCount++;
-      report.details.push({ filename: sourcePath, status: 'skipped', reason: 'Matching block texture not found in terrain atlas' });
+      report.details.push({ filename: sourcePackMcmetaPath, status: 'skipped', reason: 'No convertible resource pack assets found' });
+    }
+    if (sourceManifestPath) {
+      report.skippedCount++;
+      report.details.push({ filename: sourceManifestPath, status: 'skipped', reason: 'No convertible resource pack assets found' });
+    }
+    if (pendingBedrockFlipbooks.length > 0) {
+      for (const { sourcePath } of pendingBedrockFlipbooks) {
+        report.skippedCount++;
+        report.details.push({ filename: sourcePath, status: 'skipped', reason: 'Matching block texture not found in terrain atlas' });
+      }
     }
   }
 

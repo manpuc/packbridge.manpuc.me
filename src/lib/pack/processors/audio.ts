@@ -173,8 +173,8 @@ export function inspectWavChannels(buf: Uint8Array): number | null {
       const channels = view.getUint16(offset + 10, true);
       return channels >= 1 ? channels : null;
     }
+    if (chunkSize > buf.byteLength - offset - 8) break;
     const step = 8 + chunkSize + (chunkSize & 1);
-    if (step <= 8) break;
     offset += step;
   }
   return null;
