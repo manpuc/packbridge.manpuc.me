@@ -130,6 +130,7 @@ function createPreviewLimitError(safetyReason: ZipPreviewLimitReason): ZipPrevie
 export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
   const u8 = new Uint8Array(buffer);
   const fileKeys: string[] = [];
+  let fileCount = 0;
   let totalUncompressed = 0;
   type Candidate = { raw: string; norm: string };
   const mcmetaCandidates: Candidate[] = [];
@@ -140,8 +141,8 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
     filter: (file) => {
       const normName = file.name.replace(/\\/g, '/');
       if (normName.endsWith('/')) return false;
-      fileKeys.push(normName);
-      if (fileKeys.length > MAX_SAFE_FILE_COUNT) {
+      fileCount++;
+      if (fileCount > MAX_SAFE_FILE_COUNT) {
         throw createPreviewLimitError('too_many_files');
       }
       const uncompressed = file.originalSize ?? 0;
@@ -152,6 +153,7 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
         }
       }
       if (!isSafePath(normName) || isSystemHiddenFile(normName)) return false;
+      fileKeys.push(normName);
 
       const base = normName.split('/').pop() || '';
       if (base === 'pack.mcmeta' && uncompressed <= 2 * 1024 * 1024) {

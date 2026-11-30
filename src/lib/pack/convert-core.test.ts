@@ -226,6 +226,7 @@ describe('convertBuffer', () => {
     expect(previewBuf.byteLength).toBe(0);
     expect(JSON.parse(preview.packMcmetaText!).pack.pack_format).toBe(46);
     expect(preview.fileKeys).toContain('assets/minecraft/textures/block/stone.png');
+    expect(preview.fileKeys).not.toContain('__MACOSX/._pack.mcmeta');
 
     // 6b. inspectZipPreview ignores corrupt nested pack.mcmeta when shallowest pack.mcmeta is valid
     const corruptNestedZip = zipSync({
@@ -3191,5 +3192,47 @@ describe('convertBuffer', () => {
     const parsedCollided = JSON.parse(collided!);
     expect(parsedCollided['entity.zombified_piglin.hurt'].sounds).toContain('mob/zombiepig/zpighurt1');
     expect(parsedCollided['entity.zombified_piglin.hurt'].sounds).toContain('mob/zombiepig/zpighurt2');
+  });
+
+  it('excludes unsafe and hidden paths from inspectZipPreview fileKeys while enforcing DoS limits', () => {
+    const filteredZip = zipSync({
+      '__MACOSX/._stone.png': new Uint8Array([1, 2, 3]),
+      'dir/.DS_Store': new Uint8Array([1, 2, 3]),
+      '../escape.png': new Uint8Array([1, 2, 3]),
+      'assets/../bad.png': new Uint8Array([1, 2, 3]),
+      'assets/minecraft/textures/block/stone.png': encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4)),
+    });
+    const preview = inspectZipPreview(toArrayBuffer(filteredZip));
+    expect(preview.fileKeys).toEqual(['assets/minecraft/textures/block/stone.png']);
+
+    // uncompressed_too_large still triggers on hidden entries
+    const hugeZip = zipSync({ '__MACOSX/._huge.bin': new Uint8Array(0) });
+    for (let i = 0; i <= hugeZip.length - 46; i++) {
+      if (hugeZip[i] === 0x50 && hugeZip[i + 1] === 0x4b && hugeZip[i + 2] === 0x01 && hugeZip[i + 3] === 0x02) {
+        new DataView(hugeZip.buffer, hugeZip.byteOffset, hugeZip.byteLength).setUint32(i + 24, 1024 * 1024 * 1024 + 1, true);
+        break;
+      }
+    }
+    let sizeErr: unknown;
+    try {
+      inspectZipPreview(toArrayBuffer(hugeZip));
+    } catch (e) {
+      sizeErr = e;
+    }
+    expect((sizeErr as { safetyReason?: string })?.safetyReason).toBe('uncompressed_too_large');
+
+    // too_many_files still triggers on hidden entries
+    const manyEntries: Record<string, Uint8Array> = {};
+    for (let i = 0; i <= 25000; i++) {
+      manyEntries[`__MACOSX/._f${i}`] = new Uint8Array(0);
+    }
+    const manyZip = zipSync(manyEntries, { level: 0 });
+    let countErr: unknown;
+    try {
+      inspectZipPreview(toArrayBuffer(manyZip));
+    } catch (e) {
+      countErr = e;
+    }
+    expect((countErr as { safetyReason?: string })?.safetyReason).toBe('too_many_files');
   });
 });
