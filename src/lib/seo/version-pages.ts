@@ -131,10 +131,6 @@ export function getAllVersionPages(): VersionPageSpec[] {
   return VERSION_PAGES;
 }
 
-export function getVersionPage(direction: string, pairSlug: string): VersionPageSpec | undefined {
-  return VERSION_PAGES.find(p => p.direction === direction && p.pairSlug === pairSlug);
-}
-
 const countsCache = new Map<string, MappingCounts>();
 
 /**

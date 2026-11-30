@@ -19,7 +19,7 @@ PackBridge は、Minecraft のリソースパック・テクスチャパック�
 
 - **フレームワーク**: Astro
 - **UI / ロジック**: React, TypeScript, Framer Motion
-- **アーカイブ処理**: fflate, JSZip
+- **アーカイブ処理**: fflate
 - **音声処理**: ffmpeg.wasm, FSB5 パーサー
 - **データソース**: GeyserMC mappings, PrismarineJS (minecraft-data)
 

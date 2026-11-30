@@ -28,7 +28,7 @@ function paethPredictor(a: number, b: number, c: number): number {
 }
 
 /**
- * Pure-JS synchronous PNG decoder (supports 8-bit Grayscale, RGB, Palette, Grayscale+Alpha, RGBA).
+ * Pure-JS synchronous PNG decoder (supports 1/2/4/8/16-bit Grayscale, RGB, Palette, Grayscale+Alpha, RGBA, and Adam7 interlace).
  * Primary path for PBR data maps (MER/normal/heightmap) where pixel values are raw data:
  * Canvas decoding can alter values via color management or premultiplied alpha, and Worker
  * environments without OffscreenCanvas still require synchronous decoding.

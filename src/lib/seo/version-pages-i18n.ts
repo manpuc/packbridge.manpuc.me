@@ -9,21 +9,8 @@ export interface VersionPageLocalizedCopy {
   breadcrumbHome: string;
   breadcrumbConvert: string;
   breadcrumbCurrent: string;
-  specsHeading: string;
-  sourceLabel: string;
-  targetLabel: string;
-  packFormatLabel: string;
-  minEngineLabel: string;
-  mappingHeading: string;
-  mappingSubtitle: string;
-  texturesLabel: string;
-  soundsLabel: string;
-  langKeysLabel: string;
-  totalAssetsLabel: string;
   notesHeading: string;
   notes: string[];
-  faqHeading: string;
-  faqs: { question: string; answer: string }[];
   relatedHeading: string;
   reverseLinkLabel: string;
   otherVersionsHeading: string;
@@ -41,8 +28,6 @@ export interface ConvertHubLocalizedCopy {
   j2bSub: string;
   b2jHeading: string;
   b2jSub: string;
-  assetsMappedUnit: string;
-  openConverterCta: string;
   backToGenericTitle: string;
   backToGenericDesc: string;
   backToGenericCta: string;
@@ -240,13 +225,8 @@ export function getVersionPageCopy(
   const toVer = spec.slugTo;
   const jVer = spec.javaDisplayVersion;
   const bVer = spec.bedrockDisplayVersion;
-  const pf = spec.javaPackFormat;
-  const mev = `[${spec.bedrockMinEngineVersion.join(', ')}]`;
   const notes = PAIR_NOTES[lang]?.[spec.basePairKey] ?? PAIR_NOTES.en[spec.basePairKey];
 
-  const tCount = counts.textures.toLocaleString();
-  const sCount = counts.sounds.toLocaleString();
-  const lCount = counts.lang.toLocaleString();
   const totalCount = counts.total.toLocaleString();
 
   switch (lang) {
@@ -265,34 +245,8 @@ export function getVersionPageCopy(
         breadcrumbHome: 'ホーム',
         breadcrumbConvert: 'バージョン別変換',
         breadcrumbCurrent: `${isJ2B ? 'Java' : 'Bedrock'} ${fromVer} → ${isJ2B ? 'Bedrock' : 'Java'} ${toVer}`,
-        specsHeading: `${fromVer} → ${toVer} 変換スペックと対応アセット数`,
-        sourceLabel: `変換元 (${isJ2B ? 'Java Edition' : 'Bedrock Edition'})`,
-        targetLabel: `変換先 (${isJ2B ? 'Bedrock Edition' : 'Java Edition'})`,
-        packFormatLabel: `Java pack_format`,
-        minEngineLabel: `Bedrock min_engine_version`,
-        mappingHeading: 'このバージョンペアの専用マッピング定義数',
-        mappingSubtitle: `実ファイル（${spec.mappingFile}）に基づく ${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'} 変換テーブルの内訳`,
-        texturesLabel: 'テクスチャパス',
-        soundsLabel: 'サウンド定義',
-        langKeysLabel: '言語キー (.lang/.json)',
-        totalAssetsLabel: '合計マッピング定義',
         notesHeading: `${fromVer} と ${toVer} 間の仕様・変換のポイント`,
         notes,
-        faqHeading: `${fromVer} → ${toVer} 変換のよくある質問`,
-        faqs: [
-          {
-            question: `${fromName} のリソースパックは ${toName} でそのまま使えますか？`,
-            answer: `いいえ、そのままではファイル構造とメタデータが異なるため読み込めません。PackBridge では ${
-              isJ2B
-                ? `Java ${jVer}（pack_format ${pf}）の pack.mcmeta と assets/minecraft/ 構造を、統合版 ${bVer}（min_engine_version ${mev}）の manifest.json と textures/ 構造へ`
-                : `統合版 ${bVer}（min_engine_version ${mev}）の manifest.json と textures/ 構造を、Java ${jVer}（pack_format ${pf}）の pack.mcmeta と assets/minecraft/ 構造へ`
-            }自動変換します。`,
-          },
-          {
-            question: `${fromVer} から ${toVer} への変換ではテクスチャ以外の音や言語も変換されますか？`,
-            answer: `はい。このバージョンペアでは ${tCount} 件のテクスチャパスに加え、${sCount} 件のサウンド定義および ${lCount} 件の言語キー（合計 ${totalCount} 件）のマッピングに対応しています。すべての処理はお使いのブラウザ内で完結し、外部サーバーへファイルが送信されることはありません。`,
-          },
-        ],
         relatedHeading: '関連するバージョン変換ペア',
         reverseLinkLabel: `逆方向で変換する: ${isJ2B ? `統合版 ${bVer} → Java ${jVer}` : `Java ${jVer} → 統合版 ${bVer}`}`,
         otherVersionsHeading: `同じ方向（${isJ2B ? 'Java → 統合版' : '統合版 → Java'}）の他バージョン`,
@@ -315,34 +269,8 @@ export function getVersionPageCopy(
         breadcrumbHome: '首页',
         breadcrumbConvert: '按版本转换',
         breadcrumbCurrent: `${fromName} → ${toName}`,
-        specsHeading: `${fromVer} → ${toVer} 版本规格与支持资产数`,
-        sourceLabel: `源版本 (${isJ2B ? 'Java 版' : '基岩版'})`,
-        targetLabel: `目标版本 (${isJ2B ? '基岩版' : 'Java 版'})`,
-        packFormatLabel: 'Java pack_format',
-        minEngineLabel: '基岩版 min_engine_version',
-        mappingHeading: '当前版本对专属映射条目数',
-        mappingSubtitle: `基于 ${spec.mappingFile} 的 ${isJ2B ? 'Java → 基岩版' : '基岩版 → Java'} 实测映射统计`,
-        texturesLabel: '纹理材质路径',
-        soundsLabel: '音效事件定义',
-        langKeysLabel: '语言翻译键',
-        totalAssetsLabel: '映射规则总计',
         notesHeading: `${fromVer} 与 ${toVer} 转换注意事项`,
         notes,
-        faqHeading: `${fromVer} 转 ${toVer} 常见问题`,
-        faqs: [
-          {
-            question: `${fromName} 的材质包可以直接在 ${toName} 中使用吗？`,
-            answer: `不能直接使用，因为两者的目录结构与元数据格式完全不同。PackBridge 会自动将 ${
-              isJ2B
-                ? `Java ${jVer}（pack_format ${pf}）的 pack.mcmeta 与 assets/minecraft/ 结构转换为基岩版 ${bVer}（min_engine_version ${mev}）所需的 manifest.json 与 textures/ 结构`
-                : `基岩版 ${bVer}（min_engine_version ${mev}）的 manifest.json 与 textures/ 结构转换为 Java ${jVer}（pack_format ${pf}）所需的 pack.mcmeta 与 assets/minecraft/ 结构`
-            }。`,
-          },
-          {
-            question: `从 ${fromVer} 转换到 ${toVer} 时，除了贴图还会转换音效和语言文件吗？`,
-            answer: `是的。该版本对内置了 ${tCount} 条纹理路径、${sCount} 条音效定义以及 ${lCount} 条语言键（共计 ${totalCount} 条映射）。所有转换均在您的浏览器本地完成，文件绝不会上传到服务器。`,
-          },
-        ],
         relatedHeading: '相关版本转换入口',
         reverseLinkLabel: `反向转换：${isJ2B ? `基岩版 ${bVer} → Java ${jVer}` : `Java ${jVer} → 基岩版 ${bVer}`}`,
         otherVersionsHeading: `同方向（${isJ2B ? 'Java → 基岩版' : '基岩版 → Java'}）其他版本`,
@@ -365,34 +293,8 @@ export function getVersionPageCopy(
         breadcrumbHome: '홈',
         breadcrumbConvert: '버전별 변환',
         breadcrumbCurrent: `${fromName} → ${toName}`,
-        specsHeading: `${fromVer} → ${toVer} 변환 사양 및 매핑 통계`,
-        sourceLabel: `원본 버전 (${isJ2B ? 'Java Edition' : 'Bedrock Edition'})`,
-        targetLabel: `대상 버전 (${isJ2B ? 'Bedrock Edition' : 'Java Edition'})`,
-        packFormatLabel: 'Java pack_format',
-        minEngineLabel: 'Bedrock min_engine_version',
-        mappingHeading: '이 버전 페어의 전용 매핑 수',
-        mappingSubtitle: `${spec.mappingFile} 기준 ${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'} 매핑 항목 내역`,
-        texturesLabel: '텍스처 경로',
-        soundsLabel: '사운드 정의',
-        langKeysLabel: '언어 키',
-        totalAssetsLabel: '총 매핑 규칙',
         notesHeading: `${fromVer} ↔ ${toVer} 버전별 변환 참고사항`,
         notes,
-        faqHeading: `${fromVer} → ${toVer} 자주 묻는 질문`,
-        faqs: [
-          {
-            question: `${fromName} 리소스팩을 ${toName}에서 그대로 사용할 수 있나요?`,
-            answer: `아니요, 폴더 구조와 메타데이터 형식이 달라 그대로 작동하지 않습니다. PackBridge는 ${
-              isJ2B
-                ? `Java ${jVer}(pack_format ${pf}) 구조를 베드락 ${bVer}(min_engine_version ${mev})의 manifest.json 및 textures/ 구조로`
-                : `베드락 ${bVer}(min_engine_version ${mev}) 구조를 Java ${jVer}(pack_format ${pf})의 pack.mcmeta 및 assets/minecraft/ 구조로`
-            } 자동 변환합니다.`,
-          },
-          {
-            question: `${fromVer}에서 ${toVer}로 변환할 때 텍스처 외에 사운드나 언어 파일도 변환되나요?`,
-            answer: `네, 이 버전 페어는 ${tCount}개의 텍스처 경로, ${sCount}개의 사운드 정의, ${lCount}개의 언어 키(총 ${totalCount}개) 매핑을 지원합니다. 모든 작업은 브라우저 내부에서 로컬로 처리됩니다.`,
-          },
-        ],
         relatedHeading: '관련 버전 변환 페어',
         reverseLinkLabel: `반대 방향 변환: ${isJ2B ? `베드락 ${bVer} → Java ${jVer}` : `Java ${jVer} → 베드락 ${bVer}`}`,
         otherVersionsHeading: `같은 방향(${isJ2B ? 'Java → 베드락' : '베드락 → Java'})의 다른 버전`,
@@ -415,30 +317,8 @@ export function getVersionPageCopy(
         breadcrumbHome: 'Home',
         breadcrumbConvert: 'Convert by Version',
         breadcrumbCurrent: `${fromName} → ${toName}`,
-        specsHeading: `Detalye ng ${fromVer} → ${toVer} at Bilang ng Mappings`,
-        sourceLabel: `Source (${isJ2B ? 'Java Edition' : 'Bedrock Edition'})`,
-        targetLabel: `Target (${isJ2B ? 'Bedrock Edition' : 'Java Edition'})`,
-        packFormatLabel: 'Java pack_format',
-        minEngineLabel: 'Bedrock min_engine_version',
-        mappingHeading: 'Bilang ng Asset Mappings sa Pair na Ito',
-        mappingSubtitle: `Batay sa ${spec.mappingFile} para sa direksyong ${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'}`,
-        texturesLabel: 'Texture Paths',
-        soundsLabel: 'Sound Definitions',
-        langKeysLabel: 'Language Keys',
-        totalAssetsLabel: 'Kabuuang Mappings',
         notesHeading: `Mahahalagang Paalala para sa ${fromVer} at ${toVer}`,
         notes,
-        faqHeading: `FAQ sa Pag-convert ng ${fromVer} → ${toVer}`,
-        faqs: [
-          {
-            question: `Magagamit ba nang direkta ang ${fromName} resource pack sa ${toName}?`,
-            answer: `Hindi, dahil magkaiba ang folder structure at metadata ng Java (pack_format ${pf}) at Bedrock (min_engine_version ${mev}). Awtomatikong kino-convert ng PackBridge ang mga file at manifest para gumana sa ${toName}.`,
-          },
-          {
-            question: `Kasama bang nako-convert ang sounds at language files mula ${fromVer} papuntang ${toVer}?`,
-            answer: `Oo. Sinusuportahan ng pair na ito ang ${tCount} textures, ${sCount} sound definitions, at ${lCount} language keys (${totalCount} kabuuang mappings) nang lokal sa iyong browser.`,
-          },
-        ],
         relatedHeading: 'Mga Kaugnay na Version Conversion',
         reverseLinkLabel: `Baliktarin ang direksyon: ${isJ2B ? `Bedrock ${bVer} → Java ${jVer}` : `Java ${jVer} → Bedrock ${bVer}`}`,
         otherVersionsHeading: `Ibang Bersyon (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
@@ -461,30 +341,8 @@ export function getVersionPageCopy(
         breadcrumbHome: 'Inicio',
         breadcrumbConvert: 'Conversión por versión',
         breadcrumbCurrent: `${fromName} → ${toName}`,
-        specsHeading: `Especificaciones de ${fromVer} → ${toVer} y recursos compatibles`,
-        sourceLabel: `Origen (${isJ2B ? 'Java Edition' : 'Bedrock Edition'})`,
-        targetLabel: `Destino (${isJ2B ? 'Bedrock Edition' : 'Java Edition'})`,
-        packFormatLabel: 'Java pack_format',
-        minEngineLabel: 'Bedrock min_engine_version',
-        mappingHeading: 'Asignaciones verificadas para este par de versiones',
-        mappingSubtitle: `Datos exactos de ${spec.mappingFile} (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
-        texturesLabel: 'Rutas de texturas',
-        soundsLabel: 'Eventos de sonido',
-        langKeysLabel: 'Claves de idioma',
-        totalAssetsLabel: 'Total de asignaciones',
         notesHeading: `Notas técnicas entre ${fromVer} y ${toVer}`,
         notes,
-        faqHeading: `Preguntas frecuentes sobre ${fromVer} → ${toVer}`,
-        faqs: [
-          {
-            question: `¿Funciona un paquete de ${fromName} directamente en ${toName}?`,
-            answer: `No directamente, ya que Java ${jVer} utiliza pack.mcmeta (pack_format ${pf}) y Bedrock ${bVer} requiere manifest.json (min_engine_version ${mev}) con rutas distintas. PackBridge transforma automáticamente tanto la estructura como los metadatos.`,
-          },
-          {
-            question: `¿Se convierten también sonidos e idiomas al pasar de ${fromVer} a ${toVer}?`,
-            answer: `Sí. Este par incluye ${tCount} rutas de texturas, ${sCount} definiciones de sonido y ${lCount} claves de idioma (${totalCount} en total), procesadas 100% en tu navegador sin subir archivos.`,
-          },
-        ],
         relatedHeading: 'Conversiones de versiones relacionadas',
         reverseLinkLabel: `Dirección inversa: ${isJ2B ? `Bedrock ${bVer} → Java ${jVer}` : `Java ${jVer} → Bedrock ${bVer}`}`,
         otherVersionsHeading: `Otras versiones (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
@@ -507,30 +365,8 @@ export function getVersionPageCopy(
         breadcrumbHome: 'Accueil',
         breadcrumbConvert: 'Conversion par version',
         breadcrumbCurrent: `${fromName} → ${toName}`,
-        specsHeading: `Spécifications ${fromVer} → ${toVer} et ressources prises en charge`,
-        sourceLabel: `Source (${isJ2B ? 'Java Edition' : 'Bedrock Edition'})`,
-        targetLabel: `Cible (${isJ2B ? 'Bedrock Edition' : 'Java Edition'})`,
-        packFormatLabel: 'Java pack_format',
-        minEngineLabel: 'Bedrock min_engine_version',
-        mappingHeading: 'Correspondances dédiées pour cette paire de versions',
-        mappingSubtitle: `Issu de ${spec.mappingFile} (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
-        texturesLabel: 'Chemins de textures',
-        soundsLabel: 'Définitions audio',
-        langKeysLabel: 'Clés de langue',
-        totalAssetsLabel: 'Total des correspondances',
         notesHeading: `Particularités techniques entre ${fromVer} et ${toVer}`,
         notes,
-        faqHeading: `Questions fréquentes : ${fromVer} → ${toVer}`,
-        faqs: [
-          {
-            question: `Un pack de ressources ${fromName} est-il utilisable tel quel sur ${toName} ?`,
-            answer: `Non, car Java ${jVer} utilise pack.mcmeta (pack_format ${pf}) tandis que Bedrock ${bVer} exige manifest.json (min_engine_version ${mev}) et une arborescence différente. PackBridge convertit automatiquement les fichiers et métadonnées.`,
-          },
-          {
-            question: `Les sons et fichiers de langue sont-ils convertis de ${fromVer} vers ${toVer} ?`,
-            answer: `Oui. Cette paire prend en charge ${tCount} textures, ${sCount} définitions sonores et ${lCount} clés de traduction (soit ${totalCount} correspondances), le tout localement dans votre navigateur.`,
-          },
-        ],
         relatedHeading: 'Conversions de versions associées',
         reverseLinkLabel: `Sens inverse : ${isJ2B ? `Bedrock ${bVer} → Java ${jVer}` : `Java ${jVer} → Bedrock ${bVer}`}`,
         otherVersionsHeading: `Autres versions (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
@@ -553,30 +389,8 @@ export function getVersionPageCopy(
         breadcrumbHome: 'Startseite',
         breadcrumbConvert: 'Nach Version konvertieren',
         breadcrumbCurrent: `${fromName} → ${toName}`,
-        specsHeading: `${fromVer} → ${toVer} Spezifikationen & unterstützte Assets`,
-        sourceLabel: `Quelle (${isJ2B ? 'Java Edition' : 'Bedrock Edition'})`,
-        targetLabel: `Ziel (${isJ2B ? 'Bedrock Edition' : 'Java Edition'})`,
-        packFormatLabel: 'Java pack_format',
-        minEngineLabel: 'Bedrock min_engine_version',
-        mappingHeading: 'Verifizierte Zuordnungen für dieses Versionspaar',
-        mappingSubtitle: `Basierend auf ${spec.mappingFile} (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
-        texturesLabel: 'Texturpfade',
-        soundsLabel: 'Sound-Definitionen',
-        langKeysLabel: 'Sprachschlüssel',
-        totalAssetsLabel: 'Zuordnungen gesamt',
         notesHeading: `Technische Hinweise für ${fromVer} und ${toVer}`,
         notes,
-        faqHeading: `Häufige Fragen zu ${fromVer} → ${toVer}`,
-        faqs: [
-          {
-            question: `Kann ein ${fromName} Resource Pack direkt in ${toName} verwendet werden?`,
-            answer: `Nein, da Java ${jVer} die Datei pack.mcmeta (pack_format ${pf}) nutzt und Bedrock ${bVer} eine manifest.json (min_engine_version ${mev}) sowie andere Ordnerpfade benötigt. PackBridge wandelt Struktur und Metadaten automatisch um.`,
-          },
-          {
-            question: `Werden beim Wechsel von ${fromVer} zu ${toVer} auch Sounds und Sprachdateien konvertiert?`,
-            answer: `Ja. Dieses Versionspaar umfasst ${tCount} Texturpfade, ${sCount} Sound-Definitionen und ${lCount} Sprachschlüssel (insgesamt ${totalCount} Zuordnungen) – komplett lokal in deinem Browser.`,
-          },
-        ],
         relatedHeading: 'Verwandte Versions-Konvertierungen',
         reverseLinkLabel: `Umgekehrte Richtung: ${isJ2B ? `Bedrock ${bVer} → Java ${jVer}` : `Java ${jVer} → Bedrock ${bVer}`}`,
         otherVersionsHeading: `Weitere Versionen (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
@@ -600,30 +414,8 @@ export function getVersionPageCopy(
         breadcrumbHome: 'Home',
         breadcrumbConvert: 'Convert by Version',
         breadcrumbCurrent: `${fromName} → ${toName}`,
-        specsHeading: `${fromVer} → ${toVer} Technical Specs & Mapped Assets`,
-        sourceLabel: `Source (${isJ2B ? 'Java Edition' : 'Bedrock Edition'})`,
-        targetLabel: `Target (${isJ2B ? 'Bedrock Edition' : 'Java Edition'})`,
-        packFormatLabel: 'Java pack_format',
-        minEngineLabel: 'Bedrock min_engine_version',
-        mappingHeading: 'Verified Asset Mappings for This Pair',
-        mappingSubtitle: `Exact counts from ${spec.mappingFile} (${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'})`,
-        texturesLabel: 'Texture Paths',
-        soundsLabel: 'Sound Definitions',
-        langKeysLabel: 'Language Keys',
-        totalAssetsLabel: 'Total Mapped Entries',
         notesHeading: `Version Notes for ${fromVer} & ${toVer}`,
         notes,
-        faqHeading: `${fromVer} to ${toVer} Conversion FAQ`,
-        faqs: [
-          {
-            question: `Can a ${fromName} resource pack be used directly in ${toName}?`,
-            answer: `Not without conversion. Java ${jVer} uses pack.mcmeta (pack_format ${pf}) and assets/minecraft/ paths, while Bedrock ${bVer} requires manifest.json (min_engine_version ${mev}) and textures/ paths. PackBridge automatically converts both the folder structure and metadata.`,
-          },
-          {
-            question: `Does converting from ${fromVer} to ${toVer} include sounds and language files as well as textures?`,
-            answer: `Yes. This version pair includes ${tCount} texture path mappings, ${sCount} sound definitions, and ${lCount} localization keys (${totalCount} total entries). Everything runs locally in your browser without uploading files to any server.`,
-          },
-        ],
         relatedHeading: 'Related Version Conversions',
         reverseLinkLabel: `Reverse direction: ${isJ2B ? `Bedrock ${bVer} → Java ${jVer}` : `Java ${jVer} → Bedrock ${bVer}`}`,
         otherVersionsHeading: `Other ${isJ2B ? 'Java → Bedrock' : 'Bedrock → Java'} Version Pairs`,
@@ -647,8 +439,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Java版のリソースパック (.zip) を指定バージョンの統合版 (.mcpack) に変換',
         b2jHeading: '統合版 (Bedrock Edition) → Java Edition',
         b2jSub: '統合版のリソースパック (.mcpack / .zip) を指定バージョンの Java版 (.zip) に変換',
-        assetsMappedUnit: '件のマッピング定義',
-        openConverterCta: 'このペアで変換する',
         backToGenericTitle: '他のバージョン（1.8〜26.3）を変換したい場合',
         backToGenericDesc: 'トップページの汎用コンバーターでは、Java版 30 バージョン・統合版 13 バージョンおよび同エディション内のバージョン更新に対応しています。',
         backToGenericCta: '汎用コンバーターを開く',
@@ -668,8 +458,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: '将 Java 版材质包 (.zip) 转换为指定版本的基岩版 (.mcpack)',
         b2jHeading: '基岩版 (Bedrock Edition) → Java 版',
         b2jSub: '将基岩版材质包 (.mcpack / .zip) 转换为指定版本的 Java 版 (.zip)',
-        assetsMappedUnit: '项映射规则',
-        openConverterCta: '使用此版本对转换',
         backToGenericTitle: '需要转换其他版本（1.8 ~ 26.3）？',
         backToGenericDesc: '首页通用转换器支持全部 30 个 Java 版本、13 个基岩版本以及同版本跨代升级。',
         backToGenericCta: '返回通用转换器',
@@ -689,8 +477,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Java 리소스팩(.zip)을 지정한 베드락 버전(.mcpack)으로 변환',
         b2jHeading: 'Bedrock Edition (베드락) → Java Edition',
         b2jSub: '베드락 리소스팩(.mcpack / .zip)을 지정한 Java 버전(.zip)으로 변환',
-        assetsMappedUnit: '개 매핑 규칙',
-        openConverterCta: '이 버전으로 변환하기',
         backToGenericTitle: '다른 버전(1.8~26.3)을 변환하고 싶으신가요?',
         backToGenericDesc: '메인 페이지 변환기에서는 Java 30개 버전, 베드락 13개 버전 및 동일 에디션 버전 업데이트를 모두 지원합니다.',
         backToGenericCta: '전체 버전 변환기 열기',
@@ -710,8 +496,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'I-convert ang Java resource packs (.zip) sa Bedrock (.mcpack)',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'I-convert ang Bedrock packs (.mcpack / .zip) sa Java (.zip)',
-        assetsMappedUnit: 'mapped entries',
-        openConverterCta: 'Buksan ang Converter',
         backToGenericTitle: 'Naghahanap ng ibang bersyon (1.8–26.3)?',
         backToGenericDesc: 'Sinusuportahan ng pangunahing converter ang lahat ng 30 Java versions at 13 Bedrock versions.',
         backToGenericCta: 'Buksan ang Main Converter',
@@ -731,8 +515,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Convierte paquetes de Java (.zip) a Bedrock (.mcpack)',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'Convierte paquetes de Bedrock (.mcpack / .zip) a Java (.zip)',
-        assetsMappedUnit: 'asignaciones',
-        openConverterCta: 'Abrir convertidor',
         backToGenericTitle: '¿Buscas otra versión (1.8–26.3)?',
         backToGenericDesc: 'El convertidor principal admite las 30 versiones de Java, 13 de Bedrock y actualizaciones dentro de la misma edición.',
         backToGenericCta: 'Ir al convertidor principal',
@@ -752,8 +534,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Convertir des packs Java (.zip) vers Bedrock (.mcpack)',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'Convertir des packs Bedrock (.mcpack / .zip) vers Java (.zip)',
-        assetsMappedUnit: 'correspondances',
-        openConverterCta: 'Ouvrir le convertisseur',
         backToGenericTitle: 'Vous cherchez une autre version (1.8–26.3) ?',
         backToGenericDesc: 'Le convertisseur principal prend en charge 30 versions Java, 13 versions Bedrock et la mise à jour de version.',
         backToGenericCta: 'Ouvrir le convertisseur principal',
@@ -773,8 +553,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Java Resource Packs (.zip) in Bedrock (.mcpack) umwandeln',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'Bedrock Resource Packs (.mcpack / .zip) in Java (.zip) umwandeln',
-        assetsMappedUnit: 'Zuordnungen',
-        openConverterCta: 'Konverter öffnen',
         backToGenericTitle: 'Andere Version (1.8–26.3) gesucht?',
         backToGenericDesc: 'Der Hauptkonverter unterstützt alle 30 Java- und 13 Bedrock-Versionen sowie Versions-Updates.',
         backToGenericCta: 'Zum Hauptkonverter',
@@ -795,8 +573,6 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Convert Java resource packs (.zip) to target Bedrock versions (.mcpack)',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'Convert Bedrock packs (.mcpack / .zip) to target Java versions (.zip)',
-        assetsMappedUnit: 'mapped entries',
-        openConverterCta: 'Open Converter',
         backToGenericTitle: 'Need another version (1.8–26.3)?',
         backToGenericDesc: 'The main converter supports all 30 Java versions, 13 Bedrock versions, and same-edition version updates.',
         backToGenericCta: 'Open Universal Converter',

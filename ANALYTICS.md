@@ -10,7 +10,7 @@ It is formatted to serve both as a development specification and as context for 
 - **Product**: PackBridge ([packbridge.manpuc.me](https://packbridge.manpuc.me))
 - **Purpose**: Bidirectional conversion and version updating of Minecraft resource/texture packs between Java Edition and Bedrock Edition.
 - **Core Architecture**:
-  - **100% Client-side Processing (Zero-server-upload)**: Conversion runs via Web Workers, fflate, JSZip, and ffmpeg.wasm in the user's browser. Files are never uploaded to any server.
+  - **100% Client-side Processing (Zero-server-upload)**: Conversion runs via Web Workers, fflate, and ffmpeg.wasm in the user's browser. Files are never uploaded to any server.
   - **Privacy Guarantee**: No pack names, texture images, UUIDs, or personal identifiable information (PII) are ever sent to analytics.
   - **Analytics Engine**: Umami (Privacy-focused, cookie-less, lightweight).
 
@@ -132,7 +132,7 @@ Triggered whenever a presented file is rejected before or during initial archive
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
-| `stage` | `"extension_check"` \| `"archive_parse"` \| `"safety_limit"` | Rejection stage: file extension check, initial JSZip parsing, or Zip Bomb / safety threshold check. |
+| `stage` | `"extension_check"` \| `"archive_parse"` \| `"safety_limit"` | Rejection stage: file extension check, initial ZIP preview parsing, or Zip Bomb / safety threshold check. |
 | `reason` | `"unsupported_extension"` \| `"corrupt_or_unreadable"` \| `"too_many_files"` \| `"uncompressed_too_large"` \| `"empty_drop"` | Abstracted rejection reason. `"empty_drop"` indicates a file drop where `DataTransfer.files` was empty. |
 | `ext_class` | `"rar"` \| `"jar"` \| `"7z"` \| `"folder_or_none"` \| `"other"` | Bucketed extension category (raw filenames and arbitrary extensions are never sent). Desktop folder drops typically appear as `"folder_or_none"`. |
 | `input_method` | `"drop"` \| `"file_picker"` | User input UX: dropped via drag-and-drop vs. selected through the file dialog. |
