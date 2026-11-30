@@ -236,8 +236,8 @@ export const EXTRA_MODERN_GUI_SPRITES: Array<{
   minJavaFormat?: number;
   minBedrockVersion?: BedrockSemver;
 }> = [
-    { javaSprite: `${SPRITE_PREFIX}hud/air_empty.png`, bedrockPath: 'textures/ui/bubble_empty.png', minJavaFormat: 42 },
-  ];
+  { javaSprite: `${SPRITE_PREFIX}hud/air_empty.png`, bedrockPath: 'textures/ui/bubble_empty.png', minJavaFormat: 42 },
+];
 
 const ALL_BEDROCK_MAPPED_SPECS = [
   ...JAVA_ICONS_SPRITES.filter((s): s is GuiSpriteSpec & { bedrockPath: string } => Boolean(s.bedrockPath)),
@@ -398,10 +398,10 @@ export function getJavaSheetToModernSprites(
     sheetPath === 'assets/minecraft/textures/gui/icons.png' || isBedrockIcons
       ? JAVA_ICONS_SPRITES
       : sheetPath === 'assets/minecraft/textures/gui/widgets.png' || isBedrockGui
-        ? JAVA_WIDGETS_SPRITES
-        : sheetPath === 'assets/minecraft/textures/gui/bars.png'
-          ? JAVA_BARS_SPRITES
-          : null;
+      ? JAVA_WIDGETS_SPRITES
+      : sheetPath === 'assets/minecraft/textures/gui/bars.png'
+      ? JAVA_BARS_SPRITES
+      : null;
   if (!specs) return null;
 
   const mappings: Record<string, CropBox> = {};
