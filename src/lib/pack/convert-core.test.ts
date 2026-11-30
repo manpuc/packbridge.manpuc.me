@@ -1747,7 +1747,7 @@ describe('convertBuffer', () => {
     const b2jOut = unzipSync(b2j.buffer);
     const prismMcmeta = JSON.parse(strFromU8(b2jOut['assets/minecraft/textures/block/prismarine.png.mcmeta']));
     expect(prismMcmeta.animation.frametime).toBe(5);
-    expect(prismMcmeta.animation.interpolate).toBe(true);
+    expect(prismMcmeta.animation.interpolate).toBeUndefined();
 
     const anchorMcmeta = JSON.parse(strFromU8(b2jOut['assets/minecraft/textures/block/respawn_anchor_top.png.mcmeta']));
     expect(anchorMcmeta.animation.frametime).toBeUndefined();

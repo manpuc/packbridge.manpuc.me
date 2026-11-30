@@ -216,7 +216,7 @@ export function generateJavaAnimation(entry: FlipbookEntry, frameHeight?: number
     ? Math.min(Math.floor(rawTicks), MAX_ANIMATION_FRAME_TIME)
     : 1;
 
-  if (entry.blend_frames === true || (entry.blend_frames !== false && frametime > 1)) {
+  if (entry.blend_frames === true) {
     mcmeta.animation.interpolate = true;
   }
 
