@@ -347,13 +347,26 @@ describe('audio processor & fsb5', () => {
     expect(failRes.report.details.some(d => d.status === 'converted' && d.warning === true && d.reason === 'Audio re-encode failed, using original')).toBe(true);
   });
 
+function makeOggPage(headerType: number, serial: number, payload: Uint8Array): Uint8Array {
+  const page = new Uint8Array(28 + payload.length);
+  page.set([0x4f, 0x67, 0x67, 0x53], 0); // 'OggS'
+  page[4] = 0; // version
+  page[5] = headerType;
+  new DataView(page.buffer).setUint32(14, serial, true);
+  page[26] = 1; // 1 segment
+  page[27] = payload.length;
+  page.set(payload, 28);
+  return page;
+}
+
   it('extractEmbeddedOggFromFsb5 safely rejects truncated headers and respects unaligned dataStart', async () => {
     expect(await extractEmbeddedOggFromFsb5(new Uint8Array(8))).toBeNull();
     expect(await extractEmbeddedOggFromFsb5(new Uint8Array(27))).toBeNull();
     expect(await extractEmbeddedOggFromFsb5(new Uint8Array(59))).toBeNull();
 
     // Build valid 60-byte FSB5 header with mode=15, shdrSize=1, nameSize=0 -> dataStart=61 (unaligned)
-    const fsb = new Uint8Array(70);
+    const ogg = makeOggPage(0x06, 1, new Uint8Array([1, 2, 3, 4])); // BOS | EOS
+    const fsb = new Uint8Array(61 + 5 + ogg.length);
     const view = new DataView(fsb.buffer);
     view.setUint32(0, 0x35425346, true); // 'FSB5'
     view.setUint32(12, 1, true); // shdrSize = 1 -> dataStart = 61
@@ -361,39 +374,73 @@ describe('audio processor & fsb5', () => {
     view.setUint32(24, 15, true); // mode = 15
     // Place decoy 'OggS' at offset 60 (inside shdr, before dataStart=61)
     fsb.set([0x4f, 0x67, 0x67, 0x53], 60);
-    // Place real 'OggS' at exact end of buffer (offset 66..69)
-    fsb.set([0x4f, 0x67, 0x67, 0x53], 66);
+    // Place real Ogg stream at unaligned offset 66
+    fsb.set(ogg, 66);
 
     const extracted = await extractEmbeddedOggFromFsb5(fsb);
-    expect(extracted).not.toBeNull();
-    expect(extracted!.byteLength).toBe(4);
+    expect(extracted).toEqual(ogg);
   });
 
   it('extractEmbeddedOggFromFsb5 returns the first unaligned OggS header even when a later OggS page is 4-byte aligned', async () => {
-    const fsb = new Uint8Array(80);
+    const first = makeOggPage(0x06, 11, new Uint8Array([0xaa, 0xbb]));
+    const second = makeOggPage(0x06, 22, new Uint8Array([0xcc, 0xdd]));
+    const fsb = new Uint8Array(61 + first.length + 3 + second.length);
     const view = new DataView(fsb.buffer);
     view.setUint32(0, 0x35425346, true); // 'FSB5'
     view.setUint32(12, 1, true); // shdrSize = 1 -> dataStart = 61 (unaligned)
     view.setUint32(16, 0, true);
     view.setUint32(24, 15, true); // mode = 15
-    // First OggS BOS page at unaligned offset 61 (marker byte 0x02)
-    fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02], 61);
-    // Second OggS page at 4-byte aligned offset 72 (marker byte 0x00)
-    fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x00], 72);
+    // First Ogg stream at unaligned offset 61
+    fsb.set(first, 61);
+    // Second Ogg stream at 4-byte aligned offset (61 + 30 + 1 = 92)
+    fsb.set(second, 61 + first.length + 1);
 
     const extracted = await extractEmbeddedOggFromFsb5(fsb);
-    expect(extracted).not.toBeNull();
-    expect(extracted!.byteLength).toBe(80 - 61);
-    expect(extracted![5]).toBe(0x02);
+    expect(extracted).toEqual(first);
   });
 
-  it('extractEmbeddedOggFromFsb5 returns null for PCM modes (mode 4/5) even when OggS bytes appear in data', async () => {
+  it('extractEmbeddedOggFromFsb5 stops at EOS, ignores trailing samples/junk, and rejects broken Ogg framing', async () => {
+    const p1 = makeOggPage(0x02, 7, new Uint8Array([1, 2, 3])); // BOS
+    const p2 = makeOggPage(0x04, 7, new Uint8Array([4, 5])); // EOS
+    const trailingSample = makeOggPage(0x06, 99, new Uint8Array([9, 9, 9]));
+
+    const fsb = new Uint8Array(60 + p1.length + p2.length + trailingSample.length + 8);
+    const view = new DataView(fsb.buffer);
+    view.setUint32(0, 0x35425346, true);
+    view.setUint32(20, p1.length + p2.length + trailingSample.length, true); // dataSize
+    view.setUint32(24, 15, true);
+    fsb.set(p1, 60);
+    fsb.set(p2, 60 + p1.length);
+    fsb.set(trailingSample, 60 + p1.length + p2.length);
+
+    const extracted = await extractEmbeddedOggFromFsb5(fsb);
+    expect(extracted).toEqual(new Uint8Array([...p1, ...p2]));
+
+    // BOS without EOS -> null
+    const noEos = new Uint8Array(60 + p1.length);
+    new DataView(noEos.buffer).setUint32(0, 0x35425346, true);
+    new DataView(noEos.buffer).setUint32(24, 15, true);
+    noEos.set(p1, 60);
+    expect(await extractEmbeddedOggFromFsb5(noEos)).toBeNull();
+
+    // EOS extends past header dataSize -> null
+    const bounded = new Uint8Array(60 + p1.length + p2.length);
+    new DataView(bounded.buffer).setUint32(0, 0x35425346, true);
+    new DataView(bounded.buffer).setUint32(20, p1.length + 4, true); // cuts off p2
+    new DataView(bounded.buffer).setUint32(24, 15, true);
+    bounded.set(p1, 60);
+    bounded.set(p2, 60 + p1.length);
+    expect(await extractEmbeddedOggFromFsb5(bounded)).toBeNull();
+  });
+
+  it('extractEmbeddedOggFromFsb5 returns null for PCM modes (mode 4/5) even when a valid Ogg stream appears in data', async () => {
+    const ogg = makeOggPage(0x06, 1, new Uint8Array([1, 2, 3, 4]));
     for (const pcmMode of [4, 5]) {
-      const fsb = new Uint8Array(80);
+      const fsb = new Uint8Array(64 + ogg.length);
       const view = new DataView(fsb.buffer);
       view.setUint32(0, 0x35425346, true); // 'FSB5'
       view.setUint32(24, pcmMode, true);
-      fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02], 64);
+      fsb.set(ogg, 64);
       expect(await extractEmbeddedOggFromFsb5(fsb)).toBeNull();
     }
   });
@@ -416,11 +463,12 @@ describe('audio processor & fsb5', () => {
     expect(mocks.execCalls.some(args => args.includes('-ac') && args.includes('2'))).toBe(true);
 
     // FSB5 mode=15 with embedded OggS
-    const fsb15 = new Uint8Array(70);
+    const ogg15 = makeOggPage(0x06, 1, new Uint8Array([1, 2]));
+    const fsb15 = new Uint8Array(64 + ogg15.length);
     const fv = new DataView(fsb15.buffer);
     fv.setUint32(0, 0x35425346, true);
     fv.setUint32(24, 15, true);
-    fsb15.set([0x4f, 0x67, 0x67, 0x53], 64);
-    expect(await extractEmbeddedOggFromFsb5(fsb15)).not.toBeNull();
+    fsb15.set(ogg15, 64);
+    expect(await extractEmbeddedOggFromFsb5(fsb15)).toEqual(ogg15);
   });
 });
