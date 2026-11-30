@@ -4,6 +4,12 @@
 * **アニメーション・言語ファイル変換のバグ修正**:
   * **`blend_frames` 未指定時の補間誤付与を修正**: `generateJavaAnimation` で `blend_frames` が未指定かつ `ticks_per_frame > 1` の場合に `interpolate: true` が自動付与されていた不具合を修正し、`blend_frames === true` のときのみ付与するよう変更（`parseJavaAnimation` との非対称性を解消）。
   * **`.lang` 値本文中の `##` による切り捨てを修正**: `parseLangEntries` の行末コメント判定を `\t#|##` から `\t#` に限定し、値本文中に含まれる `##` が保持されるよう修正。
+* **セキュリティ・FSB5 音声抽出・画像デコードの堅牢化**:
+  * **ZIP プレビューのパス安全性とメタデータ抽出の改善**: `inspectZipPreview` で不正パス・隠しファイルを `fileKeys` から除外し、最浅階層のメタデータのみを抽出するよう修正。
+  * **FSB5 埋め込み Ogg 抽出の厳格化**: Vorbis mode 15 に限定し、EOS ページおよび FSB `dataSize` でストリーム境界を制限。
+  * **画像デコードの安全性と共通化**: PNG Canvas フォールバックの IHDR 上限・TGA ピクセル上限・RGB tRNS 透過処理をガードし、共通画像コーデックを `processors/image.ts` へ集約。
+* **コードベース・UI の整理**:
+  * **`FileConverter` コンポーネントのモジュール分割と依存更新**: 変換コア・プロセッサ・ルール・セキュリティモジュールおよび UI コンポーネント（`Footer` 等）を整理し、未使用の SEO コピー項目や古いドキュメントを削除。
 
 ## v1.6.9
 * **5機能のベータ卒業とベータ設定の刷新**:
