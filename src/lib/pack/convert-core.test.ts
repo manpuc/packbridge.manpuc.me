@@ -227,6 +227,34 @@ describe('convertBuffer', () => {
     expect(JSON.parse(preview.packMcmetaText!).pack.pack_format).toBe(46);
     expect(preview.fileKeys).toContain('assets/minecraft/textures/block/stone.png');
 
+    // 6b. inspectZipPreview ignores corrupt nested pack.mcmeta when shallowest pack.mcmeta is valid
+    const corruptNestedZip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Root' } })),
+      'backup/pack.mcmeta': [strToU8('{"pack":{"pack_format":34,"description":"' + 'x'.repeat(200) + '"}}'), { level: 6 }],
+      'assets/minecraft/textures/block/stone.png': encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4)),
+    });
+    const targetName = strToU8('backup/pack.mcmeta');
+    let corruptOffset = -1;
+    for (let i = 0; i <= corruptNestedZip.length - 30 - targetName.length; i++) {
+      if (
+        corruptNestedZip[i] === 0x50 && corruptNestedZip[i + 1] === 0x4b &&
+        corruptNestedZip[i + 2] === 0x03 && corruptNestedZip[i + 3] === 0x04
+      ) {
+        const nameLen = corruptNestedZip[i + 26] | (corruptNestedZip[i + 27] << 8);
+        const extraLen = corruptNestedZip[i + 28] | (corruptNestedZip[i + 29] << 8);
+        if (nameLen === targetName.length && corruptNestedZip.subarray(i + 30, i + 30 + nameLen).every((b, idx) => b === targetName[idx])) {
+          corruptOffset = i + 30 + nameLen + extraLen;
+          break;
+        }
+      }
+    }
+    expect(corruptOffset).toBeGreaterThan(0);
+    corruptNestedZip[corruptOffset] ^= 0xff;
+    corruptNestedZip[corruptOffset + 1] ^= 0xff;
+    expect(() => unzipSync(corruptNestedZip, { filter: (f) => f.name === 'backup/pack.mcmeta' })).toThrow();
+    const corruptPreview = inspectZipPreview(toArrayBuffer(corruptNestedZip));
+    expect(JSON.parse(corruptPreview.packMcmetaText!).pack.pack_format).toBe(46);
+
     // 7. rules.ts respects pre-1.13 epoch boundary and 26.x semver mapping
     await loadMappings('1.12.2', '1.21.50', 'bedrock-to-java');
     expect(getTargetContext('textures/blocks/stone.png', 'bedrock-to-java')).toBe('assets/minecraft/textures/blocks/stone.png');
