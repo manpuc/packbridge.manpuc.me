@@ -1,5 +1,13 @@
-import { decodeImageToRgba, decodePngToRgbaSync, type DecodedRgbaImage } from './pbr';
-import { encodeRgbaToPngSync, getPngDimensions, isValidPngHeader } from './tga';
+import {
+  decodeImageToRgba,
+  decodePngToRgbaSync,
+  encodeRgbaToPngSync,
+  getPngDimensions,
+  isValidPngHeader,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
+  type DecodedRgbaImage,
+} from './image';
 import {
   alphaBlendPixel,
   blitRgbaScaled,
@@ -7,7 +15,6 @@ import {
   cropRgbaBox,
   hasNonTransparentPixels,
   isJavaVillager2Version,
-  MAX_GUI_PIXELS,
   type BedrockSemver,
   type CropBox,
 } from './gui';
@@ -16,7 +23,6 @@ import {
 
 const SPRITE_CONTAINER_PREFIX = 'assets/minecraft/textures/gui/sprites/container/';
 const JAVA_CONTAINER_PREFIX = 'assets/minecraft/textures/gui/container/';
-const MAX_CONTAINER_DIMENSION = 8192;
 
 interface ContainerSpriteSpec {
   sprite: string; // relative to sprites/container/
@@ -458,7 +464,7 @@ export function padInset1pxIfLegacySlotSprite(javaTargetPath: string, pngBytes: 
   }
   const scale = decoded.width / 16;
   const outDim = 18 * scale;
-  if (outDim > MAX_CONTAINER_DIMENSION || outDim * outDim > MAX_GUI_PIXELS) {
+  if (outDim > MAX_IMAGE_DIMENSION || outDim * outDim > MAX_IMAGE_PIXELS) {
     return pngBytes;
   }
   const out = new Uint8Array(outDim * outDim * 4);
@@ -539,15 +545,15 @@ export async function sliceJavaContainerSheetForModernJava(
 
   if (isValidPngHeader(pngBytes)) {
     const dims = getPngDimensions(pngBytes);
-    if (!dims || dims.width * dims.height > MAX_GUI_PIXELS) return null;
+    if (!dims || dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
   }
-  const img = await decodeImageToRgba(pngBytes, MAX_CONTAINER_DIMENSION);
+  const img = await decodeImageToRgba(pngBytes, MAX_IMAGE_DIMENSION);
   if (
     !img ||
     img.width < spec.sheetW ||
-    img.width > MAX_CONTAINER_DIMENSION ||
-    img.height > MAX_CONTAINER_DIMENSION ||
-    img.width * img.height > MAX_GUI_PIXELS
+    img.width > MAX_IMAGE_DIMENSION ||
+    img.height > MAX_IMAGE_DIMENSION ||
+    img.width * img.height > MAX_IMAGE_PIXELS
   ) {
     return null;
   }
@@ -697,7 +703,7 @@ export async function extractBedrockContainerAssetsFromJava(
       continue;
     }
     const spec = CONTAINER_SHEETS[key];
-    const img = await decodeImageToRgba(entry.bytes, MAX_CONTAINER_DIMENSION);
+    const img = await decodeImageToRgba(entry.bytes, MAX_IMAGE_DIMENSION);
     if (!img || img.width < spec.sheetW) continue;
     decodedByKey.set(key, { sourcePath: entry.sourcePath, img, spec });
   }
@@ -926,7 +932,7 @@ export async function synthesizeJavaContainersFromBedrock(
 ): Promise<Record<string, Uint8Array>> {
   const decodedParts = new Map<string, DecodedRgbaImage>();
   for (const [k, v] of bedrockParts.entries()) {
-    const d = await decodeImageToRgba(v, MAX_CONTAINER_DIMENSION);
+    const d = await decodeImageToRgba(v, MAX_IMAGE_DIMENSION);
     if (d) decodedParts.set(k, d);
   }
 

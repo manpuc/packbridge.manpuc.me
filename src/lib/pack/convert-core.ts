@@ -50,11 +50,10 @@ import {
   getJavaModernSpriteSheetTarget,
   getBedrockGuiSheetTarget,
   migrateJavaGuiContainerPath,
-  MAX_GUI_PIXELS,
   type BedrockSemver,
   type CropBox
 } from './processors/gui';
-import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng } from './processors/tga';
+import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
   javaToBedrockGeometryDetailed,
@@ -82,7 +81,6 @@ import {
   synthesizeUniformColorPng,
   parseTextureSetJson,
   generateBedrockTextureSetJson,
-  decodePngToRgbaSync,
   type ParsedTextureSet
 } from './processors/pbr';
 import {
@@ -1648,7 +1646,7 @@ export async function convertBuffer(
             finalBytes = split.sidePng;
             if (split.overlayPng) {
               const overlayTarget = formatTargetJavaPath('assets/minecraft/textures/block/grass_block_side_overlay.png');
-              const normOverlay = normalizeJavaBlockAtlasPng(overlayTarget, split.overlayPng, decodePngToRgbaSync);
+              const normOverlay = normalizeJavaBlockAtlasPng(overlayTarget, split.overlayPng);
               if (normOverlay && isSafePath(overlayTarget) && isValidJavaAssetPath(overlayTarget) && !targetFiles[overlayTarget]) {
                 targetFiles[overlayTarget] = [normOverlay, { level: getFileCompressionLevel(overlayTarget) }];
                 allTargetTextures.add(overlayTarget);
@@ -1678,7 +1676,7 @@ export async function convertBuffer(
         if (direction === 'bedrock-to-java' && targetPath.endsWith('.png')) {
           const rawValidPng = convertTgaToPng(finalBytes);
           const validPng = rawValidPng && getPngDimensions(rawValidPng)
-            ? normalizeJavaBlockAtlasPng(targetPath, rawValidPng, decodePngToRgbaSync)
+            ? normalizeJavaBlockAtlasPng(targetPath, rawValidPng)
             : null;
           if (!validPng) {
             report.skippedCount++;
@@ -1892,7 +1890,7 @@ export async function convertBuffer(
       } else if (base) {
         const validPng = convertTgaToPng(base);
         const dims = validPng ? getPngDimensions(validPng) : null;
-        if (validPng && dims && dims.width * dims.height <= MAX_GUI_PIXELS) {
+        if (validPng && dims && dims.width * dims.height <= MAX_IMAGE_PIXELS) {
           composed = validPng;
         }
       }
@@ -2431,7 +2429,7 @@ export async function convertBuffer(
         if (!targetFiles[formattedBase] && isSafePath(formattedBase) && isValidJavaAssetPath(formattedBase)) {
           if (group.colorAliasFile) {
             const rawColor = convertTgaToPng(group.colorAliasFile.bytes);
-            const colorPng = rawColor && getPngDimensions(rawColor) ? normalizeJavaBlockAtlasPng(formattedBase, rawColor, decodePngToRgbaSync) : null;
+            const colorPng = rawColor && getPngDimensions(rawColor) ? normalizeJavaBlockAtlasPng(formattedBase, rawColor) : null;
             if (colorPng) {
               targetFiles[formattedBase] = [colorPng, { level: getFileCompressionLevel(formattedBase) }];
               allTargetTextures.add(formattedBase);
@@ -2472,7 +2470,7 @@ export async function convertBuffer(
             rawSpecPng = await convertBedrockMerToLabPbrSpec(group.merFile.bytes, group.merFile.hasSubsurface);
             convertedMerCache.set(cacheKey, rawSpecPng);
           }
-          const specPng = rawSpecPng ? normalizeJavaBlockAtlasPng(specPath, rawSpecPng, decodePngToRgbaSync) : null;
+          const specPng = rawSpecPng ? normalizeJavaBlockAtlasPng(specPath, rawSpecPng) : null;
           if (specPng && isSafePath(specPath) && isValidJavaAssetPath(specPath)) {
             const alreadyWritten = Boolean(targetFiles[specPath]);
             targetFiles[specPath] = [specPng, { level: getFileCompressionLevel(specPath) }];
@@ -2489,7 +2487,7 @@ export async function convertBuffer(
         } else if (group.merUniform) {
           const targetDims = javaOutputPngDims.get(formattedBase) ?? { width: 16, height: 16 };
           const rawSpecPng = synthesizeUniformLabPbrSpec(targetDims.width, targetDims.height, group.merUniform.values, group.merUniform.hasSubsurface);
-          const specPng = rawSpecPng ? normalizeJavaBlockAtlasPng(specPath, rawSpecPng, decodePngToRgbaSync) : null;
+          const specPng = rawSpecPng ? normalizeJavaBlockAtlasPng(specPath, rawSpecPng) : null;
           if (specPng && isSafePath(specPath) && isValidJavaAssetPath(specPath)) {
             const alreadyWritten = Boolean(targetFiles[specPath]);
             targetFiles[specPath] = [specPng, { level: getFileCompressionLevel(specPath) }];
@@ -2516,7 +2514,7 @@ export async function convertBuffer(
               report.details.push({ filename: group.normalFile.sourcePath, status: 'skipped', reason: 'Failed to decode Bedrock normal map' });
             }
           }
-          const normBytes = rawNormBytes ? normalizeJavaBlockAtlasPng(normPath, rawNormBytes, decodePngToRgbaSync) : null;
+          const normBytes = rawNormBytes ? normalizeJavaBlockAtlasPng(normPath, rawNormBytes) : null;
           const primaryNormSrc = usedFallbackHeight ? group.heightmapFile!.sourcePath : (group.normalFile?.sourcePath || group.heightmapFile!.sourcePath);
           if (normBytes && isSafePath(normPath) && isValidJavaAssetPath(normPath)) {
             const alreadyWritten = Boolean(targetFiles[normPath]);

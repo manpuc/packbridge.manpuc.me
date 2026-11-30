@@ -1,7 +1,6 @@
 import { getTargetContext } from '../rules';
 import { isUnsafeObjectKey } from '../security';
-import { decodeImageToRgbaSync } from './pbr';
-import { encodeRgbaToPngSync } from './tga';
+import { decodeImageToRgbaSync, encodeRgbaToPngSync } from './image';
 
 export type DialItemKind = 'compass' | 'recovery_compass' | 'clock';
 

@@ -1,5 +1,12 @@
-import { encodeRgbaToPngSync, getPngDimensions, isValidPngHeader } from './tga';
-import { decodeImageToRgba, type DecodedRgbaImage } from './pbr';
+import {
+  decodeImageToRgba,
+  encodeRgbaToPngSync,
+  getPngDimensions,
+  isValidPngHeader,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
+  type DecodedRgbaImage,
+} from './image';
 
 export interface CropBox {
   x: number;
@@ -20,9 +27,6 @@ export interface GuiSpriteSpec {
   /** False when another sprite shares the exact same sheet box (avoid overwriting primary when stitching). */
   primaryBoxOwner?: boolean;
 }
-
-const MAX_GUI_DIMENSION = 8192;
-export const MAX_GUI_PIXELS = 4096 * 4096;
 
 export function compareBedrockVersion(a: BedrockSemver, b: BedrockSemver): number {
   for (let i = 0; i < 3; i++) {
@@ -479,14 +483,14 @@ export async function processGuiSpriteSheet(
 ): Promise<Record<string, Uint8Array>> {
   if (isValidPngHeader(pngData)) {
     const dims = getPngDimensions(pngData);
-    if (!dims || dims.width * dims.height > MAX_GUI_PIXELS) {
+    if (!dims || dims.width * dims.height > MAX_IMAGE_PIXELS) {
       throw new Error('Invalid or oversized GUI PNG image');
     }
   }
 
   const baseWidth = options?.baseWidth ?? 256;
-  const decoded = await decodeImageToRgba(pngData, MAX_GUI_DIMENSION);
-  if (!decoded || decoded.width * decoded.height > MAX_GUI_PIXELS) {
+  const decoded = await decodeImageToRgba(pngData, MAX_IMAGE_DIMENSION);
+  if (!decoded || decoded.width * decoded.height > MAX_IMAGE_PIXELS) {
     throw new Error('Failed to decode GUI PNG image');
   }
   const scaleX = decoded.width / baseWidth;
@@ -507,12 +511,12 @@ export async function composeGuiSpriteSheet(
   sheetHeight: number,
   baseSheetBytes?: Uint8Array | null
 ): Promise<Uint8Array | null> {
-  const rawBase = baseSheetBytes ? await decodeImageToRgba(baseSheetBytes, MAX_GUI_DIMENSION) : null;
-  const base = rawBase && rawBase.width * rawBase.height <= MAX_GUI_PIXELS ? rawBase : null;
+  const rawBase = baseSheetBytes ? await decodeImageToRgba(baseSheetBytes, MAX_IMAGE_DIMENSION) : null;
+  const base = rawBase && rawBase.width * rawBase.height <= MAX_IMAGE_PIXELS ? rawBase : null;
   const decodedEntries: Array<{ bytes: Uint8Array; box: CropBox; isPrimary?: boolean; img: DecodedRgbaImage }> = [];
   for (const e of entries) {
-    const img = await decodeImageToRgba(e.bytes, MAX_GUI_DIMENSION);
-    if (img && img.width * img.height <= MAX_GUI_PIXELS) decodedEntries.push({ ...e, img });
+    const img = await decodeImageToRgba(e.bytes, MAX_IMAGE_DIMENSION);
+    if (img && img.width * img.height <= MAX_IMAGE_PIXELS) decodedEntries.push({ ...e, img });
   }
 
   if (!base && decodedEntries.length === 0) return null;
@@ -530,8 +534,8 @@ export async function composeGuiSpriteSheet(
     }
   }
   scale = Math.max(scale, reliableScale > 0 ? reliableScale : fallbackScale);
-  const maxScaleByDim = Math.floor(Math.min(MAX_GUI_DIMENSION / sheetWidth, MAX_GUI_DIMENSION / sheetHeight));
-  const maxScaleByPixels = Math.floor(Math.sqrt(MAX_GUI_PIXELS / (sheetWidth * sheetHeight)));
+  const maxScaleByDim = Math.floor(Math.min(MAX_IMAGE_DIMENSION / sheetWidth, MAX_IMAGE_DIMENSION / sheetHeight));
+  const maxScaleByPixels = Math.floor(Math.sqrt(MAX_IMAGE_PIXELS / (sheetWidth * sheetHeight)));
   const maxScale = Math.max(1, Math.min(maxScaleByDim, maxScaleByPixels));
   scale = Math.min(scale, maxScale);
 

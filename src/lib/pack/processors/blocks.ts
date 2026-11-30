@@ -1,8 +1,7 @@
 import { getTargetContext } from '../rules';
 import { isUnsafeObjectKey } from '../security';
 import { getBedrockAtlasTile } from './animation';
-import { decodePngToRgbaSync } from './pbr';
-import { encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './tga';
+import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './image';
 
 export interface BedrockLeafSpec {
   bedrockBase: string;

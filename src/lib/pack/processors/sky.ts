@@ -1,9 +1,11 @@
 import { strFromU8 } from 'fflate';
-import { decodeImageToRgba, type DecodedRgbaImage } from './pbr';
-import { encodeRgbaToPngSync } from './tga';
-
-const MAX_SKY_DIMENSION = 8192;
-const MAX_SKY_PIXELS = 4096 * 4096;
+import {
+  decodeImageToRgba,
+  encodeRgbaToPngSync,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
+  type DecodedRgbaImage,
+} from './image';
 
 interface SkyboxTileSpec {
   col: number;
@@ -60,7 +62,7 @@ export function migrateJavaSkyProperties(content: string, targetPackFormat: numb
 }
 
 export function sliceOptiFineSkyToBedrockCubemap(img: DecodedRgbaImage): Record<string, Uint8Array> | null {
-  if (img.width < 3 || img.height < 2 || img.width > MAX_SKY_DIMENSION || img.height > MAX_SKY_DIMENSION) {
+  if (img.width < 3 || img.height < 2 || img.width > MAX_IMAGE_DIMENSION || img.height > MAX_IMAGE_DIMENSION) {
     return null;
   }
   if (Math.abs(img.width * 2 - img.height * 3) > Math.max(3, Math.round(img.height * 0.02))) {
@@ -234,7 +236,7 @@ export async function convertJavaSkyToBedrockCubemap(
   candidates.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.relPath.localeCompare(b.relPath)));
 
   for (const cand of candidates) {
-    const decoded = await decodeImageToRgba(cand.bytes, MAX_SKY_DIMENSION);
+    const decoded = await decodeImageToRgba(cand.bytes, MAX_IMAGE_DIMENSION);
     if (!decoded) continue;
     const sliced = sliceOptiFineSkyToBedrockCubemap(decoded);
     if (sliced) {
@@ -264,7 +266,7 @@ export async function composeBedrockCubemapToOptiFineSky(
 
   for (const [idx, bytes] of faces.entries()) {
     if (idx < 0 || idx > 5) continue;
-    const decoded = await decodeImageToRgba(bytes, MAX_SKY_DIMENSION);
+    const decoded = await decodeImageToRgba(bytes, MAX_IMAGE_DIMENSION);
     if (!decoded) continue;
     decodedFaces.set(idx, decoded);
     maxSide = Math.max(maxSide, decoded.width, decoded.height);
@@ -273,8 +275,8 @@ export async function composeBedrockCubemapToOptiFineSky(
   if (decodedFaces.size === 0 || maxSide <= 0) return null;
 
   const faceSize = Math.min(
-    Math.floor(MAX_SKY_DIMENSION / 3),
-    Math.floor(Math.sqrt(MAX_SKY_PIXELS / 6)),
+    Math.floor(MAX_IMAGE_DIMENSION / 3),
+    Math.floor(Math.sqrt(MAX_IMAGE_PIXELS / 6)),
     maxSide
   );
   const outW = faceSize * 3;

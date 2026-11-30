@@ -8,8 +8,7 @@
  * This processor composites the snow overlay onto the pack's `dirt` texture.
  */
 
-import { decodeImageToRgba, decodeImageToRgbaSync } from './pbr';
-import { encodeRgbaToPngSync, encodeRgbaToTgaSync } from './tga';
+import { decodeImageToRgba, decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './image';
 
 /**
  * Composites a potentially transparent Bedrock snowy grass side texture

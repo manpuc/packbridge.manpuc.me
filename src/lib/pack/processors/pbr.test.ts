@@ -1,10 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { convertBuffer } from '../convert-core';
-import { encodeRgbaToPngSync, encodeRgbaToTgaSync } from './tga';
+import { decodeImageToRgba, decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './image';
 import {
-  decodeImageToRgba,
-  decodePngToRgbaSync,
   convertBedrockMerToLabPbrSpec,
   convertLabPbrSpecToBedrockMer,
   convertBedrockNormalToLabPbr,
