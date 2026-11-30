@@ -27,7 +27,7 @@ export function parseLangEntries(langContent: string, unescapeNewlines: boolean)
     if (!key || isUnsafeObjectKey(key)) continue;
 
     let value = line.slice(firstEquals + 1);
-    const commentMatch = value.match(/\t#|##/);
+    const commentMatch = value.match(/\t#/);
     if (commentMatch && commentMatch.index !== undefined) {
       value = value.slice(0, commentMatch.index).replace(/\t+$/, '');
     }
