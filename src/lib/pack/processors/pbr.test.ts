@@ -366,4 +366,60 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
     expect(decodePngToRgbaSync(hugeHeader)).toBeNull();
     expect(generateBedrockTextureSetJson('stone', { hasMer: true, hasSubsurface: true, hasHeightmap: true })).toContain('1.21.30');
   });
+
+  it('decodes all 5 PNG scanline filter types (0..4) accurately', () => {
+    const width = 2;
+    const height = 5;
+    const rawScanlines = new Uint8Array([
+      0, 10, 20, 30, 255, 40, 50, 60, 255,       // Filter 0 (None): [10,20,30,255], [40,50,60,255]
+      1, 5, 10, 15, 255, 10, 10, 10, 0,          // Filter 1 (Sub):  [5,10,15,255], [15,20,25,255]
+      2, 5, 5, 5, 0, 5, 5, 5, 0,                 // Filter 2 (Up):   [10,15,20,255], [20,25,30,255]
+      3, 2, 2, 2, 128, 1, 1, 1, 64,              // Filter 3 (Avg):  [7,9,12,255], [14,18,22,255]
+      4, 3, 3, 3, 0, 7, 9, 10, 0,                // Filter 4 (Paeth):[10,12,15,255], [21,27,32,255]
+    ]);
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[n] = c >>> 0;
+    }
+    const chunk = (type: string, data: Uint8Array) => {
+      const out = new Uint8Array(12 + data.length);
+      const dv = new DataView(out.buffer);
+      dv.setUint32(0, data.length, false);
+      for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+      out.set(data, 8);
+      let crc = 0xffffffff;
+      for (let i = 4; i < 8 + data.length; i++) crc = crcTable[(crc ^ out[i]) & 0xff] ^ (crc >>> 8);
+      dv.setUint32(8 + data.length, (crc ^ 0xffffffff) >>> 0, false);
+      return out;
+    };
+    const ihdr = new Uint8Array(13);
+    const idv = new DataView(ihdr.buffer);
+    idv.setUint32(0, width, false);
+    idv.setUint32(4, height, false);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    const { zlibSync } = require('fflate');
+    const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const c1 = chunk('IHDR', ihdr);
+    const c2 = chunk('IDAT', zlibSync(rawScanlines));
+    const c3 = chunk('IEND', new Uint8Array(0));
+    const png = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+    png.set(sig, 0);
+    png.set(c1, sig.length);
+    png.set(c2, sig.length + c1.length);
+    png.set(c3, sig.length + c1.length + c2.length);
+
+    const decoded = decodePngToRgbaSync(png)!;
+    expect(decoded.width).toBe(2);
+    expect(decoded.height).toBe(5);
+    expect(Array.from(decoded.rgba)).toEqual([
+      10, 20, 30, 255, 40, 50, 60, 255,
+      5, 10, 15, 255, 15, 20, 25, 255,
+      10, 15, 20, 255, 20, 25, 30, 255,
+      7, 9, 12, 255, 14, 18, 22, 63,
+      10, 12, 15, 255, 21, 27, 32, 63,
+    ]);
+  });
 });

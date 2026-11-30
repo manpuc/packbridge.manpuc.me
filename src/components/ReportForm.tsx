@@ -200,9 +200,13 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
   };
 
   const copyLog = async () => {
-    await navigator.clipboard.writeText(log);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    try {
+      await navigator.clipboard.writeText(log);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch (err) {
+      console.error("Failed to copy log:", err);
+    }
   };
 
   const downloadLog = () => {

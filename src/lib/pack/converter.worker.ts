@@ -2,7 +2,9 @@ import type { ConversionOptions } from './types';
 import { convertBuffer } from './convert-core';
 
 self.onmessage = async (e: MessageEvent<{ fileBuffer: ArrayBuffer; fileName: string; options: ConversionOptions }>) => {
-  const { fileBuffer, fileName, options } = e.data;
+  const { fileName, options } = e.data;
+  const fileBuffer = e.data.fileBuffer;
+  (e.data as { fileBuffer: ArrayBuffer | null }).fileBuffer = null;
 
   try {
     const { buffer: outputBuffer, report } = await convertBuffer(

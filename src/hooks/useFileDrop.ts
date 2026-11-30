@@ -4,7 +4,6 @@ interface UseFileDropOptions {
   onDrop?: (files: FileList, coords?: { x: number; y: number }) => void;
   onEmptyDrop?: () => void;
   onDragStartFiles?: () => void;
-  accept?: string[];
 }
 
 export function useFileDrop(options: UseFileDropOptions = {}) {

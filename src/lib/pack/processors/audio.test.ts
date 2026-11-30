@@ -368,4 +368,22 @@ describe('audio processor & fsb5', () => {
     expect(extracted).not.toBeNull();
     expect(extracted!.byteLength).toBe(4);
   });
+
+  it('extractFsb5 returns the first unaligned OggS header even when a later OggS page is 4-byte aligned', async () => {
+    const fsb = new Uint8Array(80);
+    const view = new DataView(fsb.buffer);
+    view.setUint32(0, 0x35425346, true); // 'FSB5'
+    view.setUint32(12, 1, true); // shdrSize = 1 -> dataStart = 61 (unaligned)
+    view.setUint32(16, 0, true);
+    view.setUint32(24, 4, true); // mode = 4
+    // First OggS BOS page at unaligned offset 61 (marker byte 0x02)
+    fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02], 61);
+    // Second OggS page at 4-byte aligned offset 72 (marker byte 0x00)
+    fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x00], 72);
+
+    const extracted = await extractFsb5(fsb);
+    expect(extracted).not.toBeNull();
+    expect(extracted!.byteLength).toBe(80 - 61);
+    expect(extracted![5]).toBe(0x02);
+  });
 });

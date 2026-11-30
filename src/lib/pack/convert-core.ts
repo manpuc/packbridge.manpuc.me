@@ -112,7 +112,7 @@ import {
 } from './processors/container-gui';
 import { isSafePath, createZipSafetyFilter, type ZipSafetyTracker } from './security';
 
-const MEDIA_EXTENSIONS = new Set(['.png', '.tga', '.ogg', '.wav', '.mp3', '.fsb', '.jpg', '.jpeg', '.webp']);
+const MEDIA_EXTENSIONS = new Set(['.png', '.ogg', '.mp3', '.fsb', '.jpg', '.jpeg', '.webp']);
 
 function getFileCompressionLevel(path: string): 0 | 1 {
   const dotIdx = path.lastIndexOf('.');
@@ -154,6 +154,7 @@ export async function convertBuffer(
     }
     throw new Error(`Invalid or corrupted ZIP archive: ${err instanceof Error ? err.message : String(err)}`);
   }
+  fileBuffer = null as unknown as ArrayBuffer;
   const targetFiles: Zippable = Object.create(null);
 
   const report: PackReport = {
@@ -603,18 +604,6 @@ export async function convertBuffer(
     }
 
     const content = sourceFiles[path];
-    if (!isSafePath(path)) {
-      report.skippedCount++;
-      report.details.push({ filename: path, status: 'skipped', reason: 'Unsafe path traversal attempt' });
-      continue;
-    }
-
-    if (path.includes('__MACOSX') || path.split('/').pop()?.startsWith('.')) {
-      report.skippedCount++;
-      report.details.push({ filename: path, status: 'skipped', reason: 'System hidden file' });
-      continue;
-    }
-
     if (!path.startsWith(packRoot)) {
       report.skippedCount++;
       report.details.push({ filename: path, status: 'skipped', reason: 'Outside of pack root directory' });
@@ -992,7 +981,7 @@ export async function convertBuffer(
             pendingGuiSheetBases.bars = content;
             continue;
           }
-            if (relativePath.startsWith('assets/minecraft/textures/gui/sprites/') && migrateJavaContainerSlotPath(relativePath, targetJavaVersion.packFormat) === relativePath) {
+          if (relativePath.startsWith('assets/minecraft/textures/gui/sprites/') && migrateJavaContainerSlotPath(relativePath, targetJavaVersion.packFormat) === relativePath) {
             const hit = getJavaModernSpriteSheetTarget(relativePath, targetJavaVersion.packFormat);
             if (hit) {
               pendingGuiSheetEntries[hit.sheet].push({ sourcePath: path, bytes: content, box: hit.box, isPrimary: hit.isPrimary });
@@ -1245,7 +1234,7 @@ export async function convertBuffer(
             ((sourcePackFormat === 1) !== (targetJavaVersion.packFormat === 1) ||
               (sourcePackFormat <= 3) !== (targetJavaVersion.packFormat <= 3) ||
               isPre116ModernJavaSounds(sourcePackFormat, sourceJavaVersion?.id) !==
-                isPre116ModernJavaSounds(targetJavaVersion.packFormat, targetJavaVersion.id))
+              isPre116ModernJavaSounds(targetJavaVersion.packFormat, targetJavaVersion.id))
           ) {
             needsProcessing = true;
           }
@@ -1478,8 +1467,8 @@ export async function convertBuffer(
             relativePath === 'assets/minecraft/textures/gui/icons.png'
               ? getLegacyIconsToBedrockMappings(sourcePackFormat, targetBedrockVersion.minEngineVersion)
               : relativePath === 'assets/minecraft/textures/gui/widgets.png'
-              ? WIDGETS_MAPPINGS
-              : null;
+                ? WIDGETS_MAPPINGS
+                : null;
           if (guiMappings) {
             try {
               const uiFiles = await processGuiSpriteSheet(content, guiMappings);
@@ -1918,8 +1907,8 @@ export async function convertBuffer(
             reason: !isValidPng
               ? 'Invalid or corrupt container GUI image'
               : hasSharedTheme && isSharedBedrockThemeContainer(relPath)
-              ? 'Covered by shared Bedrock container theme (dialog_background_opaque / cell_image)'
-              : 'No Bedrock container UI mapping for this sheet',
+                ? 'Covered by shared Bedrock container theme (dialog_background_opaque / cell_image)'
+                : 'No Bedrock container UI mapping for this sheet',
           });
         }
       }
@@ -2127,6 +2116,11 @@ export async function convertBuffer(
         reason: 'Sky image processing failed',
       });
     }
+  }
+
+  // Release decompressed input map entries now that all sourceFiles readers have finished
+  for (const key of Object.keys(sourceFiles)) {
+    delete sourceFiles[key];
   }
 
   // Grass block side composition phase (Java grass_block_side + _overlay -> Bedrock grass_side.tga)
@@ -2752,8 +2746,8 @@ export async function convertBuffer(
 
       const pbrCapabilities =
         options.enablePbrConversion &&
-        bedrockPbrSets.size > 0 &&
-        compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 0]) >= 0
+          bedrockPbrSets.size > 0 &&
+          compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 0]) >= 0
           ? ['raytraced']
           : undefined;
 

@@ -2,6 +2,8 @@
  * Security, sanitization, and DoS protection utilities for resource pack processing
  */
 
+import { unzipSync, strFromU8 } from 'fflate';
+
 export const MAX_SAFE_FILE_COUNT = 25000;
 export const MAX_SAFE_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024; // 1 GB safe limit to avoid tab OOM
 export const MAX_SAFE_COMPRESSION_RATIO = 100; // e.g. 50MB compressing to <500KB is suspicious
@@ -99,4 +101,102 @@ export function createZipSafetyFilter(tracker: ZipSafetyTracker) {
 
     return true;
   };
+}
+
+export interface ZipPreviewMetadata {
+  fileKeys: string[];
+  packMcmetaText: string | null;
+  manifestText: string | null;
+  iconBytes: Uint8Array | null;
+}
+
+export type ZipPreviewLimitReason = 'too_many_files' | 'uncompressed_too_large';
+
+export interface ZipPreviewLimitError extends Error {
+  safetyReason: ZipPreviewLimitReason;
+}
+
+function createPreviewLimitError(safetyReason: ZipPreviewLimitReason): ZipPreviewLimitError {
+  const err = new Error(safetyReason) as ZipPreviewLimitError;
+  err.safetyReason = safetyReason;
+  return err;
+}
+
+/**
+ * Inspects a ZIP archive for preview metadata (file list, pack.mcmeta, manifest.json, pack icon)
+ * without retaining the underlying ArrayBuffer or decompressing unrelated assets.
+ */
+export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
+  const u8 = new Uint8Array(buffer);
+  const fileKeys: string[] = [];
+  let totalUncompressed = 0;
+  const mcmetaCandidates: string[] = [];
+  const manifestCandidates: string[] = [];
+  const iconCandidates: string[] = [];
+
+  const extracted = unzipSync(u8, {
+    filter: (file) => {
+      if (file.name.endsWith('/')) return false;
+      fileKeys.push(file.name);
+      if (fileKeys.length > MAX_SAFE_FILE_COUNT) {
+        throw createPreviewLimitError('too_many_files');
+      }
+      const uncompressed = file.originalSize ?? 0;
+      if (uncompressed > 0) {
+        totalUncompressed += uncompressed;
+        if (totalUncompressed > MAX_SAFE_UNCOMPRESSED_BYTES) {
+          throw createPreviewLimitError('uncompressed_too_large');
+        }
+      }
+      if (isSystemHiddenFile(file.name)) return false;
+
+      const base = file.name.split('/').pop() || '';
+      if (base === 'pack.mcmeta' && uncompressed <= 2 * 1024 * 1024) {
+        mcmetaCandidates.push(file.name);
+        return true;
+      }
+      if (base === 'manifest.json' && uncompressed <= 2 * 1024 * 1024) {
+        manifestCandidates.push(file.name);
+        return true;
+      }
+      if ((base === 'pack.png' || base === 'pack_icon.png') && uncompressed <= 10 * 1024 * 1024) {
+        iconCandidates.push(file.name);
+        return false;
+      }
+      return false;
+    },
+  });
+
+  const pickShallowest = (paths: string[]): string | null => {
+    if (paths.length === 0) return null;
+    return [...paths].sort((a, b) => a.split('/').length - b.split('/').length)[0];
+  };
+
+  const bestMcmeta = pickShallowest(mcmetaCandidates);
+  const bestManifest = pickShallowest(manifestCandidates);
+  const packMcmetaText = bestMcmeta && extracted[bestMcmeta] ? strFromU8(extracted[bestMcmeta]) : null;
+  const manifestText = bestManifest && extracted[bestManifest] ? strFromU8(extracted[bestManifest]) : null;
+
+  let bestIconPath: string | null = null;
+  if (iconCandidates.includes('pack.png')) {
+    bestIconPath = 'pack.png';
+  } else if (iconCandidates.includes('pack_icon.png')) {
+    bestIconPath = 'pack_icon.png';
+  } else if (iconCandidates.length > 0) {
+    bestIconPath = pickShallowest(iconCandidates);
+  }
+
+  let iconBytes: Uint8Array | null = null;
+  if (bestIconPath) {
+    try {
+      const iconOut = unzipSync(u8, { filter: (f) => f.name === bestIconPath });
+      if (iconOut[bestIconPath]) {
+        iconBytes = new Uint8Array(iconOut[bestIconPath]);
+      }
+    } catch {
+      // Corrupt icon should not reject a valid pack
+    }
+  }
+
+  return { fileKeys, packMcmetaText, manifestText, iconBytes };
 }

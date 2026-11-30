@@ -23,7 +23,6 @@
     "astro": "^7.4.13",
     "fflate": "^0.8.3",
     "framer-motion": "^12.38.0",
-    "jszip": "^3.10.1",
     "lucide-react": "^1.8.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"

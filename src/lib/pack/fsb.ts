@@ -1,6 +1,5 @@
 /**
- * High-performance FSB5 Vorbis/Ogg extractor with fallback.
- * Eliminates byte-by-byte loop overhead where WebAssembly is available.
+ * FSB5 Vorbis/Ogg extractor.
  */
 
 export async function extractFsb5(data: Uint8Array): Promise<Uint8Array | null> {
@@ -21,25 +20,13 @@ export async function extractFsb5(data: Uint8Array): Promise<Uint8Array | null> 
   const dataStart = 60 + shdrSize + nameSize;
   if (dataStart >= data.length) return null;
 
-  // Optimized scan for "OggS" signature (0x4F, 0x67, 0x67, 0x53)
-  // Check if buffer offset is 4-byte aligned for fast Uint32Array search
-  if (data.byteOffset % 4 === 0) {
-    const u32 = new Uint32Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 4));
-    const startIdx = Math.ceil(dataStart / 4);
-
-    for (let i = startIdx; i < u32.length; i++) {
-      if (u32[i] === 0x5367674F) { // 'OggS' in Little-Endian
-        const byteOffset = i * 4;
-        return data.slice(byteOffset);
-      }
+  for (let pos = dataStart; pos <= data.length - 4; ) {
+    const idx = data.indexOf(0x4F, pos);
+    if (idx === -1 || idx > data.length - 4) return null;
+    if (data[idx + 1] === 0x67 && data[idx + 2] === 0x67 && data[idx + 3] === 0x53) {
+      return data.slice(idx);
     }
-  }
-
-  // Unaligned fallback search
-  for (let i = dataStart; i <= data.length - 4; i++) {
-    if (data[i] === 0x4F && data[i + 1] === 0x67 && data[i + 2] === 0x67 && data[i + 3] === 0x53) {
-      return data.slice(i);
-    }
+    pos = idx + 1;
   }
 
   return null;

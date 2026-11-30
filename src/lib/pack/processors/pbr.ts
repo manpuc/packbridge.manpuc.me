@@ -28,7 +28,10 @@ function paethPredictor(a: number, b: number, c: number): number {
 }
 
 /**
- * Pure-JS synchronous PNG decoder (supports 8-bit Grayscale, RGB, Palette, Grayscale+Alpha, RGBA)
+ * Pure-JS synchronous PNG decoder (supports 8-bit Grayscale, RGB, Palette, Grayscale+Alpha, RGBA).
+ * Primary path for PBR data maps (MER/normal/heightmap) where pixel values are raw data:
+ * Canvas decoding can alter values via color management or premultiplied alpha, and Worker
+ * environments without OffscreenCanvas still require synchronous decoding.
  */
 export function decodePngToRgbaSync(data: Uint8Array): DecodedRgbaImage | null {
   if (
@@ -162,21 +165,45 @@ export function decodePngToRgbaSync(data: Uint8Array): DecodedRgbaImage | null {
       const dstRow = y * stride;
       const prevRow = (y - 1) * stride;
       const filter = rawScanlines[srcRow];
-      if (filter > 4) return null;
 
-      for (let x = 0; x < stride; x++) {
-        const raw = rawScanlines[srcRow + 1 + x];
-        const a = x >= bpp ? unfiltered[dstRow + x - bpp] : 0;
-        const b = y > 0 ? unfiltered[prevRow + x] : 0;
-        const c = y > 0 && x >= bpp ? unfiltered[prevRow + x - bpp] : 0;
-
-        let val = raw;
-        if (filter === 1) val = (raw + a) & 0xff;
-        else if (filter === 2) val = (raw + b) & 0xff;
-        else if (filter === 3) val = (raw + ((a + b) >>> 1)) & 0xff;
-        else if (filter === 4) val = (raw + paethPredictor(a, b, c)) & 0xff;
-
-        unfiltered[dstRow + x] = val;
+      switch (filter) {
+        case 0:
+          unfiltered.set(rawScanlines.subarray(srcRow + 1, srcRow + 1 + stride), dstRow);
+          break;
+        case 1: {
+          const head = Math.min(bpp, stride);
+          unfiltered.set(rawScanlines.subarray(srcRow + 1, srcRow + 1 + head), dstRow);
+          for (let x = head; x < stride; x++) {
+            unfiltered[dstRow + x] = (rawScanlines[srcRow + 1 + x] + unfiltered[dstRow + x - bpp]) & 0xff;
+          }
+          break;
+        }
+        case 2:
+          if (y === 0) {
+            unfiltered.set(rawScanlines.subarray(srcRow + 1, srcRow + 1 + stride), dstRow);
+          } else {
+            for (let x = 0; x < stride; x++) {
+              unfiltered[dstRow + x] = (rawScanlines[srcRow + 1 + x] + unfiltered[prevRow + x]) & 0xff;
+            }
+          }
+          break;
+        case 3:
+          for (let x = 0; x < stride; x++) {
+            const a = x >= bpp ? unfiltered[dstRow + x - bpp] : 0;
+            const b = y > 0 ? unfiltered[prevRow + x] : 0;
+            unfiltered[dstRow + x] = (rawScanlines[srcRow + 1 + x] + ((a + b) >>> 1)) & 0xff;
+          }
+          break;
+        case 4:
+          for (let x = 0; x < stride; x++) {
+            const a = x >= bpp ? unfiltered[dstRow + x - bpp] : 0;
+            const b = y > 0 ? unfiltered[prevRow + x] : 0;
+            const c = y > 0 && x >= bpp ? unfiltered[prevRow + x - bpp] : 0;
+            unfiltered[dstRow + x] = (rawScanlines[srcRow + 1 + x] + paethPredictor(a, b, c)) & 0xff;
+          }
+          break;
+        default:
+          return null;
       }
     }
     return unfiltered;
@@ -355,6 +382,11 @@ export function decodeImageToRgbaSync(bytes: Uint8Array): DecodedRgbaImage | nul
   return decodeTgaToRgba(bytes);
 }
 
+/**
+ * Decode PNG/TGA bytes to RGBA. Keep the pure-JS sync decoder as the primary path;
+ * Canvas (createImageBitmap + OffscreenCanvas) is fallback-only and must not be promoted
+ * to primary because color management / premultiplied alpha can corrupt PBR data maps.
+ */
 export async function decodeImageToRgba(
   bytes: Uint8Array,
   maxDim = MAX_PBR_DIMENSION

@@ -1,6 +1,6 @@
 ---
 import "@/styles/global.css";
-import { ClientRouter } from 'astro:transitions';
+import { ClientRouter } from "astro:transitions";
 import { SUPPORTED_LANGUAGES, type Language } from "@/lib/i18n/config";
 import LanguageSuggestionBanner from "@/components/LanguageSuggestionBanner";
 
@@ -8,7 +8,6 @@ interface Props {
 	title: string;
 	description: string;
 	lang?: Language;
-	faqItems?: { question: string; answer: string }[];
 	breadcrumbs?: { name: string; path: string }[];
 	noindex?: boolean;
 }
@@ -17,7 +16,6 @@ const {
 	title,
 	description,
 	lang = "ja",
-	faqItems,
 	breadcrumbs,
 	noindex = false,
 } = Astro.props;
@@ -27,11 +25,11 @@ const ogImageUrl = `${siteUrl}/og-image-${lang}.png?v=2`;
 // Handle canonical and alternate links
 const pathname = Astro.url.pathname.replace(/\/$/, "");
 const is404 = pathname === "/404";
-const canonicalURL = new URL(pathname || "/", siteUrl);
 
 const langPrefixes = SUPPORTED_LANGUAGES.join("|");
 const langRegex = new RegExp(`^/(${langPrefixes})(/|$)`);
 const currentPath = pathname.replace(langRegex, "/").replace(/\/+$/, "") || "";
+const canonicalURL = new URL(is404 ? "/404" : `/${lang}${currentPath}`, siteUrl);
 
 const alternateLinks = is404
 	? []
@@ -81,68 +79,6 @@ const softwareAppStructuredData = {
 		"Fast Conversion",
 		"Up to 1 GB Packs",
 	],
-};
-
-const defaultFaqEntities = [
-	{
-		"@type": "Question",
-		name:
-			lang === "ja"
-				? "ファイルはサーバーにアップロードされますか？"
-				: "Are files uploaded to a server?",
-		acceptedAnswer: {
-			"@type": "Answer",
-			text:
-				lang === "ja"
-					? "いいえ、すべての変換処理はブラウザ内（ローカル）で完結します。ファイルが外部に送信されることはありません。"
-					: "No, all conversion processes are completed within your browser (locally). Files are never sent to external servers.",
-		},
-	},
-	{
-		"@type": "Question",
-		name:
-			lang === "ja"
-				? "リソースパックやテクスチャパックの変換に対応していますか？"
-				: "Does it support converting both Resource Packs and Texture Packs?",
-		acceptedAnswer: {
-			"@type": "Answer",
-			text:
-				lang === "ja"
-					? "はい。Minecraft Java Edition および Bedrock Edition（統合版）のリソースパック・テクスチャパックの相互変換に対応しています。"
-					: "Yes, PackBridge supports bidirectional conversion for both Resource Packs and Texture Packs between Minecraft Java Edition and Bedrock Edition.",
-		},
-	},
-	{
-		"@type": "Question",
-		name:
-			lang === "ja"
-				? "どのエディションに対応していますか？"
-				: "Which editions are supported?",
-		acceptedAnswer: {
-			"@type": "Answer",
-			text:
-				lang === "ja"
-					? "Java Edition と Bedrock Edition（統合版）の相互変換に対応しています。"
-					: "It supports bidirectional conversion between Java Edition and Bedrock Edition.",
-		},
-	},
-];
-
-const faqStructuredData = {
-	"@context": "https://schema.org",
-	"@type": "FAQPage",
-	mainEntity: faqItems
-		? faqItems.map((f) => ({
-				"@type": "Question",
-				name: f.question,
-				acceptedAnswer: {
-					"@type": "Answer",
-					text: f.answer,
-				},
-			}))
-		: lang === "ja" || lang === "en"
-			? defaultFaqEntities
-			: [], // default FAQ only has ja/en text; other languages would get the wrong language
 };
 
 const baseBreadcrumbItems = [
@@ -198,25 +134,24 @@ const webSiteStructuredData = {
 <html lang={lang}>
 	<head>
 		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+		<meta
+			name="viewport"
+			content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+		/>
 
 		<!-- SEO -->
 		{noindex && <meta name="robots" content="noindex, follow" />}
 		<link rel="canonical" href={canonicalURL} />
-		{
-			alternateLinks.map(({ href, lang }) => (
-				<link rel="alternate" hreflang={lang} href={href} />
-			))
-		}
-		{
-			!is404 && (
-				<link
-					rel="alternate"
-					hreflang="x-default"
-					href={new URL(`/en${currentPath}`, siteUrl).href}
-				/>
-			)
-		}
+		{alternateLinks.map(({ href, lang }) => (
+			<link rel="alternate" hreflang={lang} href={href} />
+		))}
+		{!is404 && (
+			<link
+				rel="alternate"
+				hreflang="x-default"
+				href={new URL(`/en${currentPath}`, siteUrl).href}
+			/>
+		)}
 
 		<title>{title}</title>
 		<meta name="description" content={description} />
@@ -292,32 +227,41 @@ const webSiteStructuredData = {
 				softwareAppStructuredData,
 				breadcrumbStructuredData,
 				webSiteStructuredData,
-				faqStructuredData,
 			])}
 		/>
 		<script
 			is:inline
 			defer
 			src="https://cloud.manpuc.me/script.js"
-			data-website-id="2a52c3db-b2b2-4863-9bcb-736adb8780ca"></script>
+			data-website-id="2a52c3db-b2b2-4863-9bcb-736adb8780ca"
+		></script>
 		<ClientRouter />
 	</head>
 	<body>
 		<slot />
 		<LanguageSuggestionBanner client:load />
-<script is:inline>
-	// Theme handling
-	const getTheme = () => {
-		try {
-			const saved = typeof localStorage !== "undefined" ? localStorage.getItem("theme") : null;
-			if (saved) return saved;
-		} catch (e) {}
-		return window.matchMedia("(prefers-color-scheme: dark)").matches
-			? "dark"
-			: "light";
+		<script is:inline>
+			// Theme handling
+			const getTheme = () => {
+				try {
+					const saved =
+						typeof localStorage !== "undefined"
+							? localStorage.getItem("theme")
+							: null;
+					if (saved) return saved;
+				} catch (e) {}
+				return window.matchMedia("(prefers-color-scheme: dark)").matches
+					? "dark"
+					: "light";
+			};
+			const applyTheme = () => {
+		document.documentElement.setAttribute("data-theme", getTheme());
 	};
-	document.documentElement.setAttribute("data-theme", getTheme());
-</script>
-
+	applyTheme();
+	if (!window.__pbThemeSwapBound) {
+		window.__pbThemeSwapBound = true;
+		document.addEventListener("astro:after-swap", applyTheme);
+	}
+		</script>
 	</body>
 </html>

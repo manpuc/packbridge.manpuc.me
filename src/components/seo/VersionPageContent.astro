@@ -34,7 +34,6 @@ const currentHref = getVersionPageHref(lang, spec);
 	title={copy.title}
 	description={copy.metaDescription}
 	lang={lang}
-	faqItems={copy.faqs}
 	breadcrumbs={[
 		{ name: copy.breadcrumbConvert, path: hubHref },
 		{ name: copy.breadcrumbCurrent, path: currentHref },
@@ -47,9 +46,13 @@ const currentHref = getVersionPageHref(lang, spec);
 
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
-			<a href={homeHref} data-astro-prefetch="tap">{copy.breadcrumbHome}</a>
+			<a href={homeHref} data-astro-prefetch="tap">
+				{copy.breadcrumbHome}
+			</a>
 			<span class="sep">/</span>
-			<a href={hubHref} data-astro-prefetch="tap">{copy.breadcrumbConvert}</a>
+			<a href={hubHref} data-astro-prefetch="tap">
+				{copy.breadcrumbConvert}
+			</a>
 			<span class="sep">/</span>
 			<span aria-current="page">{copy.breadcrumbCurrent}</span>
 		</nav>
@@ -72,9 +75,13 @@ const currentHref = getVersionPageHref(lang, spec);
 		<div class="flat-details">
 			<!-- Version Notes (Clean & Minimal) -->
 			<section class="flat-section" aria-labelledby="notes-heading">
-				<h2 id="notes-heading" class="flat-section-title">{copy.notesHeading}</h2>
+				<h2 id="notes-heading" class="flat-section-title">
+					{copy.notesHeading}
+				</h2>
 				<div class="notes-grid">
-					{copy.notes.map((note) => <p class="note-item">{note}</p>)}
+					{copy.notes.map((note) => (
+						<p class="note-item">{note}</p>
+					))}
 				</div>
 			</section>
 
@@ -82,45 +89,47 @@ const currentHref = getVersionPageHref(lang, spec);
 
 			<!-- Related Pairs (Navigation only) -->
 			<nav class="flat-section" aria-labelledby="related-heading">
-				<h2 id="related-heading" class="flat-section-title">{copy.relatedHeading}</h2>
+				<h2 id="related-heading" class="flat-section-title">
+					{copy.relatedHeading}
+				</h2>
 
-				{
-					reversePair && (
-						<a
-							href={getVersionPageHref(lang, reversePair)}
-							class="flat-link-row reverse-row"
-							data-astro-prefetch="tap"
-						>
-							<span>⇄ {copy.reverseLinkLabel}</span>
-							<span class="arrow">→</span>
-						</a>
-					)
-				}
+				{reversePair && (
+					<a
+						href={getVersionPageHref(lang, reversePair)}
+						class="flat-link-row reverse-row"
+						data-astro-prefetch="tap"
+					>
+						<span>⇄ {copy.reverseLinkLabel}</span>
+						<span class="arrow">→</span>
+					</a>
+				)}
 
 				<div class="other-versions-block">
 					<h3 class="flat-subtitle">{copy.otherVersionsHeading}</h3>
 					<div class="related-grid">
-						{
-							sameDirectionPairs.map((other) => (
-								<a
-									href={getVersionPageHref(lang, other)}
-									class="flat-link-row"
-									data-astro-prefetch="tap"
-								>
-									<span>
-										{other.direction === "java-to-bedrock"
-											? `Java ${other.slugFrom} → Bedrock ${other.slugTo}`
-											: `Bedrock ${other.slugFrom} → Java ${other.slugTo}`}
-									</span>
-									<span class="arrow">→</span>
-								</a>
-							))
-						}
+						{sameDirectionPairs.map((other) => (
+							<a
+								href={getVersionPageHref(lang, other)}
+								class="flat-link-row"
+								data-astro-prefetch="tap"
+							>
+								<span>
+									{other.direction === "java-to-bedrock"
+										? `Java ${other.slugFrom} → Bedrock ${other.slugTo}`
+										: `Bedrock ${other.slugFrom} → Java ${other.slugTo}`}
+								</span>
+								<span class="arrow">→</span>
+							</a>
+						))}
 					</div>
 				</div>
 
 				<div class="hub-footer-link">
-					<a href={hubHref} class="flat-inline-link" data-astro-prefetch="tap">
+					<a
+						href={hubHref}
+						class="flat-inline-link"
+						data-astro-prefetch="tap"
+					>
 						{copy.allVersionsHubLink} →
 					</a>
 				</div>
@@ -214,7 +223,6 @@ const currentHref = getVersionPageHref(lang, spec);
 		margin: 0;
 	}
 
-
 	.other-versions-block {
 		display: flex;
 		flex-direction: column;
@@ -248,7 +256,9 @@ const currentHref = getVersionPageHref(lang, spec);
 		text-decoration: none;
 		font-size: 13.5px;
 		font-weight: 500;
-		transition: background-color 0.15s ease, color 0.15s ease;
+		transition:
+			background-color 0.15s ease,
+			color 0.15s ease;
 	}
 
 	.flat-link-row:hover {
@@ -260,7 +270,6 @@ const currentHref = getVersionPageHref(lang, spec);
 		color: var(--color-text);
 		font-weight: 600;
 	}
-
 
 	.hub-footer-link {
 		padding-top: 2px;
@@ -277,7 +286,9 @@ const currentHref = getVersionPageHref(lang, spec);
 		font-weight: 600;
 		color: var(--color-text-muted);
 		text-decoration: none;
-		transition: color 0.15s ease, background-color 0.15s ease;
+		transition:
+			color 0.15s ease,
+			background-color 0.15s ease;
 	}
 
 	.flat-inline-link:hover {

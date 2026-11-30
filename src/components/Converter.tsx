@@ -2,7 +2,6 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Upload } from 'lucide-react';
-import JSZip from 'jszip';
 import { convertPackWithWorker } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
@@ -24,7 +23,7 @@ import {
   analyzeReportSafety,
   getExtClass
 } from '@/lib/analytics';
-import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_SAFE_FILE_COUNT, MAX_SAFE_UNCOMPRESSED_BYTES, MAX_PRELOAD_BUFFER_BYTES } from '@/lib/pack/security';
+import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipPreviewMetadata, type ZipPreviewLimitError } from '@/lib/pack/security';
 
 // Sub-components
 import { DirectionSettings } from './converter/DirectionSettings';
@@ -49,7 +48,7 @@ export default function Converter({
 }: ConverterProps) {
   const [direction, setDirection] = useState<ConversionDirection>(initialDirection);
   const [file, setFile] = useState<File | null>(null);
-  const [zipInstance, setZipInstance] = useState<JSZip | null>(null);
+  const [zipPreview, setZipPreview] = useState<Omit<ZipPreviewMetadata, 'iconBytes'> | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [report, setReport] = useState<PackReport | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
@@ -126,7 +125,7 @@ export default function Converter({
         setDropOrigin(null);
       }
       setFile(selectedFile);
-      setZipInstance(null); // Reset instance, will be loaded in preview useEffect
+      setZipPreview(null); // Reset preview, will be loaded in preview useEffect
       setReport(null);
       setDownloadUrl(null);
       setError(null);
@@ -209,7 +208,7 @@ export default function Converter({
   useEffect(() => {
     if (!file) {
       setIconUrl(null);
-      setZipInstance(null);
+      setZipPreview(null);
       setIsAutoDetected(false);
       return;
     }
@@ -220,70 +219,42 @@ export default function Converter({
 
     const loadZipAndIcon = async () => {
       try {
-        const jszip = new JSZip();
-        let rawBuffer: ArrayBuffer | null = null;
-        let zip: JSZip;
-        if (file.size <= MAX_PRELOAD_BUFFER_BYTES) {
-          rawBuffer = await file.arrayBuffer();
-          if (!isMounted) return;
-          zip = await jszip.loadAsync(rawBuffer);
-        } else {
-          zip = await jszip.loadAsync(file);
-        }
+        const rawBuffer = await file.arrayBuffer();
         if (!isMounted) return;
 
-        const fileKeys = Object.keys(zip.files).filter(k => !zip.files[k].dir && !k.endsWith('/'));
-        if (fileKeys.length > MAX_SAFE_FILE_COUNT) {
-          setError(t.errorConversion);
-          setFile(null);
-          trackEvent('file_rejected', {
-            stage: 'safety_limit',
-            reason: 'too_many_files',
-            ext_class: getExtClass(file.name),
-            input_method: lastInputMethodRef.current,
-            size_tier: getSizeTier(file.size),
-          });
-          return;
-        }
-
-        let totalUncompressed = 0;
-        for (const k of fileKeys) {
-          const rawData = (zip.files[k] as any)._data;
-          const uncompressedSize = typeof rawData?.uncompressedSize === 'number' ? rawData.uncompressedSize : 0;
-          if (uncompressedSize > 0) {
-            totalUncompressed += uncompressedSize;
-            if (totalUncompressed > MAX_SAFE_UNCOMPRESSED_BYTES) {
-              setError(t.errorConversion);
-              setFile(null);
-              trackEvent('file_rejected', {
-                stage: 'safety_limit',
-                reason: 'uncompressed_too_large',
-                ext_class: getExtClass(file.name),
-                input_method: lastInputMethodRef.current,
-                size_tier: getSizeTier(file.size),
-              });
-              return;
-            }
+        let preview: ZipPreviewMetadata;
+        try {
+          preview = inspectZipPreview(rawBuffer);
+        } catch (previewErr) {
+          const safetyReason = (previewErr as Partial<ZipPreviewLimitError> | null)?.safetyReason;
+          if (safetyReason === 'too_many_files' || safetyReason === 'uncompressed_too_large') {
+            setError(t.errorConversion);
+            setFile(null);
+            trackEvent('file_rejected', {
+              stage: 'safety_limit',
+              reason: safetyReason,
+              ext_class: getExtClass(file.name),
+              input_method: lastInputMethodRef.current,
+              size_tier: getSizeTier(file.size),
+            });
+            return;
           }
+          throw previewErr;
         }
 
-        if (rawBuffer) {
+        if (file.size <= MAX_PRELOAD_BUFFER_BYTES) {
           fileBufferRef.current = rawBuffer;
         }
-        setZipInstance(zip);
+        setZipPreview({
+          fileKeys: preview.fileKeys,
+          packMcmetaText: preview.packMcmetaText,
+          manifestText: preview.manifestText,
+        });
 
-        // Icon extraction ( max 10MB guard )
-        try {
-          const iconEntry = zip.file('pack.png') || zip.file('pack_icon.png') || zip.file(/\/(pack\.png|pack_icon\.png)$/)[0];
-          const iconSize = (iconEntry as any)?._data?.uncompressedSize ?? 0;
-          if (iconEntry && iconSize <= 10 * 1024 * 1024) {
-            const blob = await iconEntry.async('blob');
-            if (!isMounted) return;
-            currentIconUrl = URL.createObjectURL(blob);
-            setIconUrl(currentIconUrl);
-          }
-        } catch (iconError) {
-          console.warn("Failed to extract pack icon", iconError);
+        if (preview.iconBytes) {
+          const blob = new Blob([new Uint8Array(preview.iconBytes)], { type: 'image/png' });
+          currentIconUrl = URL.createObjectURL(blob);
+          setIconUrl(currentIconUrl);
         }
       } catch (e) {
         console.error("Failed to process file", e);
@@ -311,33 +282,21 @@ export default function Converter({
 
   // Content Analysis & Version Detection (re-evaluates on direction change without re-unzipping)
   useEffect(() => {
-    if (!file || !zipInstance) return;
+    if (!file || !zipPreview) return;
 
-    let isMounted = true;
-
-    const analyzeZipMetadata = async () => {
+    const analyzeZipMetadata = () => {
       try {
-        const findMetadataEntry = (filename: string) => {
-          const matches = zipInstance
-            .filter((relPath, obj) => {
-              if (obj.dir || relPath.includes('__MACOSX')) return false;
-              const base = relPath.split('/').pop() || '';
-              return base === filename && !base.startsWith('.');
-            })
-            .sort((a, b) => a.name.split('/').length - b.name.split('/').length);
-          return matches[0] ?? null;
-        };
-        const packMcmetaEntry = findMetadataEntry('pack.mcmeta');
-        const manifestEntry = findMetadataEntry('manifest.json');
+        const hasMcmeta = zipPreview.packMcmetaText !== null;
+        const hasManifest = zipPreview.manifestText !== null;
 
         const isVersionUpdate = direction === 'java-to-java' || direction === 'bedrock-to-bedrock';
         let actualSource = direction.startsWith('java') ? 'java' : 'bedrock';
 
         if (isVersionUpdate) {
-          if (manifestEntry || file.name.toLowerCase().endsWith('.mcpack')) {
+          if (hasManifest || file.name.toLowerCase().endsWith('.mcpack')) {
             actualSource = 'bedrock';
             if (direction !== 'bedrock-to-bedrock') setDirection('bedrock-to-bedrock');
-          } else if (packMcmetaEntry) {
+          } else if (hasMcmeta) {
             actualSource = 'java';
             if (direction !== 'java-to-java') setDirection('java-to-java');
           }
@@ -346,7 +305,7 @@ export default function Converter({
         const sourceEdition = actualSource;
 
         if (!isVersionUpdate && autoSwitchedFileRef.current !== file) {
-          const switched = detectEditionAutoSwitch(direction, Boolean(packMcmetaEntry), Boolean(manifestEntry), file.name);
+          const switched = detectEditionAutoSwitch(direction, hasMcmeta, hasManifest, file.name);
           if (switched) {
             autoSwitchedFileRef.current = file;
             setDirection(switched);
@@ -363,20 +322,20 @@ export default function Converter({
         const mb = (file.size / (1024 * 1024)).toFixed(0);
         const largeFileWarn = isLargeFile
           ? (initialLang === 'ja'
-              ? `ファイルサイズが大容量（${mb}MB）です。端末のメモリ状況によって処理が遅延またはクラッシュする可能性があります。`
-              : `Large file (${mb}MB). May cause high memory usage or crash depending on device resources.`)
+            ? `ファイルサイズが大容量（${mb}MB）です。端末のメモリ状況によって処理が遅延またはクラッシュする可能性があります。`
+            : `Large file (${mb}MB). May cause high memory usage or crash depending on device resources.`)
           : null;
 
         let editionWarn: string | null = null;
-        if (sourceEdition === 'java' && (manifestEntry || file.name.toLowerCase().endsWith('.mcpack'))) {
+        if (sourceEdition === 'java' && (hasManifest || file.name.toLowerCase().endsWith('.mcpack'))) {
           editionWarn = t.warnPossibleBedrock;
-        } else if (sourceEdition === 'bedrock' && packMcmetaEntry) {
+        } else if (sourceEdition === 'bedrock' && hasMcmeta) {
           editionWarn = t.warnPossibleJava;
         }
 
         // Check if archive seems to contain any Minecraft pack structure
         let notPackWarn: string | null = null;
-        const fileKeys = Object.keys(zipInstance.files).filter(k => !zipInstance.files[k].dir && !k.endsWith('/'));
+        const fileKeys = zipPreview.fileKeys;
 
         const hasImageFiles = fileKeys.some(k => {
           const l = k.toLowerCase();
@@ -402,12 +361,12 @@ export default function Converter({
         });
 
         // Check for Datapack-only zip (has pack.mcmeta + data/ but no assets/)
-        const isDatapackOnly = Boolean(packMcmetaEntry && fileKeys.some(k => k.toLowerCase().includes('data/')) && !hasJavaAssetsDir);
+        const isDatapackOnly = Boolean(hasMcmeta && fileKeys.some(k => k.toLowerCase().includes('data/')) && !hasJavaAssetsDir);
 
         // A valid texture pack must have resource files (textures, sounds, or models) and Minecraft resource structure
         const isMinecraftPack = !isDatapackOnly && (
-          ((packMcmetaEntry || hasJavaAssetsDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles)) ||
-          ((manifestEntry || hasBedrockTexturesDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles))
+          ((hasMcmeta || hasJavaAssetsDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles)) ||
+          ((hasManifest || hasBedrockTexturesDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles))
         );
 
         if (!isMinecraftPack) {
@@ -427,10 +386,8 @@ export default function Converter({
 
         // Version Extraction
         try {
-          if (sourceEdition === 'java' && packMcmetaEntry) {
-            const content = await packMcmetaEntry.async('string');
-            if (!isMounted) return;
-            const json = parseJsonc(content) as Record<string, any>;
+          if (sourceEdition === 'java' && zipPreview.packMcmetaText !== null) {
+            const json = parseJsonc(zipPreview.packMcmetaText) as Record<string, any>;
             const rawFormat = extractPackFormat(json?.pack);
             if (rawFormat !== null) {
               const detected = getJavaVersionByPackFormat(rawFormat);
@@ -444,10 +401,8 @@ export default function Converter({
                 setIsAutoDetected(true);
               }
             }
-          } else if (sourceEdition === 'bedrock' && manifestEntry) {
-            const content = await manifestEntry.async('string');
-            if (!isMounted) return;
-            const json = parseJsonc(content) as Record<string, any>;
+          } else if (sourceEdition === 'bedrock' && zipPreview.manifestText !== null) {
+            const json = parseJsonc(zipPreview.manifestText) as Record<string, any>;
             if (Array.isArray(json?.header?.min_engine_version)) {
               const detected = getBedrockVersionByEngineVersion(json.header.min_engine_version);
               if (detected) {
@@ -470,10 +425,7 @@ export default function Converter({
     };
 
     analyzeZipMetadata();
-    return () => {
-      isMounted = false;
-    };
-  }, [file, zipInstance, direction, t, initialLang]);
+  }, [file, zipPreview, direction, t, initialLang]);
 
   // Revoke previous download Blob URL when replaced or on unmount
   useEffect(() => {
@@ -629,7 +581,7 @@ export default function Converter({
     autoSwitchedFileRef.current = null;
     setDropOrigin(null);
     setFile(null);
-    setZipInstance(null);
+    setZipPreview(null);
     setIconUrl(null);
     setNotice(null);
     setReport(null);
@@ -649,128 +601,128 @@ export default function Converter({
         className="converter-root"
         style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
       >
-      <AnimatePresence>
-        {isDragging && typeof document !== 'undefined' && createPortal(
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-            className="drag-overlay"
-          >
+        <AnimatePresence>
+          {isDragging && typeof document !== 'undefined' && createPortal(
             <motion.div
-              initial={{ scale: 0.92, opacity: 0, y: 16 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.95, opacity: 0, y: 10 }}
-              transition={{ type: "spring", stiffness: 350, damping: 28 }}
-              className="drag-content"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="drag-overlay"
             >
               <motion.div
-                className="drag-icon-wrapper"
-                animate={{ y: [-3, 3, -3] }}
-                transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
+                initial={{ scale: 0.92, opacity: 0, y: 16 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.95, opacity: 0, y: 10 }}
+                transition={{ type: "spring", stiffness: 350, damping: 28 }}
+                className="drag-content"
               >
-                <Upload size={38} className="drag-icon" />
+                <motion.div
+                  className="drag-icon-wrapper"
+                  animate={{ y: [-3, 3, -3] }}
+                  transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
+                >
+                  <Upload size={38} className="drag-icon" />
+                </motion.div>
+                <h2 style={{ fontSize: '24px', fontWeight: 800 }}>{t.dropzoneTitle}</h2>
+                <p style={{ fontSize: '15px', color: 'var(--color-text-muted)' }}>{t.dropzoneSubtitle}</p>
               </motion.div>
-              <h2 style={{ fontSize: '24px', fontWeight: 800 }}>{t.dropzoneTitle}</h2>
-              <p style={{ fontSize: '15px', color: 'var(--color-text-muted)' }}>{t.dropzoneSubtitle}</p>
-            </motion.div>
-          </motion.div>,
-          document.body
+            </motion.div>,
+            document.body
+          )}
+        </AnimatePresence>
+
+        <InAppBrowserNotice t={t} />
+
+        <DirectionSettings
+          direction={direction}
+          setDirection={(d) => {
+            setNotice(null);
+            setDirection(d);
+          }}
+          selectedJavaVersion={selectedJavaVersion}
+          setSelectedJavaVersion={setSelectedJavaVersion}
+          selectedBedrockVersion={selectedBedrockVersion}
+          setSelectedBedrockVersion={setSelectedBedrockVersion}
+          sourceJavaVersion={sourceJavaVersion}
+          sourceBedrockVersion={sourceBedrockVersion}
+          isAutoDetected={isAutoDetected}
+          hasFile={!!file}
+          enableGuiConversion={enableGuiConversion}
+          setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
+          enableAudioReencode={enableAudioReencode}
+          setEnableAudioReencode={persistBeta('audio_reencode', setEnableAudioReencode)}
+          enablePbrConversion={enablePbrConversion}
+          setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
+          enableModelConversion={enableModelConversion}
+          setEnableModelConversion={persistBeta('model', setEnableModelConversion)}
+          t={t}
+        />
+
+        <AnimatePresence initial={false} mode="wait">
+          {!report ? (
+            <DropZone
+              file={file}
+              iconUrl={iconUrl}
+              error={error}
+              warning={warning}
+              notice={notice}
+              isProcessing={isProcessing}
+              progress={progress}
+              dropOrigin={dropOrigin}
+              onFileSelect={handleFile}
+              onEmptyDrop={handleEmptyDrop}
+              onPickerOpen={() => trackUploadInteract('picker_open')}
+              onConvert={startConversion}
+              onReset={reset}
+              t={t}
+            />
+          ) : (
+            <ConversionReport
+              report={report}
+              downloadUrl={downloadUrl}
+              fileName={file?.name || 'pack'}
+              direction={direction}
+              onReset={reset}
+              t={t}
+            />
+          )}
+        </AnimatePresence>
+
+        {showReportEntry && (
+          <motion.a
+            layout
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            href={`${reportHref(initialLang)}?from=conversion`}
+            data-astro-prefetch="tap"
+            className="report-entry"
+            id="report-entry"
+            onClick={() => {
+              trackEvent('report_click', {
+                source: error === t.errorConversion || error === t.errorZeroConverted ? 'error_banner' : 'report_summary',
+              });
+            }}
+          >
+            <Bug size={16} />{rs.reportThis}
+          </motion.a>
         )}
-      </AnimatePresence>
 
-      <InAppBrowserNotice t={t} />
-
-      <DirectionSettings
-        direction={direction}
-        setDirection={(d) => {
-          setNotice(null);
-          setDirection(d);
-        }}
-        selectedJavaVersion={selectedJavaVersion}
-        setSelectedJavaVersion={setSelectedJavaVersion}
-        selectedBedrockVersion={selectedBedrockVersion}
-        setSelectedBedrockVersion={setSelectedBedrockVersion}
-        sourceJavaVersion={sourceJavaVersion}
-        sourceBedrockVersion={sourceBedrockVersion}
-        isAutoDetected={isAutoDetected}
-        hasFile={!!file}
-        enableGuiConversion={enableGuiConversion}
-        setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
-        enableAudioReencode={enableAudioReencode}
-        setEnableAudioReencode={persistBeta('audio_reencode', setEnableAudioReencode)}
-        enablePbrConversion={enablePbrConversion}
-        setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
-        enableModelConversion={enableModelConversion}
-        setEnableModelConversion={persistBeta('model', setEnableModelConversion)}
-        t={t}
-      />
-
-      <AnimatePresence initial={false} mode="wait">
-        {!report ? (
-          <DropZone
-            file={file}
-            iconUrl={iconUrl}
-            error={error}
-            warning={warning}
-            notice={notice}
-            isProcessing={isProcessing}
-            progress={progress}
-            dropOrigin={dropOrigin}
-            onFileSelect={handleFile}
-            onEmptyDrop={handleEmptyDrop}
-            onPickerOpen={() => trackUploadInteract('picker_open')}
-            onConvert={startConversion}
-            onReset={reset}
-            t={t}
-          />
-        ) : (
-          <ConversionReport
-            report={report}
-            downloadUrl={downloadUrl}
-            fileName={file?.name || 'pack'}
-            direction={direction}
-            onReset={reset}
-            t={t}
-          />
-        )}
-      </AnimatePresence>
-
-      {showReportEntry && (
-        <motion.a
+        <motion.div
           layout
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          href={`${reportHref(initialLang)}?from=conversion`}
-          data-astro-prefetch="tap"
-          className="report-entry"
-          id="report-entry"
-          onClick={() => {
-            trackEvent('report_click', {
-              source: error === t.errorConversion || error === t.errorZeroConverted ? 'error_banner' : 'report_summary',
-            });
+          style={{
+            fontSize: '12px',
+            color: 'var(--color-text-muted)',
+            textAlign: 'center',
+            lineHeight: '1.5',
+            maxWidth: '500px',
+            margin: '0 auto'
           }}
         >
-          <Bug size={16} />{rs.reportThis}
-        </motion.a>
-      )}
+          {t.disclaimerPerfect}
+        </motion.div>
 
-      <motion.div
-        layout
-        style={{
-          fontSize: '12px',
-          color: 'var(--color-text-muted)',
-          textAlign: 'center',
-          lineHeight: '1.5',
-          maxWidth: '500px',
-          margin: '0 auto'
-        }}
-      >
-        {t.disclaimerPerfect}
-      </motion.div>
-
-      <style>{`
+        <style>{`
         .spin { animation: spin 1s linear infinite; }
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
       `}</style>

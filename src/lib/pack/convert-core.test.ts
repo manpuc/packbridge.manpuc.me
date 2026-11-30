@@ -8,7 +8,8 @@ import { processGuiSpriteSheet, BUTTON_WIDGET_METADATA } from './processors/gui'
 import { zlibSync } from 'fflate';
 import { extractPackFormat, extractMinPackFormat, detectEditionAutoSwitch, getBedrockVersionByEngineVersion } from './versions';
 import { analyzeReportSafety, categorizeError } from '../analytics';
-import { createZipSafetyFilter } from './security';
+import { createZipSafetyFilter, inspectZipPreview } from './security';
+import { loadMappings, getTargetContext } from './rules';
 import type { ConversionOptions } from './types';
 
 function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
@@ -210,6 +211,27 @@ describe('convertBuffer', () => {
     expect(bombErr).toBeInstanceOf(Error);
     expect((bombErr as Error).message).toMatch(/Suspicious compression ratio/);
     expect((bombErr as Error).message).not.toMatch(/Invalid or corrupted ZIP archive/);
+
+    // 6. inspectZipPreview extracts shallowest metadata/icon, ignores corrupt icon, and survives buffer transfer
+    const previewZip = zipSync({
+      '__MACOSX/._pack.mcmeta': strToU8('junk'),
+      'nested/pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 34, description: 'Nested' } })),
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Root' } })),
+      'pack.png': new Uint8Array([1, 2, 3, 4]), // corrupt icon still works
+      'assets/minecraft/textures/block/stone.png': encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4)),
+    });
+    const previewBuf = toArrayBuffer(previewZip);
+    const preview = inspectZipPreview(previewBuf);
+    structuredClone(previewBuf, { transfer: [previewBuf] }); // detach source buffer
+    expect(previewBuf.byteLength).toBe(0);
+    expect(JSON.parse(preview.packMcmetaText!).pack.pack_format).toBe(46);
+    expect(preview.fileKeys).toContain('assets/minecraft/textures/block/stone.png');
+
+    // 7. rules.ts respects pre-1.13 epoch boundary and 26.x semver mapping
+    await loadMappings('1.12.2', '1.21.50', 'bedrock-to-java');
+    expect(getTargetContext('textures/blocks/stone.png', 'bedrock-to-java')).toBe('assets/minecraft/textures/blocks/stone.png');
+    await loadMappings('26.3.0', '1.26.60', 'bedrock-to-java');
+    expect(getTargetContext('textures/blocks/stone.png', 'bedrock-to-java')).toBe('assets/minecraft/textures/block/stone.png');
   });
 
   it('uses preloadedBuffer when available and terminates worker on NotFoundError fallback', async () => {
