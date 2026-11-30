@@ -271,7 +271,7 @@ export function encodeRgbaToPngSync(width: number, height: number, rgba: Uint8Ar
  * Encodes RGBA pixel data into an uncompressed 32-bit BGRA TGA (bottom-left origin, 8-bit alpha).
  */
 export function encodeRgbaToTgaSync(width: number, height: number, rgba: Uint8Array): Uint8Array {
-  if (width <= 0 || height <= 0 || width > MAX_TGA_DIMENSION || height > MAX_TGA_DIMENSION) {
+  if (width <= 0 || height <= 0 || width > MAX_TGA_DIMENSION || height > MAX_TGA_DIMENSION || width * height > MAX_TGA_PIXELS) {
     throw new Error(`Invalid TGA dimensions: ${width}x${height}`);
   }
   const pixelCount = width * height;

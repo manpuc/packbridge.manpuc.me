@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { convertBuffer } from '../convert-core';
-import { encodeRgbaToPngSync } from './tga';
+import { encodeRgbaToPngSync, encodeRgbaToTgaSync } from './tga';
 import {
+  decodeImageToRgba,
   decodePngToRgbaSync,
   convertBedrockMerToLabPbrSpec,
   convertLabPbrSpecToBedrockMer,
@@ -421,5 +422,51 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
       7, 9, 12, 255, 14, 18, 22, 63,
       10, 12, 15, 255, 21, 27, 32, 63,
     ]);
+  });
+
+  it('rejects oversized PNG before createImageBitmap fallback, caps TGA pixels, and checks 16-bit RGB tRNS (#1, #5, #7)', async () => {
+    const hugeHeader = new Uint8Array(33);
+    hugeHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    const dv = new DataView(hugeHeader.buffer);
+    dv.setUint32(16, 8192, false);
+    dv.setUint32(20, 8192, false);
+
+    const origCreateImageBitmap = (globalThis as any).createImageBitmap;
+    const origOffscreenCanvas = (globalThis as any).OffscreenCanvas;
+    let createBitmapCalls = 0;
+    (globalThis as any).createImageBitmap = async () => {
+      createBitmapCalls++;
+      return { width: 8192, height: 8192, close() {} };
+    };
+    (globalThis as any).OffscreenCanvas = class {};
+    try {
+      expect(await decodeImageToRgba(hugeHeader)).toBeNull();
+      expect(createBitmapCalls).toBe(0);
+    } finally {
+      (globalThis as any).createImageBitmap = origCreateImageBitmap;
+      (globalThis as any).OffscreenCanvas = origOffscreenCanvas;
+    }
+
+    expect(() => encodeRgbaToTgaSync(8192, 8192, new Uint8Array(0))).toThrow(/Invalid TGA dimensions/);
+
+    // 8-bit RGB PNG with out-of-range tRNS [0x01, 0x00, 0, 0, 0, 0] must NOT match (0, 0, 0)
+    const { zlibSync } = await import('fflate');
+    const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const mkChunk = (type: string, data: Uint8Array) => {
+      const out = new Uint8Array(12 + data.length);
+      const view = new DataView(out.buffer);
+      view.setUint32(0, data.length, false);
+      for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+      out.set(data, 8);
+      return out;
+    };
+    const ihdr = new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+    const trns = new Uint8Array([0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    const idat = zlibSync(new Uint8Array([0, 0, 0, 0]));
+    const parts = [sig, mkChunk('IHDR', ihdr), mkChunk('tRNS', trns), mkChunk('IDAT', idat), mkChunk('IEND', new Uint8Array(0))];
+    const rgbPng = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+    let off = 0;
+    for (const p of parts) { rgbPng.set(p, off); off += p.length; }
+    expect(Array.from(decodePngToRgbaSync(rgbPng)!.rgba)).toEqual([0, 0, 0, 255]);
   });
 });

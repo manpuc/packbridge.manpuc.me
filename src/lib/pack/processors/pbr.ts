@@ -6,7 +6,7 @@
 
 import { inflateSync, unzlibSync } from 'fflate';
 import { parseJsonc } from '../metadata';
-import { decodeTgaToRgba, encodeRgbaToPngSync } from './tga';
+import { decodeTgaToRgba, encodeRgbaToPngSync, getPngDimensions, isValidPngHeader } from './tga';
 
 export interface DecodedRgbaImage {
   width: number;
@@ -286,9 +286,9 @@ export function decodePngToRgbaSync(data: Uint8Array): DecodedRgbaImage | null {
 
     if (colorType === 2) {
       const hasTrns = trns !== null && trns.length >= 6;
-      const trnsR = hasTrns ? ((trns![0] << 8) | trns![1]) & 0xff : -1;
-      const trnsG = hasTrns ? ((trns![2] << 8) | trns![3]) & 0xff : -1;
-      const trnsB = hasTrns ? ((trns![4] << 8) | trns![5]) & 0xff : -1;
+      const trnsR = hasTrns ? (trns![0] << 8) | trns![1] : -1;
+      const trnsG = hasTrns ? (trns![2] << 8) | trns![3] : -1;
+      const trnsB = hasTrns ? (trns![4] << 8) | trns![5] : -1;
       for (let i = 0; i < totalPixels; i++) {
         const s = i * 3;
         const d = i * 4;
@@ -396,6 +396,13 @@ export async function decodeImageToRgba(
     return sync.width <= maxDim && sync.height <= maxDim && sync.width * sync.height <= MAX_PBR_PIXELS
       ? sync
       : null;
+  }
+
+  if (isValidPngHeader(bytes)) {
+    const dims = getPngDimensions(bytes);
+    if (!dims || dims.width > maxDim || dims.height > maxDim || dims.width * dims.height > MAX_PBR_PIXELS) {
+      return null;
+    }
   }
 
   if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') {
