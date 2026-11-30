@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import { convertBuffer } from '../convert-core';
-import { extractFsb5 } from '../fsb';
+import { extractEmbeddedOggFromFsb5 } from '../fsb';
 import type { ConversionOptions } from '../types';
 
 const mocks = vi.hoisted(() => ({
@@ -347,44 +347,55 @@ describe('audio processor & fsb5', () => {
     expect(failRes.report.details.some(d => d.status === 'converted' && d.warning === true && d.reason === 'Audio re-encode failed, using original')).toBe(true);
   });
 
-  it('extractFsb5 safely rejects truncated headers and respects unaligned dataStart', async () => {
-    expect(await extractFsb5(new Uint8Array(8))).toBeNull();
-    expect(await extractFsb5(new Uint8Array(27))).toBeNull();
-    expect(await extractFsb5(new Uint8Array(59))).toBeNull();
+  it('extractEmbeddedOggFromFsb5 safely rejects truncated headers and respects unaligned dataStart', async () => {
+    expect(await extractEmbeddedOggFromFsb5(new Uint8Array(8))).toBeNull();
+    expect(await extractEmbeddedOggFromFsb5(new Uint8Array(27))).toBeNull();
+    expect(await extractEmbeddedOggFromFsb5(new Uint8Array(59))).toBeNull();
 
-    // Build valid 60-byte FSB5 header with mode=4, shdrSize=1, nameSize=0 -> dataStart=61 (unaligned)
+    // Build valid 60-byte FSB5 header with mode=15, shdrSize=1, nameSize=0 -> dataStart=61 (unaligned)
     const fsb = new Uint8Array(70);
     const view = new DataView(fsb.buffer);
     view.setUint32(0, 0x35425346, true); // 'FSB5'
     view.setUint32(12, 1, true); // shdrSize = 1 -> dataStart = 61
     view.setUint32(16, 0, true);
-    view.setUint32(24, 4, true); // mode = 4
+    view.setUint32(24, 15, true); // mode = 15
     // Place decoy 'OggS' at offset 60 (inside shdr, before dataStart=61)
     fsb.set([0x4f, 0x67, 0x67, 0x53], 60);
     // Place real 'OggS' at exact end of buffer (offset 66..69)
     fsb.set([0x4f, 0x67, 0x67, 0x53], 66);
 
-    const extracted = await extractFsb5(fsb);
+    const extracted = await extractEmbeddedOggFromFsb5(fsb);
     expect(extracted).not.toBeNull();
     expect(extracted!.byteLength).toBe(4);
   });
 
-  it('extractFsb5 returns the first unaligned OggS header even when a later OggS page is 4-byte aligned', async () => {
+  it('extractEmbeddedOggFromFsb5 returns the first unaligned OggS header even when a later OggS page is 4-byte aligned', async () => {
     const fsb = new Uint8Array(80);
     const view = new DataView(fsb.buffer);
     view.setUint32(0, 0x35425346, true); // 'FSB5'
     view.setUint32(12, 1, true); // shdrSize = 1 -> dataStart = 61 (unaligned)
     view.setUint32(16, 0, true);
-    view.setUint32(24, 4, true); // mode = 4
+    view.setUint32(24, 15, true); // mode = 15
     // First OggS BOS page at unaligned offset 61 (marker byte 0x02)
     fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02], 61);
     // Second OggS page at 4-byte aligned offset 72 (marker byte 0x00)
     fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x00], 72);
 
-    const extracted = await extractFsb5(fsb);
+    const extracted = await extractEmbeddedOggFromFsb5(fsb);
     expect(extracted).not.toBeNull();
     expect(extracted!.byteLength).toBe(80 - 61);
     expect(extracted![5]).toBe(0x02);
+  });
+
+  it('extractEmbeddedOggFromFsb5 returns null for PCM modes (mode 4/5) even when OggS bytes appear in data', async () => {
+    for (const pcmMode of [4, 5]) {
+      const fsb = new Uint8Array(80);
+      const view = new DataView(fsb.buffer);
+      view.setUint32(0, 0x35425346, true); // 'FSB5'
+      view.setUint32(24, pcmMode, true);
+      fsb.set([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02], 64);
+      expect(await extractEmbeddedOggFromFsb5(fsb)).toBeNull();
+    }
   });
 
   it('handles 0-byte WAV JUNK chunks before fmt and FSB5 mode=15 with embedded OggS (#4, #18)', async () => {
@@ -410,6 +421,6 @@ describe('audio processor & fsb5', () => {
     fv.setUint32(0, 0x35425346, true);
     fv.setUint32(24, 15, true);
     fsb15.set([0x4f, 0x67, 0x67, 0x53], 64);
-    expect(await extractFsb5(fsb15)).not.toBeNull();
+    expect(await extractEmbeddedOggFromFsb5(fsb15)).not.toBeNull();
   });
 });

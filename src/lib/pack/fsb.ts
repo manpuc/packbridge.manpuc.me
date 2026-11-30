@@ -1,8 +1,9 @@
 /**
- * FSB5 Vorbis/Ogg extractor.
+ * Extracts an embedded Ogg stream from non-standard FSB5 Vorbis (mode=15) containers.
+ * Does not decode PCM (mode 4/5) or standard raw-packet FSB5 Vorbis.
  */
 
-export async function extractFsb5(data: Uint8Array): Promise<Uint8Array | null> {
+export async function extractEmbeddedOggFromFsb5(data: Uint8Array): Promise<Uint8Array | null> {
   if (data.length < 60) return null;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
 
@@ -15,8 +16,8 @@ export async function extractFsb5(data: Uint8Array): Promise<Uint8Array | null> 
   const nameSize = view.getUint32(16, true);
   const mode = view.getUint32(24, true);
 
-  // shortcut: scans for embedded OggS only; standard FMOD FSB5 Vorbis (mode=15) strips Ogg framing and needs codebook reconstruction — upgrade with an FSB5 Vorbis rebuilder/WASM if full .fsb decoding is needed
-  if (mode !== 4 && mode !== 5 && mode !== 15) return null;
+  // shortcut: scans mode=15 (Vorbis) for embedded OggS only; standard FMOD FSB5 Vorbis strips Ogg framing and needs codebook reconstruction — upgrade with an FSB5 Vorbis rebuilder/WASM if full .fsb decoding is needed
+  if (mode !== 15) return null;
 
   const dataStart = 60 + shdrSize + nameSize;
   if (dataStart >= data.length) return null;

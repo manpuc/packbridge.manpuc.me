@@ -1,7 +1,7 @@
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { PackReport, ConversionOptions } from './types';
 import { getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
-import { extractFsb5 } from './fsb';
+import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
   formatLocaleCode,
   parseLangEntries,
@@ -1385,7 +1385,7 @@ export async function convertBuffer(
             }
           } else if (direction === 'bedrock-to-java') {
             if (/\.fsb$/i.test(relativePath)) {
-              const extracted = await extractFsb5(content);
+              const extracted = await extractEmbeddedOggFromFsb5(content);
               if (extracted) {
                 finalBytes = extracted;
                 extractedFromFsb = true;
@@ -1394,7 +1394,7 @@ export async function convertBuffer(
                 }
               } else {
                 report.skippedCount++;
-                report.details.push({ filename: path, status: 'skipped', reason: 'Failed to extract FSB audio' });
+                report.details.push({ filename: path, status: 'skipped', reason: 'Unsupported FSB5 audio (no embedded Ogg stream)' });
                 continue;
               }
             } else if (/^texts\/[^/]+\.lang$/i.test(relativePath)) {
