@@ -95,6 +95,10 @@ Triggered when an unhandled exception or worker error halts conversion.
 | `error_message` | String (max 200 chars) | Sanitized first-line error message with filenames, paths, URLs, and PII masked (`[file]`, `[path]`, `[url]`, `[email]`). |
 | `opt_audio_reencode` | `boolean` | Correlates whether ffmpeg.wasm was active during the failure. |
 | `size_tier` | Enum (same as `file_selected`) | Pack size tier that caused the failure. |
+| `worker_event_kind` | `"error_event"` \| `"plain_event"` *(optional)* | Only present when the conversion worker itself failed. `"plain_event"` = the worker script fetch failed (404 / network / client-side block); `"error_event"` = an uncaught error inside the worker. Distinguishes stale-tab chunk loss from in-worker crashes. |
+| `worker_file` | String (basename only, e.g. `"converter.worker-BofNhgAR.js"`) *(optional)* | Basename of the worker chunk the page attempted to load. If it differs from the chunk served by the current deploy, the failure came from a stale tab holding a previous deploy (its chunk now returns 404). Full URLs and paths are never sent. |
+| `worker_error_file` | String (basename only) *(optional)* | Basename of `ErrorEvent.filename` when the browser provides one; may point at the script that raised the error. Omitted when unavailable. |
+| `worker_phase` | `"startup"` \| `"converting"` *(optional)* | `"startup"` = failure before the conversion payload was posted to the worker (load-time failure); `"converting"` = failure after posting (mid-conversion crash). |
 
 ---
 

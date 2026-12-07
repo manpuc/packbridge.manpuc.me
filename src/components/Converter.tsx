@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Upload } from 'lucide-react';
-import { convertPackWithWorker } from '@/lib/pack/worker-client';
+import { convertPackWithWorker, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
@@ -531,6 +531,8 @@ export default function Converter({
         saveContext(`[fatal] ${err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err)}`);
       }
 
+      const workerDiag = err instanceof Error ? (err as WorkerConversionError).workerDiagnostics : undefined;
+
       trackEvent('conversion_failed', {
         direction,
         java_version: selectedJavaVersion,
@@ -539,6 +541,10 @@ export default function Converter({
         error_message: sanitizeErrorMessage(err, file.name),
         opt_audio_reencode: enableAudioReencode,
         size_tier: getSizeTier(file.size),
+        worker_event_kind: workerDiag?.worker_event_kind,
+        worker_file: workerDiag?.worker_file,
+        worker_error_file: workerDiag?.worker_error_file,
+        worker_phase: workerDiag?.worker_phase,
       });
     } finally {
       setIsProcessing(false);

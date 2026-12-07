@@ -55,6 +55,12 @@ export type AnalyticsEventMap = {
     error_message: string;
     opt_audio_reencode: boolean;
     size_tier: '<10MB' | '10-50MB' | '50-100MB' | '>100MB';
+    // Worker-failure diagnostics (only present when the conversion worker itself failed).
+    // Basenames only — full URLs and paths are never sent.
+    worker_event_kind?: 'error_event' | 'plain_event';
+    worker_file?: string;
+    worker_error_file?: string;
+    worker_phase?: 'startup' | 'converting';
   };
   pack_download: {
     format: 'zip' | 'mcpack';
