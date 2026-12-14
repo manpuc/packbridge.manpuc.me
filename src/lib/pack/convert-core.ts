@@ -1,5 +1,5 @@
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
-import type { PackReport, ConversionOptions } from './types';
+import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
 import { getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
@@ -110,6 +110,8 @@ import {
 } from './processors/container-gui';
 import { isSafePath, isSystemHiddenFile, createZipSafetyFilter, type ZipSafetyTracker } from './security';
 
+type ZeroConversionEvidence = 'UNSUPPORTED_TARGET' | 'FORMAT_OR_DECODE_FAILED' | 'NON_RESOURCE';
+
 const MEDIA_EXTENSIONS = new Set(['.png', '.ogg', '.mp3', '.fsb', '.jpg', '.jpeg', '.webp']);
 
 function getFileCompressionLevel(path: string): 0 | 1 {
@@ -172,6 +174,13 @@ export async function convertBuffer(
     skippedCount: 0,
     errorCount: 0,
     details: [],
+  };
+  const zeroConversionEvidence = new WeakMap<ConversionResult, ZeroConversionEvidence>();
+  const recordClassifiedSkip = (filename: string, reason: string, evidence: ZeroConversionEvidence) => {
+    const detail: ConversionResult = { filename, status: 'skipped', reason };
+    report.skippedCount++;
+    report.details.push(detail);
+    zeroConversionEvidence.set(detail, evidence);
   };
 
   // Filter out directories from file count so totalFiles accurately reflects actual files
@@ -1066,8 +1075,7 @@ export async function convertBuffer(
             }
             convertedBlockTextures.add(relativePath);
           } else {
-            report.skippedCount++;
-            report.details.push({ filename: path, status: 'skipped', reason: 'Invalid or corrupt leaf texture' });
+            recordClassifiedSkip(path, 'Invalid or corrupt leaf texture', 'FORMAT_OR_DECODE_FAILED');
           }
           continue;
         }
@@ -1188,12 +1196,7 @@ export async function convertBuffer(
       }
 
       if (isJavaModernSpritePath && !isModernSpriteHandled) {
-        report.skippedCount++;
-        report.details.push({
-          filename: path,
-          status: 'skipped',
-          reason: 'Unmapped 1.20.2+ GUI sprite'
-        });
+        recordClassifiedSkip(path, 'Unmapped 1.20.2+ GUI sprite', 'UNSUPPORTED_TARGET');
         continue;
       }
 
@@ -1203,12 +1206,7 @@ export async function convertBuffer(
         relativePath.toLowerCase().startsWith('textures/ui/') &&
         !isPanoramaPath(relativePath)
       ) {
-        report.skippedCount++;
-        report.details.push({
-          filename: path,
-          status: 'skipped',
-          reason: 'Unmapped or unsupported Bedrock UI texture for target Java version',
-        });
+        recordClassifiedSkip(path, 'Unmapped or unsupported Bedrock UI texture for target Java version', 'UNSUPPORTED_TARGET');
         continue;
       }
 
@@ -1317,8 +1315,7 @@ export async function convertBuffer(
                 ? parseJsonLangEntries(strFromU8(content))
                 : parseLangEntries(strFromU8(content), false);
               if (!parsed) {
-                report.skippedCount++;
-                report.details.push({ filename: path, status: 'skipped', reason: 'Invalid language JSON format' });
+                recordClassifiedSkip(path, 'Invalid language JSON format', 'FORMAT_OR_DECODE_FAILED');
                 continue;
               }
               const mapped = mapLangEntries(parsed, 'java-to-bedrock', { legacyJava: !srcIsJson });
@@ -1370,8 +1367,7 @@ export async function convertBuffer(
                 relativePath.startsWith('assets/minecraft/textures/entity/') ||
                 /_[sn]\.png\.mcmeta$/i.test(relativePath)
               ) {
-                report.skippedCount++;
-                report.details.push({ filename: path, status: 'skipped', reason: 'Bedrock flipbook_textures.json only supports block textures' });
+                recordClassifiedSkip(path, 'Bedrock flipbook_textures.json only supports block textures', 'UNSUPPORTED_TARGET');
                 continue;
               }
               const flipbook = parseJavaAnimation(strFromU8(content), bedrockPngPath);
@@ -1416,8 +1412,7 @@ export async function convertBuffer(
               try {
                 const flipbooks = parseJsonc(strFromU8(content));
                 if (!Array.isArray(flipbooks)) {
-                  report.skippedCount++;
-                  report.details.push({ filename: path, status: 'skipped', reason: 'Invalid flipbook_textures.json format' });
+                  recordClassifiedSkip(path, 'Invalid flipbook_textures.json format', 'FORMAT_OR_DECODE_FAILED');
                   continue;
                 }
                 for (const entry of flipbooks) {
@@ -1486,8 +1481,7 @@ export async function convertBuffer(
                 if (srcIsJson && !dstWantsJson) {
                   const parsed = parseJsonLangEntries(strFromU8(content));
                   if (!parsed) {
-                    report.skippedCount++;
-                    report.details.push({ filename: path, status: 'skipped', reason: 'Invalid language JSON format' });
+                    recordClassifiedSkip(path, 'Invalid language JSON format', 'FORMAT_OR_DECODE_FAILED');
                     continue;
                   }
                   finalBytes = strToU8(serializeLangEntries(mapJavaLangEntries(parsed, '1.13-to-1.12')));
@@ -1614,8 +1608,7 @@ export async function convertBuffer(
                 finalBytes = pngBytes;
                 targetPath = pngTarget;
               } else {
-                report.skippedCount++;
-                report.details.push({ filename: path, status: 'skipped', reason: 'TGA decode failed' });
+                recordClassifiedSkip(path, 'TGA decode failed', 'FORMAT_OR_DECODE_FAILED');
                 continue;
               }
             } catch (e) {
@@ -1784,8 +1777,7 @@ export async function convertBuffer(
               report.convertedCount++;
               report.details.push({ filename: path, status: 'converted', outputPath: iconName });
             } else {
-              report.skippedCount++;
-              report.details.push({ filename: path, status: 'skipped', reason: 'Invalid pack icon format' });
+              recordClassifiedSkip(path, 'Invalid pack icon format', 'FORMAT_OR_DECODE_FAILED');
             }
           }
         } else {
@@ -1798,8 +1790,16 @@ export async function convertBuffer(
             reason = 'Custom font glyph data is incompatible';
           }
 
-          report.skippedCount++;
-          report.details.push({ filename: path, status: 'skipped', reason });
+          if (direction === 'java-to-bedrock' && relativePath.startsWith('data/')) {
+            recordClassifiedSkip(path, reason, 'NON_RESOURCE');
+          } else if (direction === 'java-to-bedrock' &&
+            /^assets\/[a-z0-9_.-]+\/textures\/[a-z0-9/._-]+\.png$/.test(relativePath)) {
+            // All target path rules have already been tried for this Java texture.
+            recordClassifiedSkip(path, reason, 'UNSUPPORTED_TARGET');
+          } else {
+            report.skippedCount++;
+            report.details.push({ filename: path, status: 'skipped', reason });
+          }
         }
       }
     } catch (err) {
@@ -2953,18 +2953,37 @@ export async function convertBuffer(
     }
   } else {
     if (sourcePackMcmetaPath) {
-      report.skippedCount++;
-      report.details.push({ filename: sourcePackMcmetaPath, status: 'skipped', reason: 'No convertible resource pack assets found' });
+      recordClassifiedSkip(sourcePackMcmetaPath, 'No convertible resource pack assets found', 'NON_RESOURCE');
     }
     if (sourceManifestPath) {
-      report.skippedCount++;
-      report.details.push({ filename: sourceManifestPath, status: 'skipped', reason: 'No convertible resource pack assets found' });
+      recordClassifiedSkip(sourceManifestPath, 'No convertible resource pack assets found', 'NON_RESOURCE');
     }
     if (pendingBedrockFlipbooks.length > 0) {
       for (const { sourcePath } of pendingBedrockFlipbooks) {
         report.skippedCount++;
         report.details.push({ filename: sourcePath, status: 'skipped', reason: 'Matching block texture not found in terrain atlas' });
       }
+    }
+  }
+
+  if (report.convertedCount === 0) {
+    // A file skipped without an explicit outcome, or an unclassified report detail,
+    // makes the cause uncertain even if another file has a known outcome.
+    const unclassifiedFiles = new Set(filePaths);
+    const causes = new Set<ZeroConversionReason>();
+    for (const detail of report.details) {
+      const evidence = zeroConversionEvidence.get(detail);
+      if (evidence === undefined) {
+        causes.add('MIXED_OR_UNKNOWN');
+      } else {
+        unclassifiedFiles.delete(detail.filename);
+        if (evidence !== 'NON_RESOURCE') causes.add(evidence);
+      }
+    }
+    if (unclassifiedFiles.size > 0 || causes.size > 1) {
+      report.zeroConversionReason = 'MIXED_OR_UNKNOWN';
+    } else {
+      report.zeroConversionReason = causes.values().next().value ?? 'NO_CONVERTIBLE_ASSETS';
     }
   }
 

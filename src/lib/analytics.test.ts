@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeReportSafety, sanitizeErrorMessage } from './analytics';
+import { analyzeReportSafety, getZeroConversionReasonForAnalytics, sanitizeErrorMessage } from './analytics';
+
+describe('getZeroConversionReasonForAnalytics', () => {
+  it.each(['UNSUPPORTED_TARGET', 'FORMAT_OR_DECODE_FAILED', 'NO_CONVERTIBLE_ASSETS', 'MIXED_OR_UNKNOWN'])(
+    'allows the fixed category %s',
+    (reason) => expect(getZeroConversionReasonForAnalytics(reason)).toBe(reason),
+  );
+
+  it.each([undefined, 'assets/private/textures/secret.png', { filename: 'private.zip' }])(
+    'uses the fallback for a missing or invalid reason',
+    (reason) => expect(getZeroConversionReasonForAnalytics(reason)).toBe('MIXED_OR_UNKNOWN'),
+  );
+});
 
 describe('sanitizeErrorMessage', () => {
   it('masks exact sensitiveFileName, quoted filenames with spaces, Unicode paths, and Unicode filenames', () => {

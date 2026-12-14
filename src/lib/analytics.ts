@@ -1,4 +1,4 @@
-import type { ConversionDirection, PackReport } from './pack/types';
+import type { ConversionDirection, PackReport, ZeroConversionReason } from './pack/types';
 
 /**
  * Umami Window Object Declaration
@@ -55,6 +55,7 @@ export type AnalyticsEventMap = {
     error_message: string;
     opt_audio_reencode: boolean;
     size_tier: '<10MB' | '10-50MB' | '50-100MB' | '>100MB';
+    zero_converted_reason?: ZeroConversionReason;
     // Worker-failure diagnostics (only present when the conversion worker itself failed).
     // Basenames only — full URLs and paths are never sent.
     worker_event_kind?: 'error_event' | 'plain_event';
@@ -105,6 +106,17 @@ export function getExtClass(fileName?: string): 'rar' | 'jar' | '7z' | 'folder_o
   if (ext === 'jar') return 'jar';
   if (ext === '7z') return '7z';
   return 'other';
+}
+
+export function getZeroConversionReasonForAnalytics(reason: unknown): ZeroConversionReason {
+  switch (reason) {
+    case 'UNSUPPORTED_TARGET':
+    case 'FORMAT_OR_DECODE_FAILED':
+    case 'NO_CONVERTIBLE_ASSETS':
+      return reason;
+    default:
+      return 'MIXED_OR_UNKNOWN';
+  }
 }
 
 /**
