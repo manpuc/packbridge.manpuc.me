@@ -21,6 +21,9 @@ export interface PackReport {
   errorCount: number;
   details: ConversionResult[];
   zeroConversionReason?: ZeroConversionReason;
+  // Zero-conversion diagnostics (counts and detected format only, no file names).
+  convertibleCandidateCount?: number;
+  detectedPackFormat?: number | null;
 }
 
 export type ConversionDirection = 'java-to-bedrock' | 'bedrock-to-java' | 'java-to-java' | 'bedrock-to-bedrock';

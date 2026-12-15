@@ -61,6 +61,9 @@ describe('convertBuffer', () => {
         expect(report).not.toHaveProperty('zeroConversionReason');
       } else {
         expect(report.zeroConversionReason).toBe(reason);
+        expect(report.detectedPackFormat).toBe(97);
+        expect(report.totalFiles).toBe(Object.keys(files).length + 1);
+        expect(typeof report.convertibleCandidateCount).toBe('number');
       }
     });
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeReportSafety, getZeroConversionReasonForAnalytics, sanitizeErrorMessage } from './analytics';
+import { analyzeReportSafety, getZeroConversionMetricsForAnalytics, getZeroConversionReasonForAnalytics, sanitizeErrorMessage } from './analytics';
 
 describe('getZeroConversionReasonForAnalytics', () => {
   it.each(['UNSUPPORTED_TARGET', 'FORMAT_OR_DECODE_FAILED', 'NO_CONVERTIBLE_ASSETS', 'MIXED_OR_UNKNOWN'])(
@@ -11,6 +11,22 @@ describe('getZeroConversionReasonForAnalytics', () => {
     'uses the fallback for a missing or invalid reason',
     (reason) => expect(getZeroConversionReasonForAnalytics(reason)).toBe('MIXED_OR_UNKNOWN'),
   );
+});
+
+describe('getZeroConversionMetricsForAnalytics', () => {
+  it('passes through counts and a positive pack_format', () => {
+    expect(getZeroConversionMetricsForAnalytics({
+      totalFiles: 12, convertibleCandidateCount: 3, detectedPackFormat: 97,
+    })).toEqual({ input_file_count: 12, convertible_candidate_count: 3, detected_pack_format: 97 });
+  });
+
+  it('drops missing, negative, fractional, and non-numeric values', () => {
+    expect(getZeroConversionMetricsForAnalytics({
+      totalFiles: -1, convertibleCandidateCount: 1.5, detectedPackFormat: 'secret.png',
+    })).toEqual({ input_file_count: undefined, convertible_candidate_count: undefined, detected_pack_format: undefined });
+    expect(getZeroConversionMetricsForAnalytics({ detectedPackFormat: 0 }).detected_pack_format).toBeUndefined();
+    expect(getZeroConversionMetricsForAnalytics({ detectedPackFormat: null }).detected_pack_format).toBeUndefined();
+  });
 });
 
 describe('sanitizeErrorMessage', () => {

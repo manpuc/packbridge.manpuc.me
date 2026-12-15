@@ -2985,6 +2985,11 @@ export async function convertBuffer(
     } else {
       report.zeroConversionReason = causes.values().next().value ?? 'NO_CONVERTIBLE_ASSETS';
     }
+    report.convertibleCandidateCount = report.details.filter((detail) => {
+      const evidence = zeroConversionEvidence.get(detail);
+      return evidence !== undefined && evidence !== 'NON_RESOURCE';
+    }).length;
+    report.detectedPackFormat = detectedSourcePackFormat;
   }
 
   // Ensure all directories exist for fflate (Bedrock zip parser requires explicit directory entries)
