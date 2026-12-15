@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Upload } from 'lucide-react';
-import { convertPackWithWorker, type WorkerConversionError } from '@/lib/pack/worker-client';
+import { convertPackWithWorker, WorkerLoadError, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
@@ -530,7 +530,11 @@ export default function Converter({
     } catch (err) {
       console.error(err);
       const isNotFound = err instanceof Error && (err.name === 'NotFoundError' || /could not be found/i.test(err.message));
-      setError(isNotFound ? (t.errorFileExpired || t.errorConversion) : t.errorConversion);
+      if (err instanceof WorkerLoadError) {
+        setError(t.errorWorkerLoad);
+      } else {
+        setError(isNotFound ? (t.errorFileExpired || t.errorConversion) : t.errorConversion);
+      }
       if (!isNotFound) {
         saveContext(`[fatal] ${err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err)}`);
       }
@@ -572,9 +576,9 @@ export default function Converter({
   };
 
   const rs = getReportStrings(initialLang);
+  const showErrorReport = error === t.errorConversion || error === t.errorWorkerLoad || error === t.errorZeroConverted;
   const showReportEntry =
-    error === t.errorConversion ||
-    error === t.errorZeroConverted ||
+    showErrorReport ||
     (report && (report.errorCount > 0 || report.skippedCount > 0 || report.details.some((d) => d.warning)));
 
   const reset = () => {
@@ -710,7 +714,7 @@ export default function Converter({
             id="report-entry"
             onClick={() => {
               trackEvent('report_click', {
-                source: error === t.errorConversion || error === t.errorZeroConverted ? 'error_banner' : 'report_summary',
+                source: showErrorReport ? 'error_banner' : 'report_summary',
               });
             }}
           >

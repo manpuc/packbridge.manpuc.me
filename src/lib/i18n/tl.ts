@@ -65,6 +65,7 @@ const tl: Translation = {
 	errorNoFile: "Mangyaring pumili ng file.",
 	errorInvalidFile: "Maling format ng file. Pumili ng .zip o .mcpack na file.",
 	errorConversion: "Nagkaroon ng error habang nagko-convert.",
+	errorWorkerLoad: "Hindi na-load ang converter matapos ang dalawang pagsubok. I-reload ang pahina at subukang muli.",
 	errorFileExpired: "Nag-expire ang reference ng file. Pakipili muli ang file.",
 	errorZeroConverted: "Walang nakitang maikokumberteng file. Pakitiyak na ito ay isang wastong Minecraft resource pack archive.",
 	warnPossibleBedrock: "Maaaring ang napiling file (.mcpack) ay isa nang Bedrock Edition resource pack. Kapag nag-convert mula sa Java, karaniwan kang pumipili ng Java Edition .zip file.",

@@ -65,6 +65,7 @@ const ko: Translation = {
 	errorNoFile: "파일을 선택해 주세요.",
 	errorInvalidFile: "유효하지 않은 파일 형식입니다. .zip 또는 .mcpack을 선택해 주세요.",
 	errorConversion: "변환 중 오류가 발생했습니다.",
+	errorWorkerLoad: "두 번 시도했지만 변환 프로그램을 불러오지 못했습니다. 페이지를 새로고침한 후 다시 시도해 주세요.",
 	errorFileExpired: "파일 참조가 만료되었습니다. 파일을 다시 선택해 주세요.",
 	errorZeroConverted: "변환할 수 있는 파일이 없습니다. 마인크래프트 리소스 팩 아카이브인지 확인해 주세요.",
 	warnPossibleBedrock: "선택된 파일(.mcpack)은 이미 베드락 에디션용 리소스 팩일 가능성이 있습니다. 자바 에디션에서 변환하려면 일반적으로 자바 에디션용 .zip 파일을 선택합니다.",

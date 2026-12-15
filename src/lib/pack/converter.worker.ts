@@ -31,3 +31,6 @@ self.onmessage = async (e: MessageEvent<{ fileBuffer: ArrayBuffer; fileName: str
     });
   }
 };
+
+// The client keeps ownership of the input until the worker script has loaded.
+postMessage({ type: 'ready' });

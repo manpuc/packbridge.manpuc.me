@@ -65,6 +65,7 @@ const de: Translation = {
 	errorNoFile: "Bitte wählen Sie eine Datei aus.",
 	errorInvalidFile: "Ungültiges Dateiformat. Bitte wählen Sie eine .zip oder .mcpack Datei.",
 	errorConversion: "Bei der Konvertierung ist ein Fehler aufgetreten.",
+	errorWorkerLoad: "Der Konverter konnte nach zwei Versuchen nicht geladen werden. Bitte laden Sie die Seite neu und versuchen Sie es erneut.",
 	errorFileExpired: "Die Dateireferenz ist abgelaufen. Bitte wählen Sie die Datei erneut aus.",
 	errorZeroConverted: "Keine konvertierbaren Dateien gefunden. Bitte stellen Sie sicher, dass es sich um ein gültiges Minecraft-Ressourcenpaket-Archiv handelt.",
 	warnPossibleBedrock: "Die gewählte Datei (.mcpack) ist möglicherweise bereits ein Bedrock-Paket. Für eine Konvertierung von Java wählen Sie normalerweise eine .zip-Datei der Java Edition.",
