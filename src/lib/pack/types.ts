@@ -8,12 +8,22 @@ export interface ConversionResult {
   outputPath?: string;
 }
 
+export type ZeroConversionReason =
+  | 'UNSUPPORTED_TARGET'
+  | 'FORMAT_OR_DECODE_FAILED'
+  | 'NO_CONVERTIBLE_ASSETS'
+  | 'MIXED_OR_UNKNOWN';
+
 export interface PackReport {
   totalFiles: number;
   convertedCount: number;
   skippedCount: number;
   errorCount: number;
   details: ConversionResult[];
+  zeroConversionReason?: ZeroConversionReason;
+  // Zero-conversion diagnostics (counts and detected format only, no file names).
+  convertibleCandidateCount?: number;
+  detectedPackFormat?: number | null;
 }
 
 export type ConversionDirection = 'java-to-bedrock' | 'bedrock-to-java' | 'java-to-java' | 'bedrock-to-bedrock';

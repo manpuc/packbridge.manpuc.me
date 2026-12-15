@@ -26,6 +26,48 @@ const baseOptions: Omit<ConversionOptions, 'direction'> = {
 };
 
 describe('convertBuffer', () => {
+  describe('zero-conversion reasons', () => {
+    const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(255));
+    const unmapped = { 'assets/custom/textures/entity/piglin.png': png };
+    const badLeaf = {
+      'assets/minecraft/textures/block/oak_leaves.png': encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4)),
+    };
+    const known = { 'assets/minecraft/textures/entity/piglin/piglin.png': png };
+    const dataOnly = { 'data/minecraft/recipes/input.json': strToU8('{}') };
+    const unknown = { 'unrecognized.bin': strToU8('unknown') };
+
+    it.each([
+      { label: 'unmapped texture', files: unmapped, reason: 'UNSUPPORTED_TARGET' },
+      { label: 'TGA at a leaf PNG path', files: badLeaf, reason: 'FORMAT_OR_DECODE_FAILED' },
+      { label: 'metadata only', files: {}, reason: 'NO_CONVERTIBLE_ASSETS' },
+      { label: 'data pack', files: dataOnly, reason: 'NO_CONVERTIBLE_ASSETS' },
+      { label: 'unclassified file', files: unknown, reason: 'MIXED_OR_UNKNOWN' },
+      { label: 'mixed known reasons', files: { ...badLeaf, ...unmapped }, reason: 'MIXED_OR_UNKNOWN' },
+      { label: 'known and unclassified reasons', files: { ...unmapped, ...unknown }, reason: 'MIXED_OR_UNKNOWN' },
+      { label: 'success with a skipped file', files: { ...known, ...unmapped }, reason: undefined },
+    ])('reports the reason for $label', async ({ files, reason }) => {
+      const pack = zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 97, description: 'Synthetic pack' } })),
+        ...files,
+      });
+      const { report } = await convertBuffer(toArrayBuffer(pack), 'synthetic.zip', {
+        ...baseOptions,
+        direction: 'java-to-bedrock',
+        javaVersionId: '26.3.0',
+        bedrockVersionId: '1.26.60',
+      });
+      expect(report.convertedCount === 0).toBe(reason !== undefined);
+      if (reason === undefined) {
+        expect(report).not.toHaveProperty('zeroConversionReason');
+      } else {
+        expect(report.zeroConversionReason).toBe(reason);
+        expect(report.detectedPackFormat).toBe(97);
+        expect(report.totalFiles).toBe(Object.keys(files).length + 1);
+        expect(typeof report.convertibleCandidateCount).toBe('number');
+      }
+    });
+  });
+
   it('converts a minimal Java pack to Bedrock with manifest, terrain_texture, texture, and lang', async () => {
     const stonePng = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
     const inputZip = zipSync({

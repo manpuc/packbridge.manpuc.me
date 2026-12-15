@@ -1,4 +1,4 @@
-import type { ConversionDirection, PackReport } from './pack/types';
+import type { ConversionDirection, PackReport, ZeroConversionReason } from './pack/types';
 
 /**
  * Umami Window Object Declaration
@@ -55,6 +55,11 @@ export type AnalyticsEventMap = {
     error_message: string;
     opt_audio_reencode: boolean;
     size_tier: '<10MB' | '10-50MB' | '50-100MB' | '>100MB';
+    zero_converted_reason?: ZeroConversionReason;
+    // Zero-conversion diagnostics (counts and detected format only).
+    input_file_count?: number;
+    convertible_candidate_count?: number;
+    detected_pack_format?: number;
     // Worker-failure diagnostics (only present when the conversion worker itself failed).
     // Basenames only — full URLs and paths are never sent.
     worker_event_kind?: 'error_event' | 'plain_event';
@@ -105,6 +110,36 @@ export function getExtClass(fileName?: string): 'rar' | 'jar' | '7z' | 'folder_o
   if (ext === 'jar') return 'jar';
   if (ext === '7z') return '7z';
   return 'other';
+}
+
+export function getZeroConversionReasonForAnalytics(reason: unknown): ZeroConversionReason {
+  switch (reason) {
+    case 'UNSUPPORTED_TARGET':
+    case 'FORMAT_OR_DECODE_FAILED':
+    case 'NO_CONVERTIBLE_ASSETS':
+      return reason;
+    default:
+      return 'MIXED_OR_UNKNOWN';
+  }
+}
+
+export function getZeroConversionMetricsForAnalytics(report: {
+  totalFiles?: unknown;
+  convertibleCandidateCount?: unknown;
+  detectedPackFormat?: unknown;
+}): {
+  input_file_count?: number;
+  convertible_candidate_count?: number;
+  detected_pack_format?: number;
+} {
+  const count = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+  const packFormat = count(report.detectedPackFormat);
+  return {
+    input_file_count: count(report.totalFiles),
+    convertible_candidate_count: count(report.convertibleCandidateCount),
+    detected_pack_format: packFormat !== undefined && packFormat > 0 ? packFormat : undefined,
+  };
 }
 
 /**

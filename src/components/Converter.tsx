@@ -21,6 +21,8 @@ import {
   categorizeError,
   sanitizeErrorMessage,
   analyzeReportSafety,
+  getZeroConversionReasonForAnalytics,
+  getZeroConversionMetricsForAnalytics,
   getExtClass
 } from '@/lib/analytics';
 import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipPreviewMetadata, type ZipPreviewLimitError } from '@/lib/pack/security';
@@ -492,6 +494,8 @@ export default function Converter({
           bedrock_version: selectedBedrockVersion,
           error_category: 'ZERO_CONVERTED',
           error_message: 'ZERO_CONVERTED',
+          zero_converted_reason: getZeroConversionReasonForAnalytics(result.report.zeroConversionReason),
+          ...getZeroConversionMetricsForAnalytics(result.report),
           opt_audio_reencode: enableAudioReencode,
           size_tier: getSizeTier(file.size),
         });
