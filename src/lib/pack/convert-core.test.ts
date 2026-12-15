@@ -314,6 +314,7 @@ describe('convertBuffer', () => {
       onerror: ((e: ErrorEvent) => void) | null = null;
       constructor() {
         lastWorker = this;
+        queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data: { type: 'ready' } })));
       }
       postMessage() {
         const out = new ArrayBuffer(8);
@@ -3204,6 +3205,7 @@ describe('convertBuffer', () => {
       onmessage: ((e: MessageEvent) => void) | null = null;
       onmessageerror: (() => void) | null = null;
       constructor() {
+        queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data: { type: 'ready' } })));
         setTimeout(() => {
           this.onerror?.({ message: 'Worker script failed' } as ErrorEvent);
         }, 5);

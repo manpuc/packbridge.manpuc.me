@@ -66,6 +66,7 @@ const en: Translation = {
 	errorNoFile: "Please select a file.",
 	errorInvalidFile: "Invalid file format. Please select a .zip or .mcpack file.",
 	errorConversion: "An error occurred during conversion.",
+	errorWorkerLoad: "The converter failed to load after two attempts. Reload the page and try again.",
 	errorFileExpired: "The file reference expired. Please select the file again.",
 	errorZeroConverted: "No convertible files found. Please ensure this is a valid Minecraft resource pack archive.",
 	warnPossibleBedrock: "The selected file (.mcpack) may already be a Bedrock Edition resource pack. When converting from Java, you usually select a Java Edition .zip file.",

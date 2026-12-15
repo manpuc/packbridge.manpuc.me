@@ -69,6 +69,7 @@ export interface Translation {
 	errorNoFile: string;
 	errorInvalidFile: string;
 	errorConversion: string;
+	errorWorkerLoad: string;
 	errorFileExpired?: string;
 	errorZeroConverted: string;
 	warnPossibleBedrock: string;

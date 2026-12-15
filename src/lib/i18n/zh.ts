@@ -64,6 +64,7 @@ const zh: Translation = {
 	errorNoFile: "请选择一个文件。",
 	errorInvalidFile: "无效的文件格式。请选择 .zip 或 .mcpack 文件。",
 	errorConversion: "转换过程中发生错误。",
+	errorWorkerLoad: "尝试两次后仍无法加载转换程序。请刷新页面后重试。",
 	errorFileExpired: "文件引用已失效，请重新选择文件。",
 	errorZeroConverted: "未找到可转换的文件。请确保这是有效的 Minecraft 材质包压缩包。",
 	warnPossibleBedrock: "所选文件 (.mcpack) 可能已经是基岩版资源包。从 Java 版转换时，通常应选择 Java 版的 .zip 文件。",

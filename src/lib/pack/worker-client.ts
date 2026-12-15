@@ -16,6 +16,12 @@ export interface WorkerErrorDiagnostics {
 
 export type WorkerConversionError = Error & { workerDiagnostics?: WorkerErrorDiagnostics };
 
+type WorkerResult = { blob: Blob; report: PackReport };
+
+export class WorkerLoadError extends Error {}
+
+const WORKER_RETRY_DELAY_MS = 500;
+
 function baseName(urlOrPath: string): string | undefined {
   const name = urlOrPath.split(/[?#]/)[0].split('/').pop();
   return name || undefined;
@@ -29,9 +35,10 @@ export async function convertPackWithWorker(
   options: ConversionOptions,
   onProgress?: (processed: number, total: number) => void,
   preloadedBuffer?: ArrayBuffer | null
-): Promise<{ blob: Blob; report: PackReport }> {
-  return new Promise((resolve, reject) => {
-    const workerFile = baseName(converterWorkerUrl) ?? 'unknown';
+): Promise<WorkerResult> {
+  // Share the read across attempts, even if the first worker fails while it's pending.
+  let input: Promise<ArrayBuffer> | undefined;
+  const attempt = () => new Promise<WorkerResult>((resolve, reject) => {
     let worker: Worker;
     try {
       worker = new Worker(converterWorkerUrl, { type: 'module' });
@@ -41,23 +48,40 @@ export async function convertPackWithWorker(
     }
 
     let settled = false;
+    let ready = false;
+    let fileBuffer: ArrayBuffer | undefined;
     let messagePosted = false;
-    const finishResolve = (value: { blob: Blob; report: PackReport }) => {
+    const finishResolve = (value: WorkerResult) => {
       if (settled) return;
       settled = true;
       worker.terminate();
       resolve(value);
     };
-    const finishReject = (err: Error) => {
+    const finishReject = (err: unknown) => {
       if (settled) return;
       settled = true;
       worker.terminate();
-      reject(err);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    const postIfReady = () => {
+      // Transferring detaches the buffer. A failed fetch must leave it intact for the retry.
+      if (settled || messagePosted || !ready || !fileBuffer) return;
+      try {
+        messagePosted = true;
+        worker.postMessage({ fileBuffer, fileName: file.name, options }, [fileBuffer]);
+      } catch (err) {
+        finishReject(err);
+      }
     };
 
     worker.onmessage = (e) => {
+      if (settled) return;
       const data = e.data;
-      if (data.type === 'progress') {
+      if (data.type === 'ready') {
+        ready = true;
+        postIfReady();
+      } else if (data.type === 'progress') {
         if (onProgress) onProgress(data.processedCount, data.totalFiles);
       } else if (data.type === 'complete') {
         const blob = new Blob([data.buffer], { type: 'application/zip' });
@@ -69,12 +93,15 @@ export async function convertPackWithWorker(
 
     worker.onerror = (err) => {
       err.preventDefault?.();
-      const error: WorkerConversionError = new Error(err.message || 'Worker failed to load');
+      // A failed script fetch fires a plain Event. An uncaught exception fires an ErrorEvent.
+      const isErrorEvent = typeof ErrorEvent !== 'undefined' && err instanceof ErrorEvent;
+      const message = err.message || 'Worker failed to load';
+      const error: WorkerConversionError = !ready && !isErrorEvent
+        ? new WorkerLoadError(message)
+        : new Error(message);
       error.workerDiagnostics = {
-        // A failed worker-script fetch (404 / network / block) fires a plain Event;
-        // an uncaught error inside the worker fires an ErrorEvent.
-        worker_event_kind: typeof ErrorEvent !== 'undefined' && err instanceof ErrorEvent ? 'error_event' : 'plain_event',
-        worker_file: workerFile,
+        worker_event_kind: isErrorEvent ? 'error_event' : 'plain_event',
+        worker_file: baseName(converterWorkerUrl) ?? 'unknown',
         worker_error_file: err.filename ? baseName(err.filename) : undefined,
         worker_phase: messagePosted ? 'converting' : 'startup',
       };
@@ -85,13 +112,18 @@ export async function convertPackWithWorker(
       finishReject(new Error('Worker message deserialization failed'));
     };
 
-    const bufferPromise = preloadedBuffer && preloadedBuffer.byteLength > 0 ? Promise.resolve(preloadedBuffer) : file.arrayBuffer();
-    bufferPromise.then(fileBuffer => {
-      if (settled) return;
-      messagePosted = true;
-      worker.postMessage({ fileBuffer, fileName: file.name, options }, [fileBuffer]);
-    }).catch(err => {
-      finishReject(err instanceof Error ? err : new Error(String(err)));
-    });
+    input ??= preloadedBuffer && preloadedBuffer.byteLength > 0 ? Promise.resolve(preloadedBuffer) : file.arrayBuffer();
+    input.then(buffer => {
+      fileBuffer = buffer;
+      postIfReady();
+    }, finishReject);
   });
+
+  try {
+    return await attempt();
+  } catch (err) {
+    if (!(err instanceof WorkerLoadError)) throw err;
+    await new Promise(resolve => setTimeout(resolve, WORKER_RETRY_DELAY_MS));
+    return attempt();
+  }
 }

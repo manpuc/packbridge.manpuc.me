@@ -66,6 +66,7 @@ const ja: Translation = {
 	errorNoFile: "ファイルを選択してください。",
 	errorInvalidFile: "無効なファイル形式です。.zip または .mcpack を選択してください。",
 	errorConversion: "変換中にエラーが発生しました。",
+	errorWorkerLoad: "再試行しても変換プログラムを読み込めませんでした。ページを再読み込みしてから、もう一度お試しください。",
 	errorFileExpired: "ファイルの参照が切れました。もう一度ファイルを選択してください。",
 	errorZeroConverted: "変換可能なファイルが見つかりませんでした。MinecraftリソースパックのZIPファイルであることをご確認ください。",
 	warnPossibleBedrock: "選択されたファイル (.mcpack) は、すでに統合版用のリソースパック（テクスチャパック）である可能性があります。Java版から変換する場合は、通常 Java版の .zip ファイルを選択します。",
