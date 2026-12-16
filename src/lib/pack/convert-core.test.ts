@@ -3249,8 +3249,14 @@ describe('convertBuffer', () => {
     const preview = inspectZipPreview(toArrayBuffer(filteredZip));
     expect(preview.fileKeys).toEqual(['assets/minecraft/textures/block/stone.png']);
 
-    // uncompressed_too_large still triggers on hidden entries
-    const hugeZip = zipSync({ '__MACOSX/._huge.bin': new Uint8Array(0) });
+    // uncompressed_too_large still triggers on hidden entries (keep ratio <= 1032x for fflate 0.8.4 DEFLATE guard)
+    const incompressible = new Uint8Array(1_050_000);
+    let seed = 0x12345678;
+    for (let i = 0; i < incompressible.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      incompressible[i] = seed >>> 24;
+    }
+    const hugeZip = zipSync({ '__MACOSX/._huge.bin': [incompressible, { level: 1 }] });
     for (let i = 0; i <= hugeZip.length - 46; i++) {
       if (hugeZip[i] === 0x50 && hugeZip[i + 1] === 0x4b && hugeZip[i + 2] === 0x01 && hugeZip[i + 3] === 0x02) {
         new DataView(hugeZip.buffer, hugeZip.byteOffset, hugeZip.byteLength).setUint32(i + 24, 1024 * 1024 * 1024 + 1, true);
