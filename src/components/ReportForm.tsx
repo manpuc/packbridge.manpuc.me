@@ -475,6 +475,7 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
 
         {submitError && (
           <div
+            role="alert"
             style={{
               padding: '12px 16px',
               borderRadius: '12px',

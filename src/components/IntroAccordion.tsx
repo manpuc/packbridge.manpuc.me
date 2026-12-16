@@ -64,7 +64,7 @@ export default function IntroAccordion({ t }: IntroAccordionProps) {
             <div className="intro-divider" role="separator" />
 
             <div className="features-section">
-              <h3 className="features-title">{t.introFeaturesTitle}</h3>
+              <h2 className="features-title">{t.introFeaturesTitle}</h2>
               <div className="features-grid">
                 <div className="feature-item">
                   <p>{t.introFeature1}</p>

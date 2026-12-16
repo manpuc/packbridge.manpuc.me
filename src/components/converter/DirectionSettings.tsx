@@ -6,7 +6,15 @@ import type { Translation } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS } from '@/lib/pack/versions';
 import { FluidSegmentedControl } from '@/components/ui/FluidSegmentedControl';
 
-const IosSwitch = ({ checked, onChange }: { checked: boolean, onChange: (c: boolean) => void }) => {
+const IosSwitch = ({
+  checked,
+  onChange,
+  ariaLabelledBy,
+}: {
+  checked: boolean;
+  onChange: (c: boolean) => void;
+  ariaLabelledBy?: string;
+}) => {
   const [isPressed, setIsPressed] = useState(false);
 
   return (
@@ -14,6 +22,7 @@ const IosSwitch = ({ checked, onChange }: { checked: boolean, onChange: (c: bool
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-labelledby={ariaLabelledBy}
       onPointerDown={() => setIsPressed(true)}
       onPointerUp={() => setIsPressed(false)}
       onPointerLeave={() => setIsPressed(false)}
@@ -101,11 +110,12 @@ function BetaOptionItem({
   onChange,
   warningText,
 }: BetaOptionItemProps) {
+  const labelId = `beta-option-${id}`;
   return (
     <div className="beta-option-group">
       <div className="beta-option-row" onClick={() => onChange(!checked)}>
-        <span style={{ color: 'var(--color-text)' }}>{label}</span>
-        <IosSwitch checked={checked} onChange={onChange} />
+        <span id={labelId} style={{ color: 'var(--color-text)' }}>{label}</span>
+        <IosSwitch checked={checked} onChange={onChange} ariaLabelledBy={labelId} />
       </div>
       {warningText && (
         <div
@@ -183,6 +193,7 @@ export function DirectionSettings({
       <FluidSegmentedControl
         value={uiDirection}
         onChange={handleUiDirectionChange}
+        ariaLabel={`${t.sourceEdition} / ${t.targetEdition}`}
         style={{ marginBottom: '16px' }}
         options={[
           { value: 'java-to-bedrock', label: t.directionJavaToBedrock },
@@ -193,13 +204,17 @@ export function DirectionSettings({
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '4px' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}>
+          <label
+            htmlFor={hasFile ? 'source-version-select' : undefined}
+            style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}
+          >
             <span>{t.sourceVersion}{showEditionLabel ? ` (${sourceEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}</span>
             {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
           </label>
           <div className={`select-wrapper ${!isAutoDetected ? 'disabled' : ''}`}>
             {hasFile ? (
               <select
+                id="source-version-select"
                 className="select-input"
                 value={sourceValue}
                 disabled={true}
@@ -218,11 +233,15 @@ export function DirectionSettings({
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)' }}>
+          <label
+            htmlFor="target-version-select"
+            style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)' }}
+          >
             {t.targetVersion}{showEditionLabel ? ` (${targetEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}
           </label>
           <div className="select-wrapper">
             <select
+              id="target-version-select"
               className="select-input"
               value={targetEdition === 'java' ? selectedJavaVersion : selectedBedrockVersion}
               onChange={(e) => targetEdition === 'java' ? setSelectedJavaVersion(e.target.value) : setSelectedBedrockVersion(e.target.value)}
