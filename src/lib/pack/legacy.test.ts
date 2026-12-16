@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { downgradeLegacyPath, migrateJavaPath, normalizeLegacyPath } from './legacy';
+
+describe('legacy path migration', () => {
+  it('normalizes legacy blocks/items directories, renames, LabPBR suffixes, and mcmeta extensions', () => {
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/planks_oak.png', 4)).toBe(
+      'assets/minecraft/textures/block/oak_planks.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/bow_standby.png', 15)).toBe(
+      'assets/minecraft/textures/item/bow.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/planks_oak_s.png', 15)).toBe(
+      'assets/minecraft/textures/block/oak_planks_s.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/fire_layer_0_n.png.mcmeta', 15)).toBe(
+      'assets/minecraft/textures/block/fire_0_n.png.mcmeta'
+    );
+  });
+
+  it('handles tallgrass/grass/short_grass and 1.13 pack_format=4 dye edge cases', () => {
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/tallgrass.png', 4)).toBe(
+      'assets/minecraft/textures/block/grass.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/tallgrass.png', 21)).toBe(
+      'assets/minecraft/textures/block/grass.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/tallgrass.png', 22)).toBe(
+      'assets/minecraft/textures/block/short_grass.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/block/grass.png', 22)).toBe(
+      'assets/minecraft/textures/block/short_grass.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/tallgrass.png', 3)).toBe(
+      'assets/minecraft/textures/block/short_grass.png'
+    );
+
+    // pack_format 4 (1.13.x) uses rose_red / dandelion_yellow / cactus_green
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_red.png', 4)).toBe(
+      'assets/minecraft/textures/item/rose_red.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_yellow.png', 4)).toBe(
+      'assets/minecraft/textures/item/dandelion_yellow.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_green.png', 4)).toBe(
+      'assets/minecraft/textures/item/cactus_green.png'
+    );
+
+    // pack_format 5+ (1.14+) uses modern dye names
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_red.png', 5)).toBe(
+      'assets/minecraft/textures/item/red_dye.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_yellow.png', 5)).toBe(
+      'assets/minecraft/textures/item/yellow_dye.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_green.png', 5)).toBe(
+      'assets/minecraft/textures/item/green_dye.png'
+    );
+
+    // Unrelated paths are returned unchanged
+    expect(normalizeLegacyPath('assets/minecraft/lang/en_us.json', 15)).toBe('assets/minecraft/lang/en_us.json');
+  });
+
+  it('downgrades modern block/item paths including 1.13 dyes, grass, LabPBR, and non-PNG fallbacks', () => {
+    expect(downgradeLegacyPath('assets/minecraft/textures/block/oak_planks.png', 3)).toBe(
+      'assets/minecraft/textures/blocks/planks_oak.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/block/grass.png', 3)).toBe(
+      'assets/minecraft/textures/blocks/tallgrass.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/rose_red.png', 3)).toBe(
+      'assets/minecraft/textures/items/dye_powder_red.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/dandelion_yellow.png', 3)).toBe(
+      'assets/minecraft/textures/items/dye_powder_yellow.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/cactus_green.png', 3)).toBe(
+      'assets/minecraft/textures/items/dye_powder_green.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/clownfish.png', 3)).toBe(
+      'assets/minecraft/textures/items/fish_clownfish_raw.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/block/oak_planks_s.png.mcmeta', 3)).toBe(
+      'assets/minecraft/textures/blocks/planks_oak_s.png.mcmeta'
+    );
+
+    // Non-PNG files still get folder structural downgrade
+    expect(downgradeLegacyPath('assets/minecraft/textures/block/custom.json', 3)).toBe(
+      'assets/minecraft/textures/blocks/custom.json'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/custom.tga', 3)).toBe(
+      'assets/minecraft/textures/items/custom.tga'
+    );
+  });
+
+  it('migrateJavaPath migrates only across the 1.12/1.13 pack_format boundary', () => {
+    expect(migrateJavaPath('assets/minecraft/textures/blocks/planks_oak.png', 3, 4)).toBe(
+      'assets/minecraft/textures/block/oak_planks.png'
+    );
+    expect(migrateJavaPath('assets/minecraft/textures/blocks/planks_oak.png', 3, 46)).toBe(
+      'assets/minecraft/textures/block/oak_planks.png'
+    );
+    expect(migrateJavaPath('assets/minecraft/textures/block/oak_planks.png', 46, 3)).toBe(
+      'assets/minecraft/textures/blocks/planks_oak.png'
+    );
+
+    // Same epoch transitions remain untouched
+    expect(migrateJavaPath('assets/minecraft/textures/blocks/planks_oak.png', 1, 3)).toBe(
+      'assets/minecraft/textures/blocks/planks_oak.png'
+    );
+    expect(migrateJavaPath('assets/minecraft/textures/block/oak_planks.png', 4, 46)).toBe(
+      'assets/minecraft/textures/block/oak_planks.png'
+    );
+  });
+});
