@@ -34,14 +34,14 @@ const hubHref = getConvertHubHref(lang);
 	breadcrumbs={[{ name: hubCopy.breadcrumbConvert, path: hubHref }]}
 >
 	<div class="top-controls">
-		<LangToggle initialLang={lang} client:load />
-		<ThemeToggle client:load />
+		<LangToggle initialLang={lang} client:idle />
+		<ThemeToggle client:idle />
 	</div>
 
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={homeHref} data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
-			<span class="sep">/</span>
+			<span class="sep" aria-hidden="true">/</span>
 			<span aria-current="page">{hubCopy.breadcrumbConvert}</span>
 		</nav>
 
@@ -68,7 +68,7 @@ const hubHref = getConvertHubHref(lang);
 								<span class="pair-badge">
 									Java {spec.slugFrom} → Bedrock {spec.slugTo}
 								</span>
-								<span class="pair-arrow">→</span>
+								<span class="pair-arrow" aria-hidden="true">→</span>
 							</a>
 						))
 					}
@@ -93,7 +93,7 @@ const hubHref = getConvertHubHref(lang);
 								<span class="pair-badge">
 									Bedrock {spec.slugFrom} → Java {spec.slugTo}
 								</span>
-								<span class="pair-arrow">→</span>
+								<span class="pair-arrow" aria-hidden="true">→</span>
 							</a>
 						))
 					}

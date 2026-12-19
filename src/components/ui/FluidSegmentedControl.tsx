@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 
 export interface SegmentedOption<T extends string> {
@@ -35,6 +35,7 @@ export function FluidSegmentedControl<T extends string>({
   const [pulseKey, setPulseKey] = useState(0);
   const [jumpDistance, setJumpDistance] = useState(0);
   const [pressedValue, setPressedValue] = useState<T | null>(null);
+  const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     if (activeIndex !== prevIndex) {
@@ -48,6 +49,26 @@ export function FluidSegmentedControl<T extends string>({
   const isJumpingTwo = jumpDistance > 1;
   const stretchX = prefersReducedMotion ? 1 : isJumpingTwo ? 1.18 : 1.11;
   const squeezeY = prefersReducedMotion ? 1 : isJumpingTwo ? 0.87 : 0.91;
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const len = options.length;
+    if (len === 0) return;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIdx = (index + 1) % len;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (index - 1 + len) % len;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = len - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      onChange(options[nextIdx].value);
+      buttonRefs.current[nextIdx]?.focus();
+    }
+  };
 
   return (
     <div
@@ -118,13 +139,16 @@ export function FluidSegmentedControl<T extends string>({
       </div>
 
       {/* Segment Buttons */}
-      {options.map((opt) => {
+      {options.map((opt, idx) => {
         const isActive = opt.value === value;
         const isPressed = pressedValue === opt.value;
 
         return (
           <button
             key={opt.value}
+            ref={(el) => {
+              buttonRefs.current[idx] = el;
+            }}
             id={opt.id}
             type="button"
             role={role === 'radiogroup' ? 'radio' : 'tab'}
@@ -135,6 +159,7 @@ export function FluidSegmentedControl<T extends string>({
             onPointerUp={() => setPressedValue(null)}
             onPointerLeave={() => setPressedValue(null)}
             onPointerCancel={() => setPressedValue(null)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
             onClick={() => onChange(opt.value)}
           >
             <span

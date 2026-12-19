@@ -204,13 +204,23 @@ export function DirectionSettings({
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '4px' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <label
-            htmlFor={hasFile ? 'source-version-select' : undefined}
-            style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}
-          >
-            <span>{t.sourceVersion}{showEditionLabel ? ` (${sourceEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}</span>
-            {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
-          </label>
+          {hasFile ? (
+            <label
+              htmlFor="source-version-select"
+              style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}
+            >
+              <span>{t.sourceVersion}{showEditionLabel ? ` (${sourceEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}</span>
+              {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
+            </label>
+          ) : (
+            <div
+              id="source-version-label"
+              style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-text-muted)', display: 'flex', justifyContent: 'space-between' }}
+            >
+              <span>{t.sourceVersion}{showEditionLabel ? ` (${sourceEdition === 'java' ? 'Java' : 'Bedrock'})` : ''}</span>
+              {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
+            </div>
+          )}
           <div className={`select-wrapper ${!isAutoDetected ? 'disabled' : ''}`}>
             {hasFile ? (
               <select
@@ -225,7 +235,11 @@ export function DirectionSettings({
                 }
               </select>
             ) : (
-              <div className="select-input" style={{ display: 'flex', alignItems: 'center', color: 'var(--color-text-muted)' }}>
+              <div
+                className="select-input"
+                aria-labelledby="source-version-label"
+                style={{ display: 'flex', alignItems: 'center', color: 'var(--color-text-muted)' }}
+              >
                 {t.uploadToAutoDetect}
               </div>
             )}

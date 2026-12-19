@@ -415,7 +415,7 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
           onClick={() => setShowAuto(!showAuto)}
         >
           <span>{s.auto}</span>
-          <span className="t-acc-chevron" data-open={showAuto ? "true" : "false"}>
+          <span className="t-acc-chevron" data-open={showAuto ? "true" : "false"} aria-hidden="true">
             <ChevronDown size={18} />
           </span>
         </button>

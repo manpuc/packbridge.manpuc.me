@@ -13,6 +13,7 @@ const ogImageUrl = "https://packbridge.manpuc.me/og-image-ja.png?v=2";
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 		<title>PackBridge - Redirecting...</title>
+		<meta name="description" content={t.metaDescription} />
 		<meta name="robots" content="noindex, follow" />
 		<link rel="canonical" href="https://packbridge.manpuc.me/ja" />
 		<meta http-equiv="refresh" content="0;url=/ja" />
@@ -75,6 +76,9 @@ const ogImageUrl = "https://packbridge.manpuc.me/og-image-ja.png?v=2";
 					background-color: #000000;
 					color: #f2f2f7;
 				}
+				a {
+					color: #409cff;
+				}
 			}
 			.redirect-box {
 				text-align: center;
@@ -89,11 +93,16 @@ const ogImageUrl = "https://packbridge.manpuc.me/og-image-ja.png?v=2";
 				animation: spin 0.8s linear infinite;
 				margin: 0 auto 1rem;
 			}
+			@media (prefers-reduced-motion: reduce) {
+				.spinner {
+					animation: none;
+				}
+			}
 			@keyframes spin {
 				to { transform: rotate(360deg); }
 			}
 			a {
-				color: #007aff;
+				color: #0066cc;
 				text-decoration: none;
 			}
 			a:hover {
@@ -102,10 +111,10 @@ const ogImageUrl = "https://packbridge.manpuc.me/og-image-ja.png?v=2";
 		</style>
 	</head>
 	<body>
-		<div class="redirect-box">
-			<div class="spinner"></div>
+		<main class="redirect-box">
+			<div class="spinner" aria-hidden="true"></div>
 			<p>Redirecting to PackBridge...</p>
 			<p><small><a href="/ja">日本語</a> | <a href="/en">English</a></small></p>
-		</div>
+		</main>
 	</body>
 </html>

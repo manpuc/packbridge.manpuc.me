@@ -171,7 +171,7 @@ export function ConversionReport({
               }}
               className="report-download-btn primary"
             >
-              <Download size={20} className="report-btn-icon" />
+              <Download size={20} className="report-btn-icon" aria-hidden="true" />
               <span>{t.btnDownload}</span>
             </a>
           )}
@@ -180,7 +180,7 @@ export function ConversionReport({
             className="secondary report-reset-btn"
             onClick={onReset}
           >
-            <RefreshCw size={17} className="report-btn-icon" />
+            <RefreshCw size={17} className="report-btn-icon" aria-hidden="true" />
             <span>{t.btnReset}</span>
           </button>
         </motion.div>
@@ -201,7 +201,7 @@ export function ConversionReport({
             aria-expanded={showDetails}
           >
             <span style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
-              <AlertCircle size={18} color="var(--color-warning)" />
+              <AlertCircle size={18} color="var(--color-warning)" aria-hidden="true" />
               <span style={{ color: 'var(--color-text)' }}>
                 {t.unsupportedTitle} ({nonConvertedDetails.length})
               </span>
@@ -221,7 +221,7 @@ export function ConversionReport({
                 <div style={{ padding: '4px' }}>
                   <div className="report-controls">
                     <div className="report-search-box">
-                      <Search size={15} className="report-search-icon" />
+                      <Search size={15} className="report-search-icon" aria-hidden="true" />
                       <input
                         type="text"
                         value={searchQuery}
@@ -280,7 +280,7 @@ export function ConversionReport({
                         onClick={handleExportTxt}
                         title={t.btnExportTxt}
                       >
-                        <FileDown size={14} />
+                        <FileDown size={14} aria-hidden="true" />
                         <span>{t.btnExportTxt}</span>
                       </button>
                     </div>
@@ -308,7 +308,7 @@ export function ConversionReport({
                               </span>
                             )}
                           </div>
-                          <span className={`status-badge status-${detail.status === 'converted' ? 'skipped' : detail.status}`} style={{ flexShrink: 0 }}>
+                          <span className={`status-badge status-${detail.status === 'error' ? 'error' : 'warning'}`} style={{ flexShrink: 0 }}>
                             {detail.status === 'skipped' ? 'SKIP' : detail.status === 'converted' ? 'WARN' : 'ERR'}
                           </span>
                         </div>
@@ -324,7 +324,7 @@ export function ConversionReport({
                         disabled={currentPage <= 1}
                         onClick={() => setPage((p) => Math.max(1, p - 1))}
                       >
-                        <ChevronLeft size={14} /> {t.reportPrev}
+                        <ChevronLeft size={14} aria-hidden="true" /> {t.reportPrev}
                       </button>
                       <span>
                         {currentPage} / {totalPages}
@@ -335,7 +335,7 @@ export function ConversionReport({
                         disabled={currentPage >= totalPages}
                         onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                       >
-                        {t.reportNext} <ChevronRight size={14} />
+                        {t.reportNext} <ChevronRight size={14} aria-hidden="true" />
                       </button>
                     </div>
                   )}

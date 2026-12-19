@@ -26,14 +26,14 @@ const hubCopy = getConvertHubCopy(typedLang);
 	noindex
 >
 	<div class="top-controls">
-		<LangToggle initialLang={typedLang} client:load />
-		<ThemeToggle client:load />
+		<LangToggle initialLang={typedLang} client:idle />
+		<ThemeToggle client:idle />
 	</div>
 
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={`/${typedLang}`} data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
-			<span class="sep">/</span>
+			<span class="sep" aria-hidden="true">/</span>
 			<span aria-current="page">{t.terms}</span>
 		</nav>
 

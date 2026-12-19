@@ -209,7 +209,6 @@ export function DropZone({
         transition={springTransition}
         role="button"
         tabIndex={isProcessing ? -1 : 0}
-        aria-label={t.dropzoneTitle}
         className={`dropzone ${file ? 'active' : ''} ${isDragOver ? 'dragover' : ''} ${error ? 'has-error' : ''}`}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
@@ -251,7 +250,7 @@ export function DropZone({
                   transition={springTransition}
                   className="dropzone-icon-container"
                 >
-                  <RefreshCw className="dropzone-icon spin" />
+                  <RefreshCw className="dropzone-icon spin" aria-hidden="true" />
                 </motion.div>
               ) : error ? (
                 <motion.div
@@ -263,7 +262,7 @@ export function DropZone({
                   className="dropzone-icon-container"
                   style={{ background: 'rgba(255, 59, 48, 0.12)', color: 'var(--color-danger)' }}
                 >
-                  <AlertCircle className="dropzone-icon" style={{ color: 'var(--color-danger)' }} />
+                  <AlertCircle className="dropzone-icon" style={{ color: 'var(--color-danger)' }} aria-hidden="true" />
                 </motion.div>
               ) : !holdUploadForLanding && iconUrl ? (
                 <motion.img
@@ -292,7 +291,7 @@ export function DropZone({
                   transition={springTransition}
                   className="dropzone-icon-container"
                 >
-                  <FileArchive className="dropzone-icon" />
+                  <FileArchive className="dropzone-icon" aria-hidden="true" />
                 </motion.div>
               ) : (
                 <motion.div
@@ -303,7 +302,7 @@ export function DropZone({
                   transition={springTransition}
                   className="dropzone-icon-container"
                 >
-                  <Upload className="dropzone-icon" />
+                  <Upload className="dropzone-icon" aria-hidden="true" />
                 </motion.div>
               )}
             </AnimatePresence>
@@ -363,7 +362,7 @@ export function DropZone({
               ) : warning ? (
                 <span style={{ color: 'var(--color-warning)', fontWeight: 600 }}>{warning}</span>
               ) : notice ? (
-                <span style={{ color: 'var(--color-accent, #007aff)', fontWeight: 600 }}>{notice}</span>
+                <span style={{ color: 'var(--color-accent-blue)', fontWeight: 600 }}>{notice}</span>
               ) : (
                 file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : t.dropzoneSubtitle
               )}
@@ -438,7 +437,7 @@ export function DropZone({
                     style={{ padding: '12px', minWidth: '48px', width: '48px', justifyContent: 'center' }}
                     aria-label="Reset selection"
                   >
-                    <X size={20} />
+                    <X size={20} aria-hidden="true" />
                   </button>
                   <button
                     type="button"

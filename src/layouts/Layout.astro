@@ -141,7 +141,7 @@ const webSiteStructuredData = {
 
 		<!-- SEO -->
 		{noindex && <meta name="robots" content="noindex, follow" />}
-		<link rel="canonical" href={canonicalURL} />
+		{!is404 && <link rel="canonical" href={canonicalURL} />}
 		{alternateLinks.map(({ href, lang }) => (
 			<link rel="alternate" hreflang={lang} href={href} />
 		))}
@@ -221,14 +221,16 @@ const webSiteStructuredData = {
 		</noscript>
 
 		<!-- Structured Data -->
-		<script
-			type="application/ld+json"
-			set:html={JSON.stringify([
-				softwareAppStructuredData,
-				breadcrumbStructuredData,
-				webSiteStructuredData,
-			])}
-		/>
+		{!is404 && (
+			<script
+				type="application/ld+json"
+				set:html={JSON.stringify([
+					softwareAppStructuredData,
+					breadcrumbStructuredData,
+					webSiteStructuredData,
+				])}
+			/>
+		)}
 		<script
 			is:inline
 			defer
