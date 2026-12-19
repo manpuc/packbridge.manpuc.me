@@ -12,7 +12,8 @@
   --color-primary-text: #ffffff;
   --color-primary-hover: rgba(0, 0, 0, 0.85);
 
-  --color-accent-blue: #007aff;
+  --color-accent-blue: #0066cc;
+  --color-accent-blue-bg: #0066cc;
   --color-border: rgba(0, 0, 0, 0.08);
 
   /* Input Controls (High visibility on cards) */
@@ -26,11 +27,11 @@
   --color-track-bg: rgba(0, 0, 0, 0.07);
   --shadow-input: 0 1px 2px rgba(0, 0, 0, 0.04);
 
-  --color-danger: #ff3b30;
+  --color-danger: #cc0014;
   --color-warning: #b25e00;
   /* Darker amber for better contrast on light bg */
-  --color-success: #34c759;
-  --color-info: #007aff;
+  --color-success: #1f7a34;
+  --color-info: #0066cc;
 
   --shadow-sm: none;
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.08);
@@ -67,6 +68,8 @@
   --color-primary-hover: rgba(255, 255, 255, 0.85);
 
   --color-border: rgba(255, 255, 255, 0.1);
+  --color-accent-blue: #409cff;
+  --color-accent-blue-bg: #0066cc;
 
   /* Input Controls (High visibility on dark cards) */
   --color-input-bg: rgba(255, 255, 255, 0.08);
@@ -79,8 +82,11 @@
   --color-track-bg: rgba(255, 255, 255, 0.1);
   --shadow-input: 0 1px 2px rgba(0, 0, 0, 0.25);
 
+  --color-danger: #ff453a;
   --color-warning: #ffcc00;
   /* Original bright yellow for dark bg */
+  --color-success: #30d158;
+  --color-info: #409cff;
   --shadow-sm: none;
 }
 
@@ -121,7 +127,6 @@ header {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   margin-bottom: 8px;
-  opacity: 0.9;
 }
 
 h1 {

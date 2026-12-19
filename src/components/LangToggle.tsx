@@ -166,17 +166,18 @@ export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
               }}
             >
             <div className="dropdown-header">Select Language</div>
-            <div className="dropdown-list">
+            <div className="dropdown-list" role="menu" aria-label="Select Language">
               {SUPPORTED_LANGUAGES.map((l) => (
                 <button
                   key={l}
                   type="button"
+                  role="menuitem"
                   onClick={() => selectLang(l)}
                   className={`dropdown-item ${currentLang === l ? 'selected' : ''}`}
                   aria-current={currentLang === l ? 'true' : undefined}
                 >
                   <span>{LANG_NAMES[l]}</span>
-                  {currentLang === l && <Check size={14} className="check-icon" />}
+                  {currentLang === l && <Check size={14} className="check-icon" aria-hidden="true" />}
                 </button>
               ))}
             </div>

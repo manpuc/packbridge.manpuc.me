@@ -187,7 +187,7 @@ export default function LanguageSuggestionBanner() {
 
         .toast-btn-action {
           border: none;
-          background: var(--color-accent-blue);
+          background: var(--color-accent-blue-bg, #0066cc);
           color: #ffffff;
           font-size: 13px;
           font-weight: 600;

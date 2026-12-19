@@ -18,18 +18,18 @@ const hubCopy = getConvertHubCopy(lang);
 	title={`${s.pageTitle} - PackBridge`}
 	description={s.pageDescription}
 	lang={lang}
-	breadcrumbs={[{ name: s.pageTitle, path: "/report" }]}
+	breadcrumbs={[{ name: s.pageTitle, path: "/ja/report" }]}
 	noindex
 >
 	<div class="top-controls">
-		<LangToggle initialLang={lang} client:load />
-		<ThemeToggle client:load />
+		<LangToggle initialLang={lang} client:idle />
+		<ThemeToggle client:idle />
 	</div>
 
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
-			<a href="/" data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
-			<span class="sep">/</span>
+			<a href="/ja" data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
+			<span class="sep" aria-hidden="true">/</span>
 			<span aria-current="page">{s.pageTitle}</span>
 		</nav>
 
