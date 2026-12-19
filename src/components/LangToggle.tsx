@@ -120,10 +120,12 @@ export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
     <MotionConfig reducedMotion="user">
       <div className="lang-selector-container" ref={dropdownRef} style={{ position: 'relative' }}>
         <button
+          type="button"
           onClick={() => setIsOpen(!isOpen)}
           className={`icon-btn ${isOpen ? 'active' : ''}`}
           aria-label="Select Language"
           aria-expanded={isOpen}
+          aria-haspopup="menu"
         >
           <span
             className="pb-glyph"
@@ -168,8 +170,10 @@ export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
               {SUPPORTED_LANGUAGES.map((l) => (
                 <button
                   key={l}
+                  type="button"
                   onClick={() => selectLang(l)}
                   className={`dropdown-item ${currentLang === l ? 'selected' : ''}`}
+                  aria-current={currentLang === l ? 'true' : undefined}
                 >
                   <span>{LANG_NAMES[l]}</span>
                   {currentLang === l && <Check size={14} className="check-icon" />}

@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import { strToU8, zipSync } from 'fflate';
+import {
+  MAX_SAFE_FILE_COUNT,
+  MAX_SAFE_UNCOMPRESSED_BYTES,
+  createZipSafetyFilter,
+  inspectZipPreview,
+  isSafePath,
+  isSystemHiddenFile,
+  isUnsafeObjectKey,
+} from './security';
+
+function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
+  return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+}
+
+describe('security utilities', () => {
+  it('detects unsafe prototype-pollution object keys', () => {
+    expect(isUnsafeObjectKey('__proto__')).toBe(true);
+    expect(isUnsafeObjectKey('constructor')).toBe(true);
+    expect(isUnsafeObjectKey('prototype')).toBe(true);
+
+    expect(isUnsafeObjectKey('stone')).toBe(false);
+    expect(isUnsafeObjectKey('toString')).toBe(false);
+    expect(isUnsafeObjectKey('valueOf')).toBe(false);
+  });
+
+  it('validates safe relative archive paths and rejects traversal/control inputs', () => {
+    expect(isSafePath('')).toBe(false);
+    expect(isSafePath('assets/stone\0.png')).toBe(false);
+    expect(isSafePath('/etc/passwd')).toBe(false);
+    expect(isSafePath('\\Windows\\System32\\cmd.exe')).toBe(false);
+    expect(isSafePath('C:/textures/stone.png')).toBe(false);
+    expect(isSafePath('d:\\textures\\stone.png')).toBe(false);
+    expect(isSafePath('../evil.png')).toBe(false);
+    expect(isSafePath('assets/../evil.png')).toBe(false);
+    expect(isSafePath('assets\\..\\evil.png')).toBe(false);
+    expect(isSafePath('__proto__/pollute.json')).toBe(false);
+    expect(isSafePath('assets/constructor/a.png')).toBe(false);
+    expect(isSafePath('assets/prototype/a.png')).toBe(false);
+
+    expect(isSafePath('pack.mcmeta')).toBe(true);
+    expect(isSafePath('assets/minecraft/textures/block/oak..wood.png')).toBe(true);
+    expect(isSafePath('textures\\blocks\\stone.png')).toBe(true);
+  });
+
+  it('identifies macOS metadata and hidden dotfiles', () => {
+    expect(isSystemHiddenFile('__MACOSX/pack.mcmeta')).toBe(true);
+    expect(isSystemHiddenFile('sub/__MACOSX/._stone.png')).toBe(true);
+    expect(isSystemHiddenFile('.DS_Store')).toBe(true);
+    expect(isSystemHiddenFile('assets/minecraft/.gitkeep')).toBe(true);
+    expect(isSystemHiddenFile('assets\\minecraft\\.DS_Store')).toBe(true);
+
+    expect(isSystemHiddenFile('pack.mcmeta')).toBe(false);
+    expect(isSystemHiddenFile('assets/minecraft/textures/block/stone.png')).toBe(false);
+  });
+
+  it('createZipSafetyFilter skips ignored paths and enforces file count, size, and ratio limits', () => {
+    const tracker = { totalUncompressedBytes: 0, fileCount: 0 };
+    const filter = createZipSafetyFilter(tracker);
+
+    expect(filter({ name: 'assets/minecraft/', originalSize: 0, size: 0 })).toBe(false);
+    expect(filter({ name: '__MACOSX/._pack.mcmeta', originalSize: 1024, size: 512 })).toBe(false);
+    expect(filter({ name: 'textures/.DS_Store', originalSize: 1024, size: 512 })).toBe(false);
+    expect(filter({ name: '../escape.png', originalSize: 1024, size: 512 })).toBe(false);
+    expect(filter({ name: 'assets/__proto__/x.json', originalSize: 1024, size: 512 })).toBe(false);
+    expect(tracker).toEqual({ totalUncompressedBytes: 0, fileCount: 0 });
+
+    // Exact 100x compression ratio above 50 MiB passes
+    const boundarySize = 51 * 1024 * 1024;
+    expect(filter({ name: 'textures/big.tga', originalSize: boundarySize, size: boundarySize / 100 })).toBe(true);
+
+    // Above 100x ratio with > 50 MiB throws ZipSafetyError
+    let ratioErr: unknown;
+    try {
+      filter({ name: 'textures/bomb.tga', originalSize: 60 * 1024 * 1024, size: 500 * 1024 });
+    } catch (err) {
+      ratioErr = err;
+    }
+    expect((ratioErr as { isZipSafetyError?: boolean })?.isZipSafetyError).toBe(true);
+
+    // Exceeding MAX_SAFE_FILE_COUNT throws ZipSafetyError
+    const countFilter = createZipSafetyFilter({ totalUncompressedBytes: 0, fileCount: MAX_SAFE_FILE_COUNT });
+    let countErr: unknown;
+    try {
+      countFilter({ name: 'assets/minecraft/textures/block/stone.png', originalSize: 100, size: 80 });
+    } catch (err) {
+      countErr = err;
+    }
+    expect((countErr as { isZipSafetyError?: boolean })?.isZipSafetyError).toBe(true);
+
+    // Exceeding MAX_SAFE_UNCOMPRESSED_BYTES throws ZipSafetyError
+    const sizeFilter = createZipSafetyFilter({
+      totalUncompressedBytes: MAX_SAFE_UNCOMPRESSED_BYTES - 10,
+      fileCount: 0,
+    });
+    let sizeErr: unknown;
+    try {
+      sizeFilter({ name: 'assets/minecraft/textures/block/stone.png', originalSize: 11, size: 11 });
+    } catch (err) {
+      sizeErr = err;
+    }
+    expect((sizeErr as { isZipSafetyError?: boolean })?.isZipSafetyError).toBe(true);
+  });
+
+  it('inspectZipPreview prioritizes root icons, skips oversized metadata text, and handles empty zips', () => {
+    const emptyPreview = inspectZipPreview(toArrayBuffer(zipSync({})));
+    expect(emptyPreview).toEqual({
+      fileKeys: [],
+      packMcmetaText: null,
+      manifestText: null,
+      iconBytes: null,
+    });
+
+    const dirOnlyPreview = inspectZipPreview(toArrayBuffer(zipSync({ 'assets/': new Uint8Array(0) })));
+    expect(dirOnlyPreview).toEqual({
+      fileKeys: [],
+      packMcmetaText: null,
+      manifestText: null,
+      iconBytes: null,
+    });
+
+    // Icon priority: root pack.png > root pack_icon.png > nested icon
+    const zipWithBothIcons = zipSync({
+      'nested/pack.png': new Uint8Array([1]),
+      'pack_icon.png': new Uint8Array([2]),
+      'pack.png': new Uint8Array([3]),
+    });
+    expect(inspectZipPreview(toArrayBuffer(zipWithBothIcons)).iconBytes).toEqual(new Uint8Array([3]));
+
+    const zipWithBedrockIcon = zipSync({
+      'nested/pack.png': new Uint8Array([1]),
+      'pack_icon.png': new Uint8Array([2]),
+    });
+    expect(inspectZipPreview(toArrayBuffer(zipWithBedrockIcon)).iconBytes).toEqual(new Uint8Array([2]));
+
+    // Metadata exceeding 2 MiB is listed in fileKeys but not decompressed
+    const oversizedText = strToU8('{' + ' '.repeat(2 * 1024 * 1024 + 10) + '}');
+    const oversizedMetaZip = zipSync({
+      'pack.mcmeta': oversizedText,
+      'manifest.json': oversizedText,
+    });
+    const oversizedPreview = inspectZipPreview(toArrayBuffer(oversizedMetaZip));
+    expect(oversizedPreview.fileKeys).toEqual(['pack.mcmeta', 'manifest.json']);
+    expect(oversizedPreview.packMcmetaText).toBeNull();
+    expect(oversizedPreview.manifestText).toBeNull();
+  });
+});

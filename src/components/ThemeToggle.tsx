@@ -32,10 +32,12 @@ export default function ThemeToggle() {
   return (
     <>
       <button
+        type="button"
         onClick={toggleTheme}
         className="icon-btn theme-toggle-btn"
         data-animated={animated ? 'true' : 'false'}
         aria-label="Toggle Theme"
+        aria-pressed={theme === 'dark'}
       >
         <svg
           className="pb-svg"

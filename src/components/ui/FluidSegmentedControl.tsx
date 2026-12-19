@@ -11,6 +11,7 @@ interface FluidSegmentedControlProps<T extends string> {
   options: SegmentedOption<T>[];
   value: T;
   onChange: (value: T) => void;
+  ariaLabel?: string;
   ariaLabelledBy?: string;
   role?: 'radiogroup' | 'tablist';
   style?: React.CSSProperties;
@@ -21,6 +22,7 @@ export function FluidSegmentedControl<T extends string>({
   options,
   value,
   onChange,
+  ariaLabel,
   ariaLabelledBy,
   role = 'radiogroup',
   style,
@@ -51,6 +53,7 @@ export function FluidSegmentedControl<T extends string>({
     <div
       className={`segmented-control fluid-segmented-control ${className}`.trim()}
       role={role}
+      aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       style={{
         gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,

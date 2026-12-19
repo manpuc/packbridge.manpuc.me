@@ -1651,12 +1651,14 @@ footer {
 .t-acc-panel-inner {
   min-height: 0;
   overflow: hidden;
+  visibility: hidden;
   opacity: 0;
-  transition: opacity var(--acc-collapse) var(--acc-ease);
+  transition: opacity var(--acc-collapse) var(--acc-ease), visibility 0s linear var(--acc-collapse);
 }
 .t-acc-panel[data-open="true"] .t-acc-panel-inner {
+  visibility: visible;
   opacity: 1;
-  transition: opacity var(--acc-expand) var(--acc-ease);
+  transition: opacity var(--acc-expand) var(--acc-ease), visibility 0s linear 0s;
 }
 .t-acc-chevron {
   display: inline-flex;

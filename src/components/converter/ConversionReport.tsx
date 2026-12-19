@@ -227,6 +227,7 @@ export function ConversionReport({
                         value={searchQuery}
                         onChange={handleSearchChange}
                         placeholder={t.reportSearchPlaceholder}
+                        aria-label={t.reportSearchPlaceholder}
                         className="report-search-input"
                       />
                     </div>
@@ -236,6 +237,7 @@ export function ConversionReport({
                         <button
                           type="button"
                           className={`report-filter-btn ${filterType === 'all' ? 'active' : ''}`}
+                          aria-pressed={filterType === 'all'}
                           onClick={() => handleFilterChange('all')}
                         >
                           {t.reportFilterAll} ({nonConvertedDetails.length})
@@ -244,6 +246,7 @@ export function ConversionReport({
                           <button
                             type="button"
                             className={`report-filter-btn ${filterType === 'error' ? 'active' : ''}`}
+                            aria-pressed={filterType === 'error'}
                             onClick={() => handleFilterChange('error')}
                           >
                             {t.statusError} ({report.errorCount})
@@ -253,6 +256,7 @@ export function ConversionReport({
                           <button
                             type="button"
                             className={`report-filter-btn ${filterType === 'skipped' ? 'active' : ''}`}
+                            aria-pressed={filterType === 'skipped'}
                             onClick={() => handleFilterChange('skipped')}
                           >
                             {t.statusSkipped} ({report.skippedCount})
@@ -262,6 +266,7 @@ export function ConversionReport({
                           <button
                             type="button"
                             className={`report-filter-btn ${filterType === 'warning' ? 'active' : ''}`}
+                            aria-pressed={filterType === 'warning'}
                             onClick={() => handleFilterChange('warning')}
                           >
                             {t.statusWarning} ({warningCount})

@@ -359,7 +359,7 @@ export function DropZone({
                   <span>{t.dropzoneProcessing}</span>
                 )
               ) : error ? (
-                <span style={{ color: 'var(--color-danger)', fontWeight: 600 }}>{error}</span>
+                <span role="alert" style={{ color: 'var(--color-danger)', fontWeight: 600 }}>{error}</span>
               ) : warning ? (
                 <span style={{ color: 'var(--color-warning)', fontWeight: 600 }}>{warning}</span>
               ) : notice ? (
@@ -397,7 +397,14 @@ export function DropZone({
                 style={{ width: '100%' }}
               >
                 <div style={{ paddingTop: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', width: '100%' }}>
-                  <div className="dropzone-progress-bar">
+                  <div
+                    className="dropzone-progress-bar"
+                    role="progressbar"
+                    aria-label={t.dropzoneProcessing}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={progressPercent ?? undefined}
+                  >
                     {progressPercent !== null ? (
                       <motion.div
                         className="dropzone-progress-indicator"

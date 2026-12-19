@@ -239,7 +239,7 @@ const webSiteStructuredData = {
 	</head>
 	<body>
 		<slot />
-		<LanguageSuggestionBanner client:load />
+		<LanguageSuggestionBanner client:idle />
 		<script is:inline>
 			// Theme handling
 			const getTheme = () => {

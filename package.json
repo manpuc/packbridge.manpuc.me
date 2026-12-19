@@ -17,26 +17,27 @@
   "license": "ISC",
   "packageManager": "pnpm@10.32.1",
   "dependencies": {
-    "@astrojs/react": "^7.1.9",
-    "@astrojs/sitemap": "^3.7.6",
+    "@astrojs/react": "^7.1.10",
+    "@astrojs/sitemap": "^3.7.8",
     "@ffmpeg/ffmpeg": "^0.12.15",
-    "astro": "^7.4.13",
-    "fflate": "^0.8.3",
-    "framer-motion": "^12.38.0",
-    "lucide-react": "^1.8.0",
-    "react": "^19.2.5",
-    "react-dom": "^19.2.5"
+    "astro": "^7.5.2",
+    "fflate": "^0.8.4",
+    "framer-motion": "^12.43.0",
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "minecraft-data": "^3.117.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "minecraft-data": "^3.120.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "pnpm": {
     "overrides": {
+      "css-what": "^8.1.0",
       "esbuild": "^0.28.1"
     }
   }
