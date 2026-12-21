@@ -21,10 +21,11 @@ It is formatted to serve both as a development specification and as context for 
 The following fields are strictly forbidden from being collected or ingested:
 1. `file.name` / Pack names / Descriptions in `pack.mcmeta`
 2. Texture / asset internal paths (e.g., `textures/entity/...`)
-3. Raw error messages or stack traces (to prevent path leaks like `C:\Users\<username>\...`). *Exception: Sanitized first-line error messages (up to 200 characters, with filenames, paths, URLs, and PII masked via `sanitizeErrorMessage`) are permitted in `conversion_failed.error_message`.*
+3. Raw error messages or stack traces (to prevent path leaks like `C:\Users\<username>\...`). *Exception: Sanitized first-line error messages (up to 200 characters, with filenames, paths, URLs, emails, UUIDs, IPv4 addresses, Bearer/key-value secrets, JSON snippets, quoted free text, and remaining non-ASCII text masked via `sanitizeErrorMessage`) are permitted in `conversion_failed.error_message`.*
 4. Pack UUIDs (`manifest.json` UUIDs)
 5. User IDs / Persistent tracking tokens
 6. Precise file sizes in bytes (all sizes must be bucketed)
+7. Arbitrary worker or script filenames (`worker_file` is strictly allowlisted to `converter.worker*.js|mjs|ts` or `"unknown"`, and `worker_error_file` is strictly bucketed into `"worker_script" | "app_asset" | "other_script"`).
 
 ---
 
@@ -57,33 +58,38 @@ Triggered when the user clicks the "Convert" button.
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
 | `direction` | `"java-to-bedrock"` \| `"bedrock-to-java"` \| `"java-to-java"` \| `"bedrock-to-bedrock"` | The selected conversion direction. Helps identify user demand distribution. |
-| `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | Source or target Java Edition version ID. |
-| `bedrock_version` | String (e.g., `"1.21.50"`) | Source or target Bedrock Edition version ID. |
+| `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | For cross-edition conversion: source or target Java Edition version ID. For same-edition update (`"java-to-java"`): **output (target)** Java Edition version ID. |
+| `bedrock_version` | String (e.g., `"1.21.50"`) | For cross-edition conversion: source or target Bedrock Edition version ID. For same-edition update (`"bedrock-to-bedrock"`): **output (target)** Bedrock Edition version ID. |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when the input version was auto-detected. Distinguishes the input version from `java_version` (output). |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when the input version was auto-detected. Distinguishes the input version from `bedrock_version` (output). |
 | `detection` | `"auto_detected"` \| `"manual_changed"` | `"auto_detected"` = user accepted automatic version detection; `"manual_changed"` = user manually adjusted version/edition. |
 | `opt_gui` | `boolean` | Whether beta GUI conversion is enabled. |
 | `opt_audio_reencode` | `boolean` | Whether high-load ffmpeg.wasm audio re-encoding is enabled. |
 | `user_type` | `"first_time"` \| `"repeat"` | Anonymous client-side determination via localStorage count of completed conversions (no UUID used). |
 | `usage_tier` | `"1st"` \| `"2-5th"` \| `"6-10th"` \| `"11th+"` | Cumulative conversion attempt tier based on completed conversions in this browser. Indicates retention. |
 | `ui_lang` | String (e.g., `"ja"`, `"en"`, `"zh"`, `"es"`) | Active UI language at conversion time. |
+| `worker_file` | String (allowlisted build identifier, e.g. `"converter.worker-BofNhgAR.js"` or `"unknown"`) | Fixed allowlisted worker chunk identifier for the current page load. Sent on every start so total attempts per build can be used as the denominator for failure and recovery rates. Full URLs and paths are never sent. |
 
 ---
 
 ### Event 4: `conversion_success`
-Triggered when the Web Worker completes conversion without critical failure.
+Triggered when the Web Worker completes conversion without critical failure. Note that worker startup retry recovery is tracked separately via Event 11 (`worker_retry_recovered`) so worker recovery and conversion success are never conflated.
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
 | `direction` | Enum (same as `conversion_start`) | Used for cross-tabulating performance across conversion types. |
-| `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | Source or target Java Edition version ID at the time of success. |
-| `bedrock_version` | String (e.g., `"1.21.50"`) | Source or target Bedrock Edition version ID at the time of success. |
+| `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
+| `bedrock_version` | String (e.g., `"1.21.50"`) | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
 | `duration_tier` | `"<5s"` \| `"5-15s"` \| `"15-30s"` \| `"30-60s"` \| `">60s"` | Total conversion latency. |
 | `file_count_tier` | `"<100"` \| `"100-500"` \| `"500-2000"` \| `">2000"` | Scale of internal assets converted. |
 | `has_audio` | `boolean` | `true` if the pack contains audio assets (`.ogg`, `.fsb`, sound definitions). |
 | `has_animations` | `boolean` | `true` if the pack contains `.mcmeta`, `flipbook_textures.json`, or model/texture animation files. |
 | `opt_audio_reencode` | `boolean` | Cross-reference with `duration_tier` to measure ffmpeg processing overhead. |
 | `skip_reason_top` | `"NONE"` \| `"NO_MAPPING"` \| `"UNSUPPORTED_FORMAT"` | Primary reason for unmapped files: `"NO_MAPPING"` signals missing asset translation rules in the mapping database. |
-| `worker_recovery` | `"WORKER_RETRY_RECOVERED"` *(optional)* | Present only when the first worker script fetch failed before `ready` and the single automatic retry succeeded. Fixed anonymous value. |
-| `worker_file` | String (basename only, e.g. `"converter.worker-BofNhgAR.js"`) *(optional)* | Sent only when `worker_recovery` is present. Basename of the worker chunk that recovered on retry, allowing version/deploy comparison. Full URLs and paths are never sent. |
+| `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for per-build comparison. |
+| `worker_attempt` | `1` \| `2` | Worker attempt number that completed the conversion (`1` = initial attempt, `2` = single automatic startup retry). |
 
 ---
 
@@ -92,23 +98,25 @@ Triggered when a conversion attempt throws, the worker fails, or the worker retu
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
-| `direction` | Enum (same as `conversion_start`) | The conversion direction where the crash occurred. |
-| `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | Source or target Java Edition version ID at the time of failure. |
-| `bedrock_version` | String (e.g., `"1.21.50"`) | Source or target Bedrock Edition version ID at the time of failure. |
-| `error_category` | `"INVALID_ARCHIVE"` \| `"OUT_OF_MEMORY"` \| `"WORKER_CRASH"` \| `"FFMPEG_ERROR"` \| `"ZERO_CONVERTED"` \| `"UNKNOWN"` | Abstracted category of failure (raw stack traces are never recorded). `WORKER_CRASH` is retained for backward compatibility across worker startup, runtime, and message failures. |
-| `error_message` | String (max 200 chars) | Sanitized first-line error message with filenames, paths, URLs, and PII masked (`[file]`, `[path]`, `[url]`, `[email]`). |
+| `direction` | Enum (same as `conversion_start`) | The conversion direction where the failure occurred. |
+| `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
+| `bedrock_version` | String (e.g., `"1.21.50"`) | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
+| `error_category` | `"INVALID_ARCHIVE"` \| `"OUT_OF_MEMORY"` \| `"WORKER_CRASH"` \| `"FFMPEG_ERROR"` \| `"ZERO_CONVERTED"` \| `"UNKNOWN"` | Abstracted category of failure (raw stack traces are never recorded). **Note on comparability**: `WORKER_CRASH` now also matches errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`, widening its scope compared to the previous implementation; raw week-over-week comparisons across the rollout boundary are invalid. |
+| `error_message` | String (max 200 chars) | Sanitized first-line error message masked with fixed placeholders (`[file]`, `[path]`, `[url]`, `[email]`, `[uuid]`, `[ip]`, `[redacted]`, `[json]`, `[text]`). |
 | `opt_audio_reencode` | `boolean` | Correlates whether ffmpeg.wasm was active during the failure. |
 | `size_tier` | Enum (same as `file_selected`) | Pack size tier that caused the failure. |
 | `zero_converted_reason` | `"UNSUPPORTED_TARGET"` \| `"FORMAT_OR_DECODE_FAILED"` \| `"NO_CONVERTIBLE_ASSETS"` \| `"MIXED_OR_UNKNOWN"` *(optional)* | Sent only with `ZERO_CONVERTED`. Reports a confirmed unsupported destination, a confirmed format or decode failure, or an input with only recognized non-resource files or no files to process. Mixed causes, unclassified files or outcomes, and reports without the field use `MIXED_OR_UNKNOWN`. Contains only a fixed category. |
 | `input_file_count` | Number *(optional)* | Sent only with `ZERO_CONVERTED`. Total input files in the pack. Count only. |
 | `convertible_candidate_count` | Number *(optional)* | Sent only with `ZERO_CONVERTED`. Files classified as conversion candidates (unsupported target or format/decode failure evidence). Count only. |
 | `detected_pack_format` | Number *(optional)* | Sent only with `ZERO_CONVERTED` when a `pack_format` was detected in `pack.mcmeta`. Numeric format only. |
-| `worker_crash_reason` | `"WORKER_STARTUP_FAILED"` \| `"WORKER_RUNTIME_ERROR"` \| `"WORKER_MESSAGE_ERROR"` *(optional)* | Sub-classification for `WORKER_CRASH` (keeps `error_category = "WORKER_CRASH"` for backward compatibility). `"WORKER_STARTUP_FAILED"` = synchronous `new Worker()` failure or error before `ready`; `"WORKER_RUNTIME_ERROR"` = worker `onerror` after `ready`; `"WORKER_MESSAGE_ERROR"` = `onmessageerror` deserialization failure or `postMessage` throw. Fixed anonymous enum only — never contains PII, filenames, or raw exception messages. |
-| `worker_recovery` | `"WORKER_RETRY_RECOVERED"` *(optional)* | Sent on `ZERO_CONVERTED` only when the first worker script fetch failed before `ready` and the single automatic retry completed with zero converted files. Fixed anonymous value. |
-| `worker_event_kind` | `"error_event"` \| `"plain_event"` *(optional)* | Present only for `worker.onerror` failures (omitted for constructor throws and `onmessageerror`/`postMessage` failures). `"plain_event"` = the worker script fetch failed (404 / network / client-side block); `"error_event"` = an uncaught error inside the worker. Distinguishes stale-tab chunk loss from in-worker crashes. |
-| `worker_file` | String (basename only, e.g. `"converter.worker-BofNhgAR.js"`) *(optional)* | Basename of the worker chunk the page attempted to load (sent across worker failure paths and retry-recovered `ZERO_CONVERTED`). If it differs from the chunk served by the current deploy, the failure came from a stale tab holding a previous deploy (its chunk now returns 404). Full URLs and paths are never sent. |
-| `worker_error_file` | String (basename only) *(optional)* | Basename of `ErrorEvent.filename` when the browser provides one; may point at the script that raised the error. Omitted when unavailable. |
-| `worker_phase` | `"startup"` \| `"converting"` *(optional)* | `"startup"` = failure before the conversion payload was posted to the worker (load-time failure); `"converting"` = failure after posting (mid-conversion crash). |
+| `worker_crash_reason` | `"WORKER_STARTUP_FAILED"` \| `"WORKER_RUNTIME_ERROR"` \| `"WORKER_MESSAGE_ERROR"` *(optional)* | Emitted **only** when `workerDiagnostics` is present (omitted for caught conversion errors or errors without diagnostics — never falls back to `WORKER_RUNTIME_ERROR`). `"WORKER_STARTUP_FAILED"` = synchronous `new Worker()` failure or error before `ready`; `"WORKER_RUNTIME_ERROR"` = worker `onerror` after `ready`; `"WORKER_MESSAGE_ERROR"` = `onmessageerror` deserialization failure or `postMessage` throw. Fixed anonymous enum only. |
+| `worker_event_kind` | `"error_event"` \| `"plain_event"` *(optional)* | Present only for `worker.onerror` failures (omitted for constructor throws and `onmessageerror`/`postMessage` failures). `"plain_event"` indicates the script load/runtime event carried no `ErrorEvent` details (possible causes include stale-tab chunk 404, network failure, or client-side blocking — treated as hypotheses rather than confirmed causes). `"error_event"` indicates an uncaught error event from the worker. |
+| `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for the page load. Always sent so failures can be compared against `conversion_start` per build. Seeing an older build identifier than the current deploy is consistent with the stale-tab 404 hypothesis, but should be verified against deploy timing and is not definitive proof on its own. Full URLs, paths, and non-allowlisted names are never sent. |
+| `worker_error_file` | `"worker_script"` \| `"app_asset"` \| `"other_script"` *(optional)* | Fixed category derived from `ErrorEvent.filename` when provided by the browser. `"worker_script"` = converter worker chunk; `"app_asset"` = same-origin `/_astro/` or `/ffmpeg/` asset; `"other_script"` = any other origin/path. Raw filenames and URLs are never sent. |
+| `worker_phase` | `"startup"` \| `"converting"` *(optional)* | Aligned with worker `ready`: `"startup"` = failure before the worker emitted `ready`; `"converting"` = failure after `ready` (including input transfer / `postMessage` and conversion execution). |
+| `worker_attempt` | `1` \| `2` *(optional)* | Worker attempt number when the failure occurred (`1` = initial attempt, `2` = single automatic startup retry). Distinguishes first-attempt failures from retry failures (e.g., two consecutive startup failures). |
 
 ---
 
@@ -164,6 +172,22 @@ Triggered when a user clicks the "Open in external browser" button on the in-app
 
 ---
 
+### Event 11: `worker_retry_recovered`
+Triggered immediately when the single automatic startup retry worker (attempt `2`) emits `ready`. Tracked independently from `conversion_success` and `conversion_failed` so worker startup recovery is counted even if the subsequent conversion later fails or yields `ZERO_CONVERTED`.
+
+| Property | Type / Enum | Definition & AI Interpretation |
+| :--- | :--- | :--- |
+| `direction` | Enum (same as `conversion_start`) | The conversion direction being executed. |
+| `java_version` | String | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
+| `bedrock_version` | String | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
+| `worker_recovery` | `"WORKER_RETRY_RECOVERED"` | Fixed anonymous status indicating the retry worker reached `ready`. |
+| `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for per-build recovery rate comparison. |
+| `worker_attempt` | `2` | Fixed attempt number (only the single automatic retry can emit this event). |
+
+---
+
 ## 4. Key Performance Indicators & AI Analysis Prompts
 
 When evaluating analytics data, use the following formulas and perspectives:
@@ -181,9 +205,14 @@ When evaluating analytics data, use the following formulas and perspectives:
 - *AI Diagnostic*: A high frequency of `NO_MAPPING` indicates that users' packs contain textures/sounds not yet covered by `scripts/generate_mappings.ts` (GeyserMC/PrismarineJS data).
 
 ### 3. Client Stability & Resource Bottlenecks
+- **Week-over-week comparability caveat**: The classification scope of `error_category === "WORKER_CRASH"` changed in this release (it now also includes errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`). Do **not** compare raw `WORKER_CRASH` counts week-over-week across the rollout boundary without separating by `worker_crash_reason` and `worker_file`.
 - Look at `conversion_failed.error_category === "OUT_OF_MEMORY"` grouped by `size_tier`.
 - Correlate `conversion_failed.error_category === "FFMPEG_ERROR"` with `opt_audio_reencode === true`.
-- Break down `conversion_failed.error_category === "WORKER_CRASH"` by `worker_crash_reason` (`"WORKER_STARTUP_FAILED"` / `"WORKER_RUNTIME_ERROR"` / `"WORKER_MESSAGE_ERROR"`), compare against `worker_recovery === "WORKER_RETRY_RECOVERED"`, and segment by `worker_file` and `java_version`/`bedrock_version` to compare across deploys and Minecraft versions.
+- Use `conversion_start` grouped by `worker_file` as the **denominator** (total attempts per build) when calculating per-build failure and recovery rates.
+- Break down `conversion_failed.error_category === "WORKER_CRASH"` by `worker_crash_reason` (`"WORKER_STARTUP_FAILED"` / `"WORKER_RUNTIME_ERROR"` / `"WORKER_MESSAGE_ERROR"`, treating omitted values as unclassified/non-diagnostic errors) and `worker_attempt` (`1` vs `2`) to distinguish initial failures from exhausted retries.
+- Track `worker_retry_recovered` **separately** from `conversion_success` and `conversion_failed` — a recovered worker may still finish in `conversion_success`, `conversion_failed`, or `ZERO_CONVERTED`.
+- For same-edition updates (`"java-to-java"`, `"bedrock-to-bedrock"`), inspect `source_java_version` → `java_version` and `source_bedrock_version` → `bedrock_version` separately instead of treating a single version field as both input and output.
+- Treat stale-tab chunk 404s as one hypothesis (alongside network errors and client-side blocks) when `worker_event_kind === "plain_event"` or `worker_file` differs from the latest deploy; verify against deploy timestamps rather than assuming causation.
 - *AI Diagnostic*: Suggests whether audio re-encoding should default to off on mobile or if chunking memory optimizations are needed.
 
 ### 4. User Loyalty & Retention

@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   analyzeReportSafety,
   categorizeError,
+  getWorkerAttemptForAnalytics,
   getWorkerCrashReasonForAnalytics,
+  getWorkerErrorFileForAnalytics,
+  getWorkerFileForAnalytics,
   getWorkerRecoveryForAnalytics,
   getZeroConversionMetricsForAnalytics,
   getZeroConversionReasonForAnalytics,
@@ -41,17 +44,62 @@ describe('getZeroConversionMetricsForAnalytics', () => {
 describe('getWorkerCrashReasonForAnalytics', () => {
   it.each(['WORKER_STARTUP_FAILED', 'WORKER_RUNTIME_ERROR', 'WORKER_MESSAGE_ERROR'])(
     'allows the fixed category %s',
-    (reason) => expect(getWorkerCrashReasonForAnalytics(reason, 'WORKER_CRASH')).toBe(reason),
+    (reason) => expect(getWorkerCrashReasonForAnalytics(reason)).toBe(reason),
   );
 
   it.each([undefined, 'Uncaught TypeError: secret.zip', '/Users/alice/pack.mcpack', { message: 'private' }])(
-    'rejects missing or arbitrary values and falls back only for WORKER_CRASH',
+    'returns undefined for missing or arbitrary values without falling back to WORKER_RUNTIME_ERROR',
     (reason) => {
-      expect(getWorkerCrashReasonForAnalytics(reason, 'WORKER_CRASH')).toBe('WORKER_RUNTIME_ERROR');
-      expect(getWorkerCrashReasonForAnalytics(reason, 'INVALID_ARCHIVE')).toBeUndefined();
       expect(getWorkerCrashReasonForAnalytics(reason)).toBeUndefined();
     },
   );
+});
+
+describe('getWorkerFileForAnalytics', () => {
+  it.each([
+    'converter.worker.js',
+    'converter.worker.ts',
+    'converter.worker-Rsf6sF7C.js',
+    'converter.worker-abc_123.mjs',
+  ])('allows allowlisted worker identifier %s', (value) => {
+    expect(getWorkerFileForAnalytics(value)).toBe(value);
+  });
+
+  it.each([
+    undefined,
+    'secret.zip',
+    'user_alice_pack.js',
+    '/_astro/converter.worker-Rsf6sF7C.js',
+    'https://example.com/converter.worker-Rsf6sF7C.js',
+    'alice@example.com',
+    'converter.worker-' + 'a'.repeat(40) + '.js',
+    { file: 'converter.worker.js' },
+  ])('rejects non-allowlisted value %o', (value) => {
+    expect(getWorkerFileForAnalytics(value)).toBeUndefined();
+  });
+});
+
+describe('getWorkerErrorFileForAnalytics', () => {
+  it.each(['worker_script', 'app_asset', 'other_script'])(
+    'allows fixed category %s',
+    (value) => expect(getWorkerErrorFileForAnalytics(value)).toBe(value),
+  );
+
+  it.each([undefined, 'worker.js', '/Users/alice/secret.js', 'https://example.com/a.js', 'alice@example.com'])(
+    'rejects arbitrary filename or path %o',
+    (value) => expect(getWorkerErrorFileForAnalytics(value)).toBeUndefined(),
+  );
+});
+
+describe('getWorkerAttemptForAnalytics', () => {
+  it('allows only 1 or 2', () => {
+    expect(getWorkerAttemptForAnalytics(1)).toBe(1);
+    expect(getWorkerAttemptForAnalytics(2)).toBe(2);
+    expect(getWorkerAttemptForAnalytics(0)).toBeUndefined();
+    expect(getWorkerAttemptForAnalytics(3)).toBeUndefined();
+    expect(getWorkerAttemptForAnalytics('1')).toBeUndefined();
+    expect(getWorkerAttemptForAnalytics(undefined)).toBeUndefined();
+  });
 });
 
 describe('getWorkerRecoveryForAnalytics', () => {
@@ -98,36 +146,56 @@ describe('trackEvent', () => {
     vi.unstubAllGlobals();
   });
 
-  it('omits undefined optional fields and forwards fixed worker enum values', () => {
+  it('forwards conversion_start, separate worker_retry_recovered, conversion_success, and conversion_failed without undefined fields', () => {
     const track = vi.fn();
     vi.stubGlobal('window', { umami: { track } });
 
-    trackEvent('conversion_failed', {
-      direction: 'java-to-bedrock',
+    trackEvent('conversion_start', {
+      direction: 'java-to-java',
       java_version: '1.21.4',
       bedrock_version: '1.21.50',
-      error_category: 'WORKER_CRASH',
-      error_message: 'Worker script exception',
+      source_java_version: '1.20.4',
+      detection: 'auto_detected',
+      opt_gui: false,
       opt_audio_reencode: false,
-      size_tier: '<10MB',
-      worker_crash_reason: 'WORKER_RUNTIME_ERROR',
-      worker_event_kind: undefined,
+      user_type: 'first_time',
+      usage_tier: '1st',
+      ui_lang: 'ja',
       worker_file: 'converter.worker-abc.js',
-      worker_error_file: undefined,
-      worker_phase: 'converting',
     });
 
-    expect(track).toHaveBeenLastCalledWith('conversion_failed', {
-      direction: 'java-to-bedrock',
+    expect(track).toHaveBeenLastCalledWith('conversion_start', {
+      direction: 'java-to-java',
       java_version: '1.21.4',
       bedrock_version: '1.21.50',
-      error_category: 'WORKER_CRASH',
-      error_message: 'Worker script exception',
+      source_java_version: '1.20.4',
+      detection: 'auto_detected',
+      opt_gui: false,
       opt_audio_reencode: false,
-      size_tier: '<10MB',
-      worker_crash_reason: 'WORKER_RUNTIME_ERROR',
+      user_type: 'first_time',
+      usage_tier: '1st',
+      ui_lang: 'ja',
       worker_file: 'converter.worker-abc.js',
-      worker_phase: 'converting',
+    });
+
+    trackEvent('worker_retry_recovered', {
+      direction: 'java-to-java',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      source_java_version: '1.20.4',
+      worker_recovery: 'WORKER_RETRY_RECOVERED',
+      worker_file: 'converter.worker-abc.js',
+      worker_attempt: 2,
+    });
+
+    expect(track).toHaveBeenLastCalledWith('worker_retry_recovered', {
+      direction: 'java-to-java',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      source_java_version: '1.20.4',
+      worker_recovery: 'WORKER_RETRY_RECOVERED',
+      worker_file: 'converter.worker-abc.js',
+      worker_attempt: 2,
     });
 
     trackEvent('conversion_success', {
@@ -140,8 +208,8 @@ describe('trackEvent', () => {
       has_animations: false,
       opt_audio_reencode: false,
       skip_reason_top: 'NONE',
-      worker_recovery: 'WORKER_RETRY_RECOVERED',
       worker_file: 'converter.worker-abc.js',
+      worker_attempt: 2,
     });
 
     expect(track).toHaveBeenLastCalledWith('conversion_success', {
@@ -154,20 +222,55 @@ describe('trackEvent', () => {
       has_animations: false,
       opt_audio_reencode: false,
       skip_reason_top: 'NONE',
-      worker_recovery: 'WORKER_RETRY_RECOVERED',
       worker_file: 'converter.worker-abc.js',
+      worker_attempt: 2,
+    });
+
+    trackEvent('conversion_failed', {
+      direction: 'java-to-bedrock',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      error_category: 'WORKER_CRASH',
+      error_message: 'Worker error without diagnostics',
+      opt_audio_reencode: false,
+      size_tier: '<10MB',
+      worker_crash_reason: getWorkerCrashReasonForAnalytics(undefined),
+      worker_event_kind: undefined,
+      worker_file: 'converter.worker-abc.js',
+      worker_error_file: undefined,
+      worker_phase: undefined,
+      worker_attempt: 1,
+    });
+
+    expect(track).toHaveBeenLastCalledWith('conversion_failed', {
+      direction: 'java-to-bedrock',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      error_category: 'WORKER_CRASH',
+      error_message: 'Worker error without diagnostics',
+      opt_audio_reencode: false,
+      size_tier: '<10MB',
+      worker_file: 'converter.worker-abc.js',
+      worker_attempt: 1,
     });
   });
 });
 
 describe('sanitizeErrorMessage', () => {
-  it('masks exact sensitiveFileName, quoted filenames with spaces, Unicode paths, and Unicode filenames', () => {
+  it('masks exact sensitiveFileName, encoded/stem variants, quoted filenames with spaces, Unicode paths, and Unicode filenames', () => {
     expect(
       sanitizeErrorMessage(
         new Error('Failed to parse My Custom Pack (v2).zip: corrupt header'),
         'My Custom Pack (v2).zip'
       )
     ).toBe('Failed to parse [file]: corrupt header');
+
+    expect(
+      sanitizeErrorMessage(
+        new Error('Stem My%20Custom%20Pack%20(v2) and My Custom Pack (v2) leaked'),
+        'My Custom Pack (v2).zip'
+      )
+    ).toBe('Stem [file] and [file] leaked');
 
     expect(
       sanitizeErrorMessage(new Error('Could not read "My Secret Pack.mcpack" in worker'))
@@ -186,6 +289,45 @@ describe('sanitizeErrorMessage', () => {
         )
       )
     ).toBe('Error from [url] by [email] at "[path]" and [path] and [path]');
+  });
+
+  it('masks UUIDs, IPv4, extension URLs, UNC/backslash paths, secrets, JSON snippets, quoted free text, and non-ASCII text', () => {
+    const msg = sanitizeErrorMessage(
+      new Error(
+        'Failed for 550e8400-e29b-41d4-a716-446655440000 at 192.168.1.42 from chrome-extension://abcdef/secret.js and data:text/plain,Alice and \\\\server\\Alice\\pack.mcaddon and Users\\Alice\\file and token=supersecret Bearer eyJhbGci.abc'
+      )
+    );
+    expect(msg).not.toContain('550e8400');
+    expect(msg).not.toContain('192.168.1.42');
+    expect(msg).not.toContain('chrome-extension');
+    expect(msg).not.toContain('Alice');
+    expect(msg).not.toContain('server');
+    expect(msg).not.toContain('supersecret');
+    expect(msg).not.toContain('eyJhbGci');
+    expect(msg).toContain('[uuid]');
+    expect(msg).toContain('[ip]');
+    expect(msg).toContain('[url]');
+    expect(msg).toContain('[path]');
+    expect(msg).toContain('token=[redacted]');
+    expect(msg).toContain('Bearer [redacted]');
+
+    const jsonErr = sanitizeErrorMessage(
+      new SyntaxError('Unexpected token \'a\', "Alice Private Pack" is not valid JSON')
+    );
+    expect(jsonErr).not.toContain('Alice');
+    expect(jsonErr).not.toContain('Private Pack');
+    expect(jsonErr).toContain('"[json]" is not valid JSON');
+
+    const quotedAndNonAscii = sanitizeErrorMessage(
+      new Error('Unexpected entry "AliceSecret" for 田中太郎')
+    );
+    expect(quotedAndNonAscii).not.toContain('AliceSecret');
+    expect(quotedAndNonAscii).not.toContain('田中太郎');
+    expect(quotedAndNonAscii).toBe('Unexpected entry "[text]" for [text]');
+
+    expect(sanitizeErrorMessage(new Error('Missing\x07\x1bfile "My Pack.mcworld"'))).toBe(
+      'Missing file "[file]"'
+    );
   });
 
   it('strips multiline stack traces, limits length to 200 chars, and preserves technical identifiers', () => {

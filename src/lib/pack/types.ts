@@ -21,6 +21,10 @@ export type WorkerCrashReason =
 
 export type WorkerRecoveryStatus = 'WORKER_RETRY_RECOVERED';
 
+export type WorkerAttempt = 1 | 2;
+
+export type WorkerErrorFileCategory = 'worker_script' | 'app_asset' | 'other_script';
+
 export interface PackReport {
   totalFiles: number;
   convertedCount: number;

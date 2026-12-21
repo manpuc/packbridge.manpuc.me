@@ -1,4 +1,12 @@
-import type { ConversionDirection, PackReport, WorkerCrashReason, WorkerRecoveryStatus, ZeroConversionReason } from './pack/types';
+import type {
+  ConversionDirection,
+  PackReport,
+  WorkerAttempt,
+  WorkerCrashReason,
+  WorkerErrorFileCategory,
+  WorkerRecoveryStatus,
+  ZeroConversionReason,
+} from './pack/types';
 
 /**
  * Umami Window Object Declaration
@@ -31,30 +39,37 @@ export type AnalyticsEventMap = {
     direction: ConversionDirection;
     java_version: string;
     bedrock_version: string;
+    source_java_version?: string;
+    source_bedrock_version?: string;
     detection: 'auto_detected' | 'manual_changed';
     opt_gui: boolean;
     opt_audio_reencode: boolean;
     user_type: 'first_time' | 'repeat';
     usage_tier: '1st' | '2-5th' | '6-10th' | '11th+';
     ui_lang: string;
+    worker_file: string;
   };
   conversion_success: {
     direction: ConversionDirection;
     java_version: string;
     bedrock_version: string;
+    source_java_version?: string;
+    source_bedrock_version?: string;
     duration_tier: '<5s' | '5-15s' | '15-30s' | '30-60s' | '>60s';
     file_count_tier: '<100' | '100-500' | '500-2000' | '>2000';
     has_audio: boolean;
     has_animations: boolean;
     opt_audio_reencode: boolean;
     skip_reason_top: 'NONE' | 'NO_MAPPING' | 'UNSUPPORTED_FORMAT';
-    worker_recovery?: WorkerRecoveryStatus;
-    worker_file?: string;
+    worker_file: string;
+    worker_attempt: WorkerAttempt;
   };
   conversion_failed: {
     direction: ConversionDirection;
     java_version: string;
     bedrock_version: string;
+    source_java_version?: string;
+    source_bedrock_version?: string;
     error_category: 'INVALID_ARCHIVE' | 'OUT_OF_MEMORY' | 'WORKER_CRASH' | 'FFMPEG_ERROR' | 'ZERO_CONVERTED' | 'UNKNOWN';
     error_message: string;
     opt_audio_reencode: boolean;
@@ -65,13 +80,23 @@ export type AnalyticsEventMap = {
     convertible_candidate_count?: number;
     detected_pack_format?: number;
     // Worker-failure diagnostics (only present when the conversion worker itself failed).
-    // Basenames only — full URLs and paths are never sent.
+    // Fixed allowlisted identifiers and enums only — full URLs, paths, and raw filenames are never sent.
     worker_crash_reason?: WorkerCrashReason;
-    worker_recovery?: WorkerRecoveryStatus;
     worker_event_kind?: 'error_event' | 'plain_event';
-    worker_file?: string;
-    worker_error_file?: string;
+    worker_file: string;
+    worker_error_file?: WorkerErrorFileCategory;
     worker_phase?: 'startup' | 'converting';
+    worker_attempt?: WorkerAttempt;
+  };
+  worker_retry_recovered: {
+    direction: ConversionDirection;
+    java_version: string;
+    bedrock_version: string;
+    source_java_version?: string;
+    source_bedrock_version?: string;
+    worker_recovery: WorkerRecoveryStatus;
+    worker_file: string;
+    worker_attempt: 2;
   };
   pack_download: {
     format: 'zip' | 'mcpack';
@@ -148,17 +173,35 @@ export function getZeroConversionMetricsForAnalytics(report: {
   };
 }
 
-export function getWorkerCrashReasonForAnalytics(
-  reason: unknown,
-  errorCategory?: AnalyticsEventMap['conversion_failed']['error_category']
-): WorkerCrashReason | undefined {
+const SAFE_WORKER_FILE_RE = /^converter\.worker(?:[.-][A-Za-z0-9_-]{1,32})?\.(?:js|mjs|ts)$/;
+
+export function getWorkerFileForAnalytics(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_WORKER_FILE_RE.test(value) ? value : undefined;
+}
+
+export function getWorkerErrorFileForAnalytics(value: unknown): WorkerErrorFileCategory | undefined {
+  switch (value) {
+    case 'worker_script':
+    case 'app_asset':
+    case 'other_script':
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+export function getWorkerAttemptForAnalytics(value: unknown): WorkerAttempt | undefined {
+  return value === 1 || value === 2 ? value : undefined;
+}
+
+export function getWorkerCrashReasonForAnalytics(reason: unknown): WorkerCrashReason | undefined {
   switch (reason) {
     case 'WORKER_STARTUP_FAILED':
     case 'WORKER_RUNTIME_ERROR':
     case 'WORKER_MESSAGE_ERROR':
       return reason;
     default:
-      return errorCategory === 'WORKER_CRASH' ? 'WORKER_RUNTIME_ERROR' : undefined;
+      return undefined;
   }
 }
 
@@ -292,7 +335,7 @@ export function categorizeError(err: unknown): 'INVALID_ARCHIVE' | 'OUT_OF_MEMOR
 }
 
 const KNOWN_FILE_EXT_PATTERN =
-  'zip|mcpack|png|tga|ogg|fsb|wav|mp3|json|mcmeta|lang|properties|jem|jpm|fsh|vsh|glsl|txt|js|mjs|wasm|rar|7z|jar';
+  'zip|mcpack|mcaddon|mcworld|mctemplate|png|tga|jpg|jpeg|webp|ogg|fsb|wav|mp3|json|mcmeta|lang|properties|jem|jpm|fsh|vsh|glsl|txt|js|mjs|ts|map|wasm|ttf|otf|rar|7z|jar';
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -319,24 +362,55 @@ export function sanitizeErrorMessage(err: unknown, sensitiveFileName?: string): 
     raw = String(err);
   }
 
-  // 1行目のみを採用してスタックトレース混入を防止
-  let line = raw.split(/\r?\n/)[0] ?? '';
+  // 1行目のみを採用してスタックトレース混入と制御文字を防止
+  let line = (raw.split(/\r?\n/)[0] ?? '').replace(/[\x00-\x1F\x7F]/g, ' ');
 
   if (sensitiveFileName && sensitiveFileName.trim()) {
-    line = line.replace(new RegExp(escapeRegExp(sensitiveFileName.trim()), 'gi'), '[file]');
+    const trimmed = sensitiveFileName.trim();
+    const base = trimmed.split(/[/\\]/).pop() ?? trimmed;
+    const variants = new Set<string>([trimmed, encodeURIComponent(trimmed), base, encodeURIComponent(base)]);
+    const lastDot = base.lastIndexOf('.');
+    if (lastDot >= 3) {
+      const stem = base.slice(0, lastDot);
+      variants.add(stem);
+      variants.add(encodeURIComponent(stem));
+    }
+    for (const variant of [...variants].sort((a, b) => b.length - a.length)) {
+      if (variant) {
+        line = line.replace(new RegExp(escapeRegExp(variant), 'gi'), '[file]');
+      }
+    }
   }
 
   const sanitized = line
-    // URL (http/https/blob/file)
-    .replace(/\b(?:https?|blob|file):\/\/[^\s)'"`<>]+/gi, '[url]')
+    // V8 JSON.parse の抜粋文字列
+    .replace(/,\s*"[^\r\n]+\s+is not valid JSON/gi, ', "[json]" is not valid JSON')
+    // URL (http/https/ws/ftp/file/extension/blob/filesystem/data)
+    .replace(/\b(?:https?|wss?|ftp|file|chrome-extension|moz-extension|safari-web-extension|safari-extension):\/\/[^\s)'"`<>]+/gi, '[url]')
+    .replace(/\b(?:blob|filesystem|data):[^\s)'"`<>]+/gi, '[url]')
     // メールアドレス
     .replace(/\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g, '[email]')
-    // クォートされた絶対パス（空白・非ASCII対応）
-    .replace(/(['"`])(?:[a-zA-Z]:[\\/]|\/)[^'"`\r\n]+\1/g, '$1[path]$1')
-    // クォートされた拡張子付きファイル名・相対パス（空白・非ASCII対応）
+    // UUID
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[uuid]')
+    // IPv4 (4オクテットのみ; 1.21.4 のような3部バージョン番号とは衝突しない)
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[ip]')
+    // Bearer トークンおよび機密クエリ/パラメータ
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/\b(token|apikey|api_key|secret|password|auth|signature|sig)=([^\s&)'"`<>]+)/gi, '$1=[redacted]')
+    // クォートされた絶対パス（UNC / Windowsドライブ / POSIX、空白・非ASCII対応）
+    .replace(/(['"`])(?:[a-zA-Z]:[\\/]|\\\\|\/)[^'"`\r\n]+\1/g, '$1[path]$1')
+    // クォートされた相対パス（/ または \ を含む）
+    .replace(/(['"`])[^'"`\r\n]*[\\/][^'"`\r\n]+\1/g, '$1[path]$1')
+    // クォートされた拡張子付きファイル名（空白・非ASCII対応）
     .replace(new RegExp(`(['"\`])[^'"\`\\r\\n]+\\.(?:${KNOWN_FILE_EXT_PATTERN})\\1`, 'gi'), '$1[file]$1')
+    // 残りのクォートされた自由文字列（2文字以上、既存プレースホルダは保持）
+    .replace(/(['"`])(?!\[(?:file|path|url|email|uuid|ip|json|redacted|text)\]\1)[^'"`\r\n]{2,}\1/g, '$1[text]$1')
+    // UNCパス (\\server\share...)
+    .replace(/\\\\[^\s:'"`<>|]+/g, '[path]')
     // Windowsドライブパス (C:\... or C:/...)
     .replace(/\b[a-zA-Z]:[\\/][^\s:'"`<>|]+/g, '[path]')
+    // バックスラッシュを含むファイルパス (Users\Alice\file)
+    .replace(/(?:\\|[^\s/\\:'"`<>|(),[\]]+\\)[^\s:'"`<>|(),[\]]+/g, '[path]')
     // スラッシュを含むファイルパス（非ASCII対応: /assets/... or 日本語/石.png）
     .replace(/(?:\/|[^\s/\\:'"`<>|(),[\]]+\/)[^\s:'"`<>|(),[\]]+/g, '[path]')
     // 拡張子付きの単独ファイル名（非ASCII先頭も検出、バージョン番号等は除外）
@@ -344,6 +418,8 @@ export function sanitizeErrorMessage(err: unknown, sensitiveFileName?: string): 
       new RegExp(`(?<![a-zA-Z0-9_.-])[^\\s/\\\\:'"\`<>|()]+\\.(?:${KNOWN_FILE_EXT_PATTERN})(?![a-zA-Z0-9_])`, 'gi'),
       '[file]'
     )
+    // 残りの非ASCII文字列（パス・ファイル名マスク後に適用）
+    .replace(/[^\x20-\x7E]+/g, '[text]')
     .replace(/\s+/g, ' ')
     .trim();
 

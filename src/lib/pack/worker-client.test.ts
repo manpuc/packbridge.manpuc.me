@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { convertPackWithWorker, WorkerLoadError, type WorkerConversionError } from './worker-client';
+import {
+  convertPackWithWorker,
+  WORKER_FILE,
+  WorkerLoadError,
+  type WorkerConversionError,
+} from './worker-client';
 import type { ConversionOptions } from './types';
 
 const options: ConversionOptions = {
@@ -29,7 +34,12 @@ class FakeWorker {
 
 class FakeErrorEvent extends Event {
   message = 'Worker script exception';
-  filename = 'https://example.com/assets/worker.js?private';
+  filename: string;
+
+  constructor(type: string, filename = 'https://example.com/assets/worker.js?private') {
+    super(type);
+    this.filename = filename;
+  }
 }
 
 describe('conversion worker startup', () => {
@@ -46,28 +56,33 @@ describe('conversion worker startup', () => {
     vi.restoreAllMocks();
   });
 
-  it('omits worker recovery fields on a normal first-attempt success', async () => {
-    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8));
+  it('reports workerAttempt 1 and WORKER_FILE without recovery callback on first-attempt success', async () => {
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), onRecovered);
     workers[0].send('ready');
     await Promise.resolve();
     workers[0].send('complete', { buffer: new ArrayBuffer(4), report: { convertedCount: 1 } });
     const resolved = await result;
-    expect(resolved.workerRecovery).toBeUndefined();
-    expect(resolved.workerFile).toBeUndefined();
+    expect(resolved.workerAttempt).toBe(1);
+    expect(resolved.workerFile).toBe(WORKER_FILE);
+    expect(WORKER_FILE).toMatch(/^converter\.worker/);
+    expect(onRecovered).not.toHaveBeenCalled();
     expect(workers).toHaveLength(1);
     expect(workers[0].terminate).toHaveBeenCalledOnce();
   });
 
-  it('retries a failed fetch once after 500 ms without losing the preloaded input', async () => {
+  it('retries a failed fetch once after 500 ms and fires onWorkerRecovered at ready before complete', async () => {
     const input = new Uint8Array([1, 2, 3]).buffer;
     const read = vi.spyOn(file, 'arrayBuffer');
     const progress = vi.fn();
-    const result = convertPackWithWorker(file, options, progress, input);
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, progress, input, onRecovered);
     await Promise.resolve();
     const first = workers[0];
     expect(first.postMessage).not.toHaveBeenCalled();
     first.onerror?.(new Event('error'));
     expect(first.terminate).toHaveBeenCalledOnce();
+    expect(onRecovered).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(499);
     expect(workers).toHaveLength(1);
     expect(input.byteLength).toBe(3);
@@ -77,8 +92,15 @@ describe('conversion worker startup', () => {
     first.send('ready');
     first.send('progress', { processedCount: 0, totalFiles: 1 });
     expect(first.postMessage).not.toHaveBeenCalled();
+    expect(onRecovered).not.toHaveBeenCalled();
+
     const retry = workers[1];
     retry.send('ready');
+    expect(onRecovered).toHaveBeenCalledExactlyOnceWith({
+      worker_recovery: 'WORKER_RETRY_RECOVERED',
+      worker_file: WORKER_FILE,
+      worker_attempt: 2,
+    });
     expect(retry.postMessage).toHaveBeenCalledOnce();
     expect(retry.postMessage).toHaveReturnedWith({
       fileBuffer: new Uint8Array([1, 2, 3]).buffer, fileName: file.name, options,
@@ -90,20 +112,65 @@ describe('conversion worker startup', () => {
     await expect(result).resolves.toMatchObject({
       blob: { size: 4 },
       report: { convertedCount: 1 },
-      workerRecovery: 'WORKER_RETRY_RECOVERED',
-      workerFile: expect.stringMatching(/^[^/?#\\]+$/),
+      workerAttempt: 2,
+      workerFile: WORKER_FILE,
     });
     expect(progress).toHaveBeenCalledExactlyOnceWith(1, 1);
     expect(retry.terminate).toHaveBeenCalledOnce();
   });
 
-  it('shares a pending file read with the replacement worker', async () => {
-    let finishRead!: (buffer: ArrayBuffer) => void;
-    const read = vi.spyOn(file, 'arrayBuffer').mockReturnValue(new Promise(resolve => { finishRead = resolve; }));
-    const result = convertPackWithWorker(file, options);
+  it('tracks worker recovery separately even when attempt 2 fails with a caught conversion error', async () => {
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), onRecovered);
     workers[0].onerror?.(new Event('error'));
     await vi.advanceTimersByTimeAsync(500);
     workers[1].send('ready');
+    expect(onRecovered).toHaveBeenCalledExactlyOnceWith({
+      worker_recovery: 'WORKER_RETRY_RECOVERED',
+      worker_file: WORKER_FILE,
+      worker_attempt: 2,
+    });
+    workers[1].send('error', { error: 'Archive parse failed' });
+    const rejected = await result.then(
+      () => { throw new Error('Expected promise to reject'); },
+      (err: WorkerConversionError) => err
+    );
+    expect(rejected.workerAttempt).toBe(2);
+    expect(rejected.workerDiagnostics).toBeUndefined();
+    expect(workers[1].terminate).toHaveBeenCalledOnce();
+  });
+
+  it('tracks worker recovery separately even when attempt 2 fails with worker.onerror', async () => {
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), onRecovered);
+    workers[0].onerror?.(new Event('error'));
+    await vi.advanceTimersByTimeAsync(500);
+    workers[1].send('ready');
+    expect(onRecovered).toHaveBeenCalledOnce();
+    workers[1].onerror?.(new FakeErrorEvent('error'));
+    const rejected = await result.then(
+      () => { throw new Error('Expected promise to reject'); },
+      (err: WorkerConversionError) => err
+    );
+    expect(rejected.workerAttempt).toBe(2);
+    expect(rejected.workerDiagnostics).toMatchObject({
+      worker_crash_reason: 'WORKER_RUNTIME_ERROR',
+      worker_phase: 'converting',
+      worker_attempt: 2,
+      worker_file: WORKER_FILE,
+      worker_error_file: 'other_script',
+    });
+  });
+
+  it('shares a pending file read with the replacement worker', async () => {
+    let finishRead!: (buffer: ArrayBuffer) => void;
+    const read = vi.spyOn(file, 'arrayBuffer').mockReturnValue(new Promise(resolve => { finishRead = resolve; }));
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, undefined, onRecovered);
+    workers[0].onerror?.(new Event('error'));
+    await vi.advanceTimersByTimeAsync(500);
+    workers[1].send('ready');
+    expect(onRecovered).toHaveBeenCalledOnce();
     expect(workers[1].postMessage).not.toHaveBeenCalled();
     finishRead(new ArrayBuffer(8));
     await Promise.resolve();
@@ -113,48 +180,54 @@ describe('conversion worker startup', () => {
     workers[1].send('complete', { buffer: new ArrayBuffer(4), report: { convertedCount: 0 } });
     await expect(result).resolves.toMatchObject({
       report: { convertedCount: 0 },
-      workerRecovery: 'WORKER_RETRY_RECOVERED',
-      workerFile: expect.stringMatching(/^[^/?#\\]+$/),
+      workerAttempt: 2,
+      workerFile: WORKER_FILE,
     });
     expect(workers).toHaveLength(2);
   });
 
-  it('stops after two failed fetches and preserves the worker diagnostics', async () => {
-    const result = convertPackWithWorker(file, options);
+  it('stops after two failed fetches and tags attempt 2 without firing onWorkerRecovered', async () => {
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, undefined, onRecovered);
     workers[0].onerror?.(new Event('error'));
     await vi.advanceTimersByTimeAsync(500);
     workers[1].onerror?.(new Event('error'));
     await expect(result).rejects.toBeInstanceOf(WorkerLoadError);
     await expect(result).rejects.toMatchObject({
       message: 'Worker failed to load',
+      workerAttempt: 2,
       workerDiagnostics: {
         worker_crash_reason: 'WORKER_STARTUP_FAILED',
         worker_event_kind: 'plain_event',
         worker_phase: 'startup',
-        worker_file: expect.stringMatching(/^[^/?#\\]+$/),
+        worker_file: WORKER_FILE,
+        worker_attempt: 2,
       },
     });
+    expect(onRecovered).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     expect(workers).toHaveLength(2);
     for (const worker of workers) expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
-  it('does not retry a synchronous constructor failure and tags it as WORKER_STARTUP_FAILED', async () => {
+  it('does not retry a synchronous constructor failure and tags it as WORKER_STARTUP_FAILED attempt 1', async () => {
     const error = new DOMException('Worker blocked', 'SecurityError');
     const blocked = vi.fn(function () { throw error; });
     vi.stubGlobal('Worker', blocked);
     await expect(convertPackWithWorker(file, options)).rejects.toBe(error);
+    expect((error as WorkerConversionError).workerAttempt).toBe(1);
     expect((error as WorkerConversionError).workerDiagnostics).toMatchObject({
       worker_crash_reason: 'WORKER_STARTUP_FAILED',
       worker_phase: 'startup',
-      worker_file: expect.stringMatching(/^[^/?#\\]+$/),
+      worker_file: WORKER_FILE,
+      worker_attempt: 1,
     });
     expect((error as WorkerConversionError).workerDiagnostics?.worker_event_kind).toBeUndefined();
     expect(blocked).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each([1, 2])('propagates a startup ErrorEvent on attempt %i without retrying it', async (attempt) => {
+  it.each([1, 2] as const)('propagates a startup ErrorEvent on attempt %i without retrying it', async (attempt) => {
     const result = convertPackWithWorker(file, options);
     if (attempt === 2) {
       workers[0].onerror?.(new Event('error'));
@@ -162,15 +235,93 @@ describe('conversion worker startup', () => {
     }
     workers[attempt - 1].onerror?.(new FakeErrorEvent('error'));
     await expect(result).rejects.toMatchObject({
+      workerAttempt: attempt,
       workerDiagnostics: {
         worker_crash_reason: 'WORKER_STARTUP_FAILED',
         worker_event_kind: 'error_event',
-        worker_error_file: 'worker.js',
+        worker_error_file: 'other_script',
         worker_phase: 'startup',
+        worker_attempt: attempt,
       },
     });
     expect(vi.getTimerCount()).toBe(0);
     expect(workers).toHaveLength(attempt);
+  });
+
+  it.each([
+    ['https://example.com/assets/worker.js?private', 'other_script'],
+    ['https://packbridge.manpuc.me/_astro/converter.worker-Rsf6sF7C.js?token=secret', 'worker_script'],
+    ['/_astro/chunk-Ab12.js', 'app_asset'],
+    ['/ffmpeg/ffmpeg-core.js', 'app_asset'],
+    ['file:///Users/alice/alice_secret.js', 'other_script'],
+    ['chrome-extension://xyz/private.js', 'other_script'],
+  ] as const)('classifies ErrorEvent filename %s into fixed enum %s without leaking raw names', async (filename, expectedCategory) => {
+    const result = convertPackWithWorker(file, options);
+    workers[0].onerror?.(new FakeErrorEvent('error', filename));
+    const rejected = await result.then(
+      () => { throw new Error('Expected promise to reject'); },
+      (err: WorkerConversionError) => err
+    );
+    expect(rejected.workerDiagnostics?.worker_error_file).toBe(expectedCategory);
+    expect(rejected.workerDiagnostics?.worker_error_file).not.toContain('alice');
+    expect(rejected.workerDiagnostics?.worker_error_file).not.toContain('secret');
+    expect(rejected.workerDiagnostics?.worker_error_file).not.toContain('private');
+  });
+
+  it('aligns worker_phase to converting between ready and postMessage', async () => {
+    // Plain event after ready before fileBuffer resolves
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(new Promise(() => {}));
+    const plainRes = convertPackWithWorker(file, options);
+    workers[0].send('ready');
+    expect(workers[0].postMessage).not.toHaveBeenCalled();
+    workers[0].onerror?.(new Event('error'));
+    await expect(plainRes).rejects.toMatchObject({
+      workerDiagnostics: {
+        worker_crash_reason: 'WORKER_RUNTIME_ERROR',
+        worker_event_kind: 'plain_event',
+        worker_phase: 'converting',
+        worker_attempt: 1,
+      },
+    });
+    expect(workers).toHaveLength(1);
+
+    // ErrorEvent after ready before fileBuffer resolves
+    const errEventRes = convertPackWithWorker(file, options);
+    workers[1].send('ready');
+    expect(workers[1].postMessage).not.toHaveBeenCalled();
+    workers[1].onerror?.(new FakeErrorEvent('error'));
+    await expect(errEventRes).rejects.toMatchObject({
+      workerDiagnostics: {
+        worker_crash_reason: 'WORKER_RUNTIME_ERROR',
+        worker_event_kind: 'error_event',
+        worker_phase: 'converting',
+        worker_attempt: 1,
+      },
+    });
+
+    // onmessageerror after ready before fileBuffer resolves
+    const msgAfterReadyRes = convertPackWithWorker(file, options);
+    workers[2].send('ready');
+    expect(workers[2].postMessage).not.toHaveBeenCalled();
+    workers[2].onmessageerror?.();
+    await expect(msgAfterReadyRes).rejects.toMatchObject({
+      workerDiagnostics: {
+        worker_crash_reason: 'WORKER_MESSAGE_ERROR',
+        worker_phase: 'converting',
+        worker_attempt: 1,
+      },
+    });
+
+    // onmessageerror before ready
+    const msgBeforeReadyRes = convertPackWithWorker(file, options);
+    workers[3].onmessageerror?.();
+    await expect(msgBeforeReadyRes).rejects.toMatchObject({
+      workerDiagnostics: {
+        worker_crash_reason: 'WORKER_MESSAGE_ERROR',
+        worker_phase: 'startup',
+        worker_attempt: 1,
+      },
+    });
   });
 
   it.each([
@@ -181,7 +332,8 @@ describe('conversion worker startup', () => {
         worker_crash_reason: 'WORKER_RUNTIME_ERROR',
         worker_event_kind: 'plain_event',
         worker_phase: 'converting',
-        worker_file: expect.stringMatching(/^[^/?#\\]+$/),
+        worker_file: WORKER_FILE,
+        worker_attempt: 1,
       },
     ],
     [
@@ -190,9 +342,10 @@ describe('conversion worker startup', () => {
       {
         worker_crash_reason: 'WORKER_RUNTIME_ERROR',
         worker_event_kind: 'error_event',
-        worker_error_file: 'worker.js',
+        worker_error_file: 'other_script',
         worker_phase: 'converting',
-        worker_file: expect.stringMatching(/^[^/?#\\]+$/),
+        worker_file: WORKER_FILE,
+        worker_attempt: 1,
       },
     ],
     [
@@ -206,7 +359,8 @@ describe('conversion worker startup', () => {
       {
         worker_crash_reason: 'WORKER_MESSAGE_ERROR',
         worker_phase: 'converting',
-        worker_file: expect.stringMatching(/^[^/?#\\]+$/),
+        worker_file: WORKER_FILE,
+        worker_attempt: 1,
       },
     ],
   ] as const)('does not retry a %s', async (_, fail, expectedDiagnostics) => {
@@ -220,6 +374,7 @@ describe('conversion worker startup', () => {
       (err: WorkerConversionError) => err
     );
     expect(rejected).toBeInstanceOf(Error);
+    expect(rejected.workerAttempt).toBe(1);
     if (expectedDiagnostics) {
       expect(rejected.workerDiagnostics).toMatchObject(expectedDiagnostics);
       if (!('worker_event_kind' in expectedDiagnostics)) {
@@ -233,16 +388,18 @@ describe('conversion worker startup', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('does not retry a postMessage failure and tags it as WORKER_MESSAGE_ERROR', async () => {
+  it('does not retry a postMessage failure and tags it as WORKER_MESSAGE_ERROR attempt 1', async () => {
     const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8));
     const cloneError = new DOMException('Data cannot be cloned', 'DataCloneError');
     workers[0].postMessage.mockImplementationOnce(() => { throw cloneError; });
     workers[0].send('ready');
     await expect(result).rejects.toBe(cloneError);
+    expect((cloneError as WorkerConversionError).workerAttempt).toBe(1);
     expect((cloneError as WorkerConversionError).workerDiagnostics).toMatchObject({
       worker_crash_reason: 'WORKER_MESSAGE_ERROR',
       worker_phase: 'converting',
-      worker_file: expect.stringMatching(/^[^/?#\\]+$/),
+      worker_file: WORKER_FILE,
+      worker_attempt: 1,
     });
     expect((cloneError as WorkerConversionError).workerDiagnostics?.worker_event_kind).toBeUndefined();
     expect(workers[0].terminate).toHaveBeenCalledOnce();
