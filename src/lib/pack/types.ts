@@ -19,6 +19,8 @@ export type WorkerCrashReason =
   | 'WORKER_RUNTIME_ERROR'
   | 'WORKER_MESSAGE_ERROR';
 
+export type WorkerRetryStatus = 'WORKER_RETRY_STARTED';
+
 export type WorkerRecoveryStatus = 'WORKER_RETRY_RECOVERED';
 
 export type WorkerAttempt = 1 | 2;

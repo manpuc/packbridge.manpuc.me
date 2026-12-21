@@ -5,6 +5,7 @@ import type {
   WorkerCrashReason,
   WorkerErrorFileCategory,
   WorkerRecoveryStatus,
+  WorkerRetryStatus,
   ZeroConversionReason,
 } from './pack/types';
 
@@ -87,6 +88,16 @@ export type AnalyticsEventMap = {
     worker_error_file?: WorkerErrorFileCategory;
     worker_phase?: 'startup' | 'converting';
     worker_attempt?: WorkerAttempt;
+  };
+  worker_retry_started: {
+    direction: ConversionDirection;
+    java_version: string;
+    bedrock_version: string;
+    source_java_version?: string;
+    source_bedrock_version?: string;
+    worker_retry: WorkerRetryStatus;
+    worker_file: string;
+    worker_attempt: 2;
   };
   worker_retry_recovered: {
     direction: ConversionDirection;
@@ -205,6 +216,10 @@ export function getWorkerCrashReasonForAnalytics(reason: unknown): WorkerCrashRe
   }
 }
 
+export function getWorkerRetryForAnalytics(retry: unknown): WorkerRetryStatus | undefined {
+  return retry === 'WORKER_RETRY_STARTED' ? retry : undefined;
+}
+
 export function getWorkerRecoveryForAnalytics(recovery: unknown): WorkerRecoveryStatus | undefined {
   return recovery === 'WORKER_RETRY_RECOVERED' ? recovery : undefined;
 }
@@ -301,11 +316,35 @@ export function getUsageTier(count: number): '1st' | '2-5th' | '6-10th' | '11th+
   return '11th+';
 }
 
+function hasWorkerDiagnostics(err: unknown): boolean {
+  if (!err || typeof err !== 'object' || !('workerDiagnostics' in err)) return false;
+  const diag = (err as { workerDiagnostics?: unknown }).workerDiagnostics;
+  return Boolean(diag && typeof diag === 'object');
+}
+
 function getWorkerDiagnosticsCrashReason(err: unknown): WorkerCrashReason | undefined {
   if (!err || typeof err !== 'object' || !('workerDiagnostics' in err)) return undefined;
   const diag = (err as { workerDiagnostics?: unknown }).workerDiagnostics;
   if (!diag || typeof diag !== 'object' || !('worker_crash_reason' in diag)) return undefined;
   return getWorkerCrashReasonForAnalytics((diag as { worker_crash_reason?: unknown }).worker_crash_reason);
+}
+
+/**
+ * Worker診断付き失敗では固定コードのみを返し、生メッセージやマスク済み文は送信しない。
+ * それ以外の失敗のみ sanitizeErrorMessage に委譲する。
+ */
+export function getConversionErrorMessageForAnalytics(
+  err: unknown,
+  sensitiveFileName?: string
+): string {
+  const workerCrashReason = getWorkerDiagnosticsCrashReason(err);
+  if (workerCrashReason) {
+    return workerCrashReason;
+  }
+  if (hasWorkerDiagnostics(err)) {
+    return 'WORKER_ERROR';
+  }
+  return sanitizeErrorMessage(err, sensitiveFileName);
 }
 
 /**

@@ -5,11 +5,12 @@ import type {
   WorkerCrashReason,
   WorkerErrorFileCategory,
   WorkerRecoveryStatus,
+  WorkerRetryStatus,
 } from './types';
 // Bundled worker entry URL (Vite emits the hashed converter.worker chunk for this import).
 import converterWorkerUrl from './converter.worker.ts?worker&url';
 
-export type { WorkerAttempt, WorkerCrashReason, WorkerErrorFileCategory, WorkerRecoveryStatus };
+export type { WorkerAttempt, WorkerCrashReason, WorkerErrorFileCategory, WorkerRecoveryStatus, WorkerRetryStatus };
 
 const SAFE_WORKER_FILE_RE = /^converter\.worker(?:[.-][A-Za-z0-9_-]{1,32})?\.(?:js|mjs|ts)$/;
 
@@ -77,6 +78,12 @@ export type WorkerConversionError = Error & {
   workerAttempt?: WorkerAttempt;
 };
 
+export interface WorkerRetryStartInfo {
+  worker_retry: WorkerRetryStatus;
+  worker_file: string;
+  worker_attempt: 2;
+}
+
 export interface WorkerRecoveryInfo {
   worker_recovery: WorkerRecoveryStatus;
   worker_file: string;
@@ -134,7 +141,8 @@ export async function convertPackWithWorker(
   options: ConversionOptions,
   onProgress?: (processed: number, total: number) => void,
   preloadedBuffer?: ArrayBuffer | null,
-  onWorkerRecovered?: (recovery: WorkerRecoveryInfo) => void
+  onWorkerRecovered?: (recovery: WorkerRecoveryInfo) => void,
+  onWorkerRetryStarted?: (retry: WorkerRetryStartInfo) => void
 ): Promise<WorkerResult> {
   // Share the read across attempts, even if the first worker fails while it's pending.
   let input: Promise<ArrayBuffer> | undefined;
@@ -256,6 +264,13 @@ export async function convertPackWithWorker(
   } catch (err) {
     if (!(err instanceof WorkerLoadError)) throw err;
     await new Promise(resolve => setTimeout(resolve, WORKER_RETRY_DELAY_MS));
+    try {
+      onWorkerRetryStarted?.({
+        worker_retry: 'WORKER_RETRY_STARTED',
+        worker_file: WORKER_FILE,
+        worker_attempt: 2,
+      });
+    } catch { /* ignore telemetry errors */ }
     return await attempt(2);
   }
 }

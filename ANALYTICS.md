@@ -21,7 +21,7 @@ It is formatted to serve both as a development specification and as context for 
 The following fields are strictly forbidden from being collected or ingested:
 1. `file.name` / Pack names / Descriptions in `pack.mcmeta`
 2. Texture / asset internal paths (e.g., `textures/entity/...`)
-3. Raw error messages or stack traces (to prevent path leaks like `C:\Users\<username>\...`). *Exception: Sanitized first-line error messages (up to 200 characters, with filenames, paths, URLs, emails, UUIDs, IPv4 addresses, Bearer/key-value secrets, JSON snippets, quoted free text, and remaining non-ASCII text masked via `sanitizeErrorMessage`) are permitted in `conversion_failed.error_message`.*
+3. Raw error messages or stack traces (to prevent path leaks like `C:\Users\<username>\...`). *Exceptions: Failures carrying `workerDiagnostics` always send a fixed code (`"WORKER_STARTUP_FAILED" | "WORKER_RUNTIME_ERROR" | "WORKER_MESSAGE_ERROR" | "WORKER_ERROR"`) in `conversion_failed.error_message` (neither raw nor masked exception text is sent). For non-worker-diagnostic failures only, sanitized first-line error messages (up to 200 characters, with filenames, paths, URLs, emails, UUIDs, IPv4 addresses, Bearer/key-value secrets, JSON snippets, quoted free text, and remaining non-ASCII text masked via `sanitizeErrorMessage`) are permitted in `conversion_failed.error_message`.*
 4. Pack UUIDs (`manifest.json` UUIDs)
 5. User IDs / Persistent tracking tokens
 6. Precise file sizes in bytes (all sizes must be bucketed)
@@ -68,7 +68,7 @@ Triggered when the user clicks the "Convert" button.
 | `user_type` | `"first_time"` \| `"repeat"` | Anonymous client-side determination via localStorage count of completed conversions (no UUID used). |
 | `usage_tier` | `"1st"` \| `"2-5th"` \| `"6-10th"` \| `"11th+"` | Cumulative conversion attempt tier based on completed conversions in this browser. Indicates retention. |
 | `ui_lang` | String (e.g., `"ja"`, `"en"`, `"zh"`, `"es"`) | Active UI language at conversion time. |
-| `worker_file` | String (allowlisted build identifier, e.g. `"converter.worker-BofNhgAR.js"` or `"unknown"`) | Fixed allowlisted worker chunk identifier for the current page load. Sent on every start so total attempts per build can be used as the denominator for failure and recovery rates. Full URLs and paths are never sent. |
+| `worker_file` | String (allowlisted build identifier, e.g. `"converter.worker-BofNhgAR.js"` or `"unknown"`) | Fixed allowlisted worker chunk identifier for the current page load. Sent on every start so total attempts per build can be used as the denominator for failure rate and retry incidence rate (NOT retry recovery rate — use `worker_retry_started` for that). Note that `worker_file` is a content-hashed chunk identifier, not a unique deploy ID: separate deploys whose worker chunk did not change emit the same `worker_file` and cannot be distinguished by `worker_file` alone (cross-check deploy timestamps). Full URLs and paths are never sent. |
 
 ---
 
@@ -103,20 +103,20 @@ Triggered when a conversion attempt throws, the worker fails, or the worker retu
 | `bedrock_version` | String (e.g., `"1.21.50"`) | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
 | `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
 | `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
-| `error_category` | `"INVALID_ARCHIVE"` \| `"OUT_OF_MEMORY"` \| `"WORKER_CRASH"` \| `"FFMPEG_ERROR"` \| `"ZERO_CONVERTED"` \| `"UNKNOWN"` | Abstracted category of failure (raw stack traces are never recorded). **Note on comparability**: `WORKER_CRASH` now also matches errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`, widening its scope compared to the previous implementation; raw week-over-week comparisons across the rollout boundary are invalid. |
-| `error_message` | String (max 200 chars) | Sanitized first-line error message masked with fixed placeholders (`[file]`, `[path]`, `[url]`, `[email]`, `[uuid]`, `[ip]`, `[redacted]`, `[json]`, `[text]`). |
+| `error_category` | `"INVALID_ARCHIVE"` \| `"OUT_OF_MEMORY"` \| `"WORKER_CRASH"` \| `"FFMPEG_ERROR"` \| `"ZERO_CONVERTED"` \| `"UNKNOWN"` | Abstracted category of failure (raw stack traces are never recorded). **Precedence note**: `FFMPEG_ERROR` and `OUT_OF_MEMORY` take precedence over `WORKER_CRASH` in `categorizeError`, so worker-diagnostic failures matching audio/FFmpeg or memory patterns are categorized as `FFMPEG_ERROR` or `OUT_OF_MEMORY` while still carrying `worker_crash_reason`. **Comparability note**: `WORKER_CRASH` now also matches errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`, widening its scope compared to the previous implementation; raw week-over-week comparisons across the rollout boundary are invalid. |
+| `error_message` | String (max 200 chars) | Fixed code for failures carrying `workerDiagnostics` (`"WORKER_STARTUP_FAILED" \| "WORKER_RUNTIME_ERROR" \| "WORKER_MESSAGE_ERROR" \| "WORKER_ERROR"` — never raw or masked exception text, even when `error_category` is `OUT_OF_MEMORY` or `FFMPEG_ERROR`); `"ZERO_CONVERTED"` for zero-converted failures; sanitized first-line error message masked with fixed placeholders (`[file]`, `[path]`, `[url]`, `[email]`, `[uuid]`, `[ip]`, `[redacted]`, `[json]`, `[text]`) for non-worker-diagnostic failures only. |
 | `opt_audio_reencode` | `boolean` | Correlates whether ffmpeg.wasm was active during the failure. |
 | `size_tier` | Enum (same as `file_selected`) | Pack size tier that caused the failure. |
 | `zero_converted_reason` | `"UNSUPPORTED_TARGET"` \| `"FORMAT_OR_DECODE_FAILED"` \| `"NO_CONVERTIBLE_ASSETS"` \| `"MIXED_OR_UNKNOWN"` *(optional)* | Sent only with `ZERO_CONVERTED`. Reports a confirmed unsupported destination, a confirmed format or decode failure, or an input with only recognized non-resource files or no files to process. Mixed causes, unclassified files or outcomes, and reports without the field use `MIXED_OR_UNKNOWN`. Contains only a fixed category. |
 | `input_file_count` | Number *(optional)* | Sent only with `ZERO_CONVERTED`. Total input files in the pack. Count only. |
 | `convertible_candidate_count` | Number *(optional)* | Sent only with `ZERO_CONVERTED`. Files classified as conversion candidates (unsupported target or format/decode failure evidence). Count only. |
 | `detected_pack_format` | Number *(optional)* | Sent only with `ZERO_CONVERTED` when a `pack_format` was detected in `pack.mcmeta`. Numeric format only. |
-| `worker_crash_reason` | `"WORKER_STARTUP_FAILED"` \| `"WORKER_RUNTIME_ERROR"` \| `"WORKER_MESSAGE_ERROR"` *(optional)* | Emitted **only** when `workerDiagnostics` is present (omitted for caught conversion errors or errors without diagnostics — never falls back to `WORKER_RUNTIME_ERROR`). `"WORKER_STARTUP_FAILED"` = synchronous `new Worker()` failure or error before `ready`; `"WORKER_RUNTIME_ERROR"` = worker `onerror` after `ready`; `"WORKER_MESSAGE_ERROR"` = `onmessageerror` deserialization failure or `postMessage` throw. Fixed anonymous enum only. |
+| `worker_crash_reason` | `"WORKER_STARTUP_FAILED"` \| `"WORKER_RUNTIME_ERROR"` \| `"WORKER_MESSAGE_ERROR"` *(optional)* | Emitted **only** when `workerDiagnostics` is present (omitted for caught conversion errors or errors without diagnostics — never falls back to `WORKER_RUNTIME_ERROR`). `"WORKER_STARTUP_FAILED"` = synchronous `new Worker()` failure or error before `ready`; `"WORKER_RUNTIME_ERROR"` = worker `onerror` after `ready`; `"WORKER_MESSAGE_ERROR"` = `onmessageerror` deserialization failure or `postMessage` throw. Because `FFMPEG_ERROR` and `OUT_OF_MEMORY` take precedence over `WORKER_CRASH`, aggregate `worker_crash_reason` **across all `error_category` values** (not filtered solely to `error_category === "WORKER_CRASH"`). Fixed anonymous enum only. |
 | `worker_event_kind` | `"error_event"` \| `"plain_event"` *(optional)* | Present only for `worker.onerror` failures (omitted for constructor throws and `onmessageerror`/`postMessage` failures). `"plain_event"` indicates the script load/runtime event carried no `ErrorEvent` details (possible causes include stale-tab chunk 404, network failure, or client-side blocking — treated as hypotheses rather than confirmed causes). `"error_event"` indicates an uncaught error event from the worker. |
-| `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for the page load. Always sent so failures can be compared against `conversion_start` per build. Seeing an older build identifier than the current deploy is consistent with the stale-tab 404 hypothesis, but should be verified against deploy timing and is not definitive proof on its own. Full URLs, paths, and non-allowlisted names are never sent. |
+| `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for the page load. Always sent so failures can be compared against `conversion_start` per build. Note that `worker_file` is a content-hashed chunk identifier, not a unique deploy ID: separate deploys emitting the same worker chunk share the same `worker_file` and cannot be distinguished without deploy timestamps. Seeing an older build identifier than the current deploy is consistent with the stale-tab 404 hypothesis, but should be verified against deploy timing and is not definitive proof on its own. Full URLs, paths, and non-allowlisted names are never sent. |
 | `worker_error_file` | `"worker_script"` \| `"app_asset"` \| `"other_script"` *(optional)* | Fixed category derived from `ErrorEvent.filename` when provided by the browser. `"worker_script"` = converter worker chunk; `"app_asset"` = same-origin `/_astro/` or `/ffmpeg/` asset; `"other_script"` = any other origin/path. Raw filenames and URLs are never sent. |
 | `worker_phase` | `"startup"` \| `"converting"` *(optional)* | Aligned with worker `ready`: `"startup"` = failure before the worker emitted `ready`; `"converting"` = failure after `ready` (including input transfer / `postMessage` and conversion execution). |
-| `worker_attempt` | `1` \| `2` *(optional)* | Worker attempt number when the failure occurred (`1` = initial attempt, `2` = single automatic startup retry). Distinguishes first-attempt failures from retry failures (e.g., two consecutive startup failures). |
+| `worker_attempt` | `1` \| `2` *(optional)* | Worker attempt number when the failure occurred (`1` = initial attempt, `2` = single automatic startup retry). Distinguishes first-attempt failures from retry failures (e.g., two consecutive startup failures), and is preserved across post-worker failures (such as output `URL.createObjectURL` failure after retry completion). |
 
 ---
 
@@ -173,7 +173,7 @@ Triggered when a user clicks the "Open in external browser" button on the in-app
 ---
 
 ### Event 11: `worker_retry_recovered`
-Triggered immediately when the single automatic startup retry worker (attempt `2`) emits `ready`. Tracked independently from `conversion_success` and `conversion_failed` so worker startup recovery is counted even if the subsequent conversion later fails or yields `ZERO_CONVERTED`.
+Triggered immediately when the single automatic startup retry worker (attempt `2`) emits `ready`. Tracked independently from `conversion_success` and `conversion_failed` so worker startup recovery is counted even if the subsequent conversion later fails or yields `ZERO_CONVERTED`. Use Event 12 (`worker_retry_started`) as the denominator for the retry recovery rate (`worker_retry_recovered / worker_retry_started`).
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
@@ -184,6 +184,22 @@ Triggered immediately when the single automatic startup retry worker (attempt `2
 | `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
 | `worker_recovery` | `"WORKER_RETRY_RECOVERED"` | Fixed anonymous status indicating the retry worker reached `ready`. |
 | `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for per-build recovery rate comparison. |
+| `worker_attempt` | `2` | Fixed attempt number (only the single automatic retry can emit this event). |
+
+---
+
+### Event 12: `worker_retry_started`
+Triggered after the 500ms retry delay immediately before the single automatic startup retry worker (attempt `2`) is created. Serves as the denominator for retry recovery rate (`worker_retry_recovered / worker_retry_started`) and ensures `0 <= worker_retry_recovered <= worker_retry_started`.
+
+| Property | Type / Enum | Definition & AI Interpretation |
+| :--- | :--- | :--- |
+| `direction` | Enum (same as `conversion_start`) | The conversion direction being executed. |
+| `java_version` | String | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
+| `bedrock_version` | String | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
+| `worker_retry` | `"WORKER_RETRY_STARTED"` | Fixed anonymous status indicating attempt `2` has started. |
+| `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for per-build retry rate comparison. |
 | `worker_attempt` | `2` | Fixed attempt number (only the single automatic retry can emit this event). |
 
 ---
@@ -208,8 +224,12 @@ When evaluating analytics data, use the following formulas and perspectives:
 - **Week-over-week comparability caveat**: The classification scope of `error_category === "WORKER_CRASH"` changed in this release (it now also includes errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`). Do **not** compare raw `WORKER_CRASH` counts week-over-week across the rollout boundary without separating by `worker_crash_reason` and `worker_file`.
 - Look at `conversion_failed.error_category === "OUT_OF_MEMORY"` grouped by `size_tier`.
 - Correlate `conversion_failed.error_category === "FFMPEG_ERROR"` with `opt_audio_reencode === true`.
-- Use `conversion_start` grouped by `worker_file` as the **denominator** (total attempts per build) when calculating per-build failure and recovery rates.
-- Break down `conversion_failed.error_category === "WORKER_CRASH"` by `worker_crash_reason` (`"WORKER_STARTUP_FAILED"` / `"WORKER_RUNTIME_ERROR"` / `"WORKER_MESSAGE_ERROR"`, treating omitted values as unclassified/non-diagnostic errors) and `worker_attempt` (`1` vs `2`) to distinguish initial failures from exhausted retries.
+- **Per-build denominators (grouped by `worker_file`)**:
+  - **Failure rate**: `conversion_failed / conversion_start`
+  - **Retry incidence rate**: `worker_retry_started / conversion_start`
+  - **Retry recovery rate**: `worker_retry_recovered / worker_retry_started` (`worker_retry_recovered / conversion_start` is **not** the retry recovery rate — it only measures the share of all conversion starts that retried and recovered).
+- **Deploy-identity caveat**: `worker_file` is a content-hashed worker chunk identifier, not a unique deploy ID. Separate deploys that emit the same worker chunk hash share the same `worker_file` and cannot be distinguished by `worker_file` alone — cross-check deploy timestamps.
+- **Cross-category aggregation of `worker_crash_reason`**: Because `OUT_OF_MEMORY` and `FFMPEG_ERROR` take precedence over `WORKER_CRASH` in `categorizeError`, aggregate `worker_crash_reason` (`"WORKER_STARTUP_FAILED"` / `"WORKER_RUNTIME_ERROR"` / `"WORKER_MESSAGE_ERROR"`) **across all `conversion_failed` events regardless of `error_category`**, rather than filtering solely to `error_category === "WORKER_CRASH"`. Cross-tabulate `worker_crash_reason` × `error_category` and `worker_attempt` (`1` vs `2`) when breaking down causes, and treat omitted `worker_crash_reason` under `error_category === "WORKER_CRASH"` separately as unclassified/non-diagnostic errors.
 - Track `worker_retry_recovered` **separately** from `conversion_success` and `conversion_failed` — a recovered worker may still finish in `conversion_success`, `conversion_failed`, or `ZERO_CONVERTED`.
 - For same-edition updates (`"java-to-java"`, `"bedrock-to-bedrock"`), inspect `source_java_version` → `java_version` and `source_bedrock_version` → `bedrock_version` separately instead of treating a single version field as both input and output.
 - Treat stale-tab chunk 404s as one hypothesis (alongside network errors and client-side blocks) when `worker_event_kind === "plain_event"` or `worker_file` differs from the latest deploy; verify against deploy timestamps rather than assuming causation.

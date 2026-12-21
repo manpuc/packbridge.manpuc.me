@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   analyzeReportSafety,
   categorizeError,
+  getConversionErrorMessageForAnalytics,
   getWorkerAttemptForAnalytics,
   getWorkerCrashReasonForAnalytics,
   getWorkerErrorFileForAnalytics,
   getWorkerFileForAnalytics,
   getWorkerRecoveryForAnalytics,
+  getWorkerRetryForAnalytics,
   getZeroConversionMetricsForAnalytics,
   getZeroConversionReasonForAnalytics,
   sanitizeErrorMessage,
@@ -102,12 +104,71 @@ describe('getWorkerAttemptForAnalytics', () => {
   });
 });
 
+describe('getWorkerRetryForAnalytics', () => {
+  it('allows only WORKER_RETRY_STARTED', () => {
+    expect(getWorkerRetryForAnalytics('WORKER_RETRY_STARTED')).toBe('WORKER_RETRY_STARTED');
+    expect(getWorkerRetryForAnalytics('other')).toBeUndefined();
+    expect(getWorkerRetryForAnalytics(undefined)).toBeUndefined();
+    expect(getWorkerRetryForAnalytics({ status: 'ok' })).toBeUndefined();
+  });
+});
+
 describe('getWorkerRecoveryForAnalytics', () => {
   it('allows only WORKER_RETRY_RECOVERED', () => {
     expect(getWorkerRecoveryForAnalytics('WORKER_RETRY_RECOVERED')).toBe('WORKER_RETRY_RECOVERED');
     expect(getWorkerRecoveryForAnalytics('other')).toBeUndefined();
     expect(getWorkerRecoveryForAnalytics(undefined)).toBeUndefined();
     expect(getWorkerRecoveryForAnalytics({ status: 'ok' })).toBeUndefined();
+  });
+});
+
+describe('getConversionErrorMessageForAnalytics', () => {
+  it.each(['WORKER_STARTUP_FAILED', 'WORKER_RUNTIME_ERROR', 'WORKER_MESSAGE_ERROR'] as const)(
+    'returns only fixed code %s when workerDiagnostics carries a valid reason, never raw or masked message text',
+    (reason) => {
+      const err = Object.assign(
+        new Error('Crash loading My Private Pack.zip at /Users/alice/secret.zip from https://example.com by alice@example.com'),
+        {
+          workerDiagnostics: {
+            worker_crash_reason: reason,
+            worker_file: 'converter.worker-abc.js',
+            worker_phase: reason === 'WORKER_STARTUP_FAILED' ? 'startup' : 'converting',
+          },
+        }
+      );
+      expect(getConversionErrorMessageForAnalytics(err, 'My Private Pack.zip')).toBe(reason);
+    }
+  );
+
+  it('returns fixed worker_crash_reason even when categorizeError prioritizes OUT_OF_MEMORY or FFMPEG_ERROR', () => {
+    const oomErr = Object.assign(
+      new Error('Out of memory processing My Secret Pack.zip'),
+      { workerDiagnostics: { worker_crash_reason: 'WORKER_RUNTIME_ERROR' } }
+    );
+    expect(categorizeError(oomErr)).toBe('OUT_OF_MEMORY');
+    expect(getConversionErrorMessageForAnalytics(oomErr, 'My Secret Pack.zip')).toBe('WORKER_RUNTIME_ERROR');
+
+    const ffmpegErr = Object.assign(
+      new Error('ffmpeg failed on /Users/alice/audio.ogg'),
+      { workerDiagnostics: { worker_crash_reason: 'WORKER_RUNTIME_ERROR' } }
+    );
+    expect(categorizeError(ffmpegErr)).toBe('FFMPEG_ERROR');
+    expect(getConversionErrorMessageForAnalytics(ffmpegErr, 'audio.ogg')).toBe('WORKER_RUNTIME_ERROR');
+  });
+
+  it('returns WORKER_ERROR when workerDiagnostics is present with an invalid reason', () => {
+    const err = Object.assign(
+      new Error('Unexpected failure on alice@example.com /Users/alice/pack.zip'),
+      { workerDiagnostics: { worker_crash_reason: 'secret.zip' } }
+    );
+    expect(getConversionErrorMessageForAnalytics(err, 'pack.zip')).toBe('WORKER_ERROR');
+  });
+
+  it('delegates non-worker-diagnostic errors to sanitizeErrorMessage', () => {
+    const err = new Error('Failed to parse My Custom Pack (v2).zip: corrupt header');
+    expect(getConversionErrorMessageForAnalytics(err, 'My Custom Pack (v2).zip')).toBe(
+      sanitizeErrorMessage(err, 'My Custom Pack (v2).zip')
+    );
   });
 });
 
@@ -176,6 +237,26 @@ describe('trackEvent', () => {
       usage_tier: '1st',
       ui_lang: 'ja',
       worker_file: 'converter.worker-abc.js',
+    });
+
+    trackEvent('worker_retry_started', {
+      direction: 'java-to-java',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      source_java_version: '1.20.4',
+      worker_retry: 'WORKER_RETRY_STARTED',
+      worker_file: 'converter.worker-abc.js',
+      worker_attempt: 2,
+    });
+
+    expect(track).toHaveBeenLastCalledWith('worker_retry_started', {
+      direction: 'java-to-java',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      source_java_version: '1.20.4',
+      worker_retry: 'WORKER_RETRY_STARTED',
+      worker_file: 'converter.worker-abc.js',
+      worker_attempt: 2,
     });
 
     trackEvent('worker_retry_recovered', {

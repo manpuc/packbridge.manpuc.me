@@ -56,9 +56,10 @@ describe('conversion worker startup', () => {
     vi.restoreAllMocks();
   });
 
-  it('reports workerAttempt 1 and WORKER_FILE without recovery callback on first-attempt success', async () => {
+  it('reports workerAttempt 1 and WORKER_FILE without retry or recovery callbacks on first-attempt success', async () => {
     const onRecovered = vi.fn();
-    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), onRecovered);
+    const onRetryStarted = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), onRecovered, onRetryStarted);
     workers[0].send('ready');
     await Promise.resolve();
     workers[0].send('complete', { buffer: new ArrayBuffer(4), report: { convertedCount: 1 } });
@@ -66,27 +67,38 @@ describe('conversion worker startup', () => {
     expect(resolved.workerAttempt).toBe(1);
     expect(resolved.workerFile).toBe(WORKER_FILE);
     expect(WORKER_FILE).toMatch(/^converter\.worker/);
+    expect(onRetryStarted).not.toHaveBeenCalled();
     expect(onRecovered).not.toHaveBeenCalled();
     expect(workers).toHaveLength(1);
     expect(workers[0].terminate).toHaveBeenCalledOnce();
   });
 
-  it('retries a failed fetch once after 500 ms and fires onWorkerRecovered at ready before complete', async () => {
+  it('retries a failed fetch once after 500 ms and fires onWorkerRetryStarted before onWorkerRecovered', async () => {
     const input = new Uint8Array([1, 2, 3]).buffer;
     const read = vi.spyOn(file, 'arrayBuffer');
     const progress = vi.fn();
-    const onRecovered = vi.fn();
-    const result = convertPackWithWorker(file, options, progress, input, onRecovered);
+    const calls: string[] = [];
+    const onRecovered = vi.fn(() => calls.push('recovered'));
+    const onRetryStarted = vi.fn(() => calls.push('retry_started'));
+    const result = convertPackWithWorker(file, options, progress, input, onRecovered, onRetryStarted);
     await Promise.resolve();
     const first = workers[0];
     expect(first.postMessage).not.toHaveBeenCalled();
     first.onerror?.(new Event('error'));
     expect(first.terminate).toHaveBeenCalledOnce();
+    expect(onRetryStarted).not.toHaveBeenCalled();
     expect(onRecovered).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(499);
     expect(workers).toHaveLength(1);
+    expect(onRetryStarted).not.toHaveBeenCalled();
     expect(input.byteLength).toBe(3);
     await vi.advanceTimersByTimeAsync(1);
+    expect(onRetryStarted).toHaveBeenCalledExactlyOnceWith({
+      worker_retry: 'WORKER_RETRY_STARTED',
+      worker_file: WORKER_FILE,
+      worker_attempt: 2,
+    });
+    expect(onRecovered).not.toHaveBeenCalled();
     expect(workers).toHaveLength(2);
 
     first.send('ready');
@@ -101,6 +113,7 @@ describe('conversion worker startup', () => {
       worker_file: WORKER_FILE,
       worker_attempt: 2,
     });
+    expect(calls).toEqual(['retry_started', 'recovered']);
     expect(retry.postMessage).toHaveBeenCalledOnce();
     expect(retry.postMessage).toHaveReturnedWith({
       fileBuffer: new Uint8Array([1, 2, 3]).buffer, fileName: file.name, options,
@@ -186,11 +199,17 @@ describe('conversion worker startup', () => {
     expect(workers).toHaveLength(2);
   });
 
-  it('stops after two failed fetches and tags attempt 2 without firing onWorkerRecovered', async () => {
+  it('stops after two failed fetches and tags attempt 2 after firing onWorkerRetryStarted without firing onWorkerRecovered', async () => {
     const onRecovered = vi.fn();
-    const result = convertPackWithWorker(file, options, undefined, undefined, onRecovered);
+    const onRetryStarted = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, undefined, onRecovered, onRetryStarted);
     workers[0].onerror?.(new Event('error'));
     await vi.advanceTimersByTimeAsync(500);
+    expect(onRetryStarted).toHaveBeenCalledExactlyOnceWith({
+      worker_retry: 'WORKER_RETRY_STARTED',
+      worker_file: WORKER_FILE,
+      worker_attempt: 2,
+    });
     workers[1].onerror?.(new Event('error'));
     await expect(result).rejects.toBeInstanceOf(WorkerLoadError);
     await expect(result).rejects.toMatchObject({
@@ -213,8 +232,9 @@ describe('conversion worker startup', () => {
   it('does not retry a synchronous constructor failure and tags it as WORKER_STARTUP_FAILED attempt 1', async () => {
     const error = new DOMException('Worker blocked', 'SecurityError');
     const blocked = vi.fn(function () { throw error; });
+    const onRetryStarted = vi.fn();
     vi.stubGlobal('Worker', blocked);
-    await expect(convertPackWithWorker(file, options)).rejects.toBe(error);
+    await expect(convertPackWithWorker(file, options, undefined, undefined, undefined, onRetryStarted)).rejects.toBe(error);
     expect((error as WorkerConversionError).workerAttempt).toBe(1);
     expect((error as WorkerConversionError).workerDiagnostics).toMatchObject({
       worker_crash_reason: 'WORKER_STARTUP_FAILED',
@@ -223,12 +243,67 @@ describe('conversion worker startup', () => {
       worker_attempt: 1,
     });
     expect((error as WorkerConversionError).workerDiagnostics?.worker_event_kind).toBeUndefined();
+    expect(onRetryStarted).not.toHaveBeenCalled();
     expect(blocked).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('fires onWorkerRetryStarted even if attempt 2 constructor throws synchronously', async () => {
+    const onRetryStarted = vi.fn();
+    const onRecovered = vi.fn();
+    const ctorError = new DOMException('Worker blocked', 'SecurityError');
+    let calls = 0;
+    vi.stubGlobal('Worker', class extends FakeWorker {
+      constructor() {
+        calls += 1;
+        if (calls === 2) throw ctorError;
+        super();
+      }
+    });
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), onRecovered, onRetryStarted);
+    const rejected = result.then(
+      () => { throw new Error('Expected promise to reject'); },
+      (err: WorkerConversionError) => err
+    );
+    workers[0].onerror?.(new Event('error'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await rejected).toBe(ctorError);
+    expect(onRetryStarted).toHaveBeenCalledExactlyOnceWith({
+      worker_retry: 'WORKER_RETRY_STARTED',
+      worker_file: WORKER_FILE,
+      worker_attempt: 2,
+    });
+    expect(onRecovered).not.toHaveBeenCalled();
+    expect((ctorError as WorkerConversionError).workerAttempt).toBe(2);
+    expect((ctorError as WorkerConversionError).workerDiagnostics).toMatchObject({
+      worker_crash_reason: 'WORKER_STARTUP_FAILED',
+      worker_phase: 'startup',
+      worker_file: WORKER_FILE,
+      worker_attempt: 2,
+    });
+  });
+
+  it('continues retrying if onWorkerRetryStarted throws', async () => {
+    const onRetryStarted = vi.fn(() => { throw new Error('telemetry failure'); });
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), onRecovered, onRetryStarted);
+    workers[0].onerror?.(new Event('error'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(onRetryStarted).toHaveBeenCalledOnce();
+    workers[1].send('ready');
+    expect(onRecovered).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    workers[1].send('complete', { buffer: new ArrayBuffer(4), report: { convertedCount: 1 } });
+    await expect(result).resolves.toMatchObject({
+      workerAttempt: 2,
+      workerFile: WORKER_FILE,
+    });
+  });
+
   it.each([1, 2] as const)('propagates a startup ErrorEvent on attempt %i without retrying it', async (attempt) => {
-    const result = convertPackWithWorker(file, options);
+    const onRetryStarted = vi.fn();
+    const onRecovered = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, undefined, onRecovered, onRetryStarted);
     if (attempt === 2) {
       workers[0].onerror?.(new Event('error'));
       await vi.advanceTimersByTimeAsync(500);
@@ -244,6 +319,12 @@ describe('conversion worker startup', () => {
         worker_attempt: attempt,
       },
     });
+    if (attempt === 1) {
+      expect(onRetryStarted).not.toHaveBeenCalled();
+    } else {
+      expect(onRetryStarted).toHaveBeenCalledOnce();
+    }
+    expect(onRecovered).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     expect(workers).toHaveLength(attempt);
   });
@@ -364,7 +445,8 @@ describe('conversion worker startup', () => {
       },
     ],
   ] as const)('does not retry a %s', async (_, fail, expectedDiagnostics) => {
-    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8));
+    const onRetryStarted = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), undefined, onRetryStarted);
     workers[0].send('ready');
     await Promise.resolve();
     expect(workers[0].postMessage).toHaveBeenCalledOnce();
@@ -383,13 +465,15 @@ describe('conversion worker startup', () => {
     } else {
       expect(rejected.workerDiagnostics).toBeUndefined();
     }
+    expect(onRetryStarted).not.toHaveBeenCalled();
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     expect(workers).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it('does not retry a postMessage failure and tags it as WORKER_MESSAGE_ERROR attempt 1', async () => {
-    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8));
+    const onRetryStarted = vi.fn();
+    const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8), undefined, onRetryStarted);
     const cloneError = new DOMException('Data cannot be cloned', 'DataCloneError');
     workers[0].postMessage.mockImplementationOnce(() => { throw cloneError; });
     workers[0].send('ready');
@@ -402,6 +486,7 @@ describe('conversion worker startup', () => {
       worker_attempt: 1,
     });
     expect((cloneError as WorkerConversionError).workerDiagnostics?.worker_event_kind).toBeUndefined();
+    expect(onRetryStarted).not.toHaveBeenCalled();
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     expect(workers).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
