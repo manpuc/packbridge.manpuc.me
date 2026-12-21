@@ -19,6 +19,9 @@ export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
   { match: /^assets\/minecraft\/textures\/trims\/color_palettes\/(.*)$/, replace: 'textures/trims/color_palettes/$1' },
   { match: /^assets\/minecraft\/textures\/item\/(.*)_bed\.png$/, replace: 'textures/items/bed_$1.png' },
   { match: /^assets\/minecraft\/textures\/item\/(.*)_spawn_egg\.png$/, replace: 'textures/items/spawn_eggs/spawn_egg_$1.png' },
+  { match: /^assets\/minecraft\/textures\/block\/icicle_frustum\.png$/, replace: 'textures/blocks/icicle_frustrum.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite\.png$/, replace: 'textures/entity/frostbite/frostbite.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite_baby\.png$/, replace: 'textures/entity/frostbite/frostbite_baby.png' },
   // Generic regex rules as fallback
   { match: /^assets\/minecraft\/textures\/item\/bow\.png$/, replace: 'textures/items/bow_standby.png' },
   { match: /^assets\/minecraft\/textures\/blocks?\/(.*)$/, replace: 'textures/blocks/$1' },
@@ -58,6 +61,9 @@ export const BEDROCK_TO_JAVA_RULES: PathRule[] = [
   { match: /^textures\/items?\/bed_(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1_bed.png' },
   { match: /^textures\/items?\/spawn_eggs\/spawn_egg_(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1_spawn_egg.png' },
   { match: /^textures\/items?\/egg_(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1_spawn_egg.png' },
+  { match: /^textures\/blocks?\/icicle_frustrum\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/icicle_frustum.png' },
+  { match: /^textures\/entity\/frostbite\/frostbite\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite.png' },
+  { match: /^textures\/entity\/frostbite\/frostbite_baby\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite_baby.png' },
   // Generic regex rules as fallback
   { match: /^textures\/blocks?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },
   { match: /^textures\/items?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1.png' },
