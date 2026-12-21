@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import minecraftData from 'minecraft-data';
+import { minRequiredCount, retentionGuardPasses } from './mapping-guard.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -124,7 +125,11 @@ export type SoundMappings = {
 // direction counts and representative keys against that SHA, then bump this constant.
 export const GEYSER_SOUNDS_COMMIT = '03224e6f18805cfccff3bea37770320cb62193d2';
 export const GEYSER_SOUNDS_URL = `https://raw.githubusercontent.com/GeyserMC/mappings/${GEYSER_SOUNDS_COMMIT}/sounds.json`;
-export const MIN_SOUND_RETENTION_RATIO = 0.8;
+// Minimum retention for regenerated tables: 4/5 = 80%, as an exact fraction
+// so the guard in mapping-guard.ts can be formally verified (float ratios do
+// not translate faithfully to LemmaScript's integer model).
+export const MIN_RETENTION_NUMERATOR = 4;
+export const MIN_RETENTION_DENOMINATOR = 5;
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -203,7 +208,8 @@ function validateBidirectionalMappings(
   candidate: SoundMappings,
   existing: { java_to_bedrock?: unknown; bedrock_to_java?: unknown },
   label: string,
-  minRetentionRatio: number = MIN_SOUND_RETENTION_RATIO
+  minRetentionNumerator: number = MIN_RETENTION_NUMERATOR,
+  minRetentionDenominator: number = MIN_RETENTION_DENOMINATOR
 ): void {
   const directions: Array<{ key: 'java_to_bedrock' | 'bedrock_to_java'; name: string }> = [
     { key: 'java_to_bedrock', name: 'java_to_bedrock' },
@@ -228,13 +234,14 @@ function validateBidirectionalMappings(
     }
 
     const existingCount = countValidEntries(existing[key]);
-    if (existingCount > 0) {
-      const minRequired = Math.ceil(existingCount * minRetentionRatio);
-      if (entries.length < minRequired) {
-        throw new Error(
-          `Refusing to overwrite ${label} (${kind} ${name}): count dropped abnormally from ${existingCount} to ${entries.length} (minimum required: ${minRequired})`
-        );
-      }
+    if (
+      existingCount > 0 &&
+      !retentionGuardPasses(entries.length, existingCount, minRetentionNumerator, minRetentionDenominator)
+    ) {
+      const minRequired = minRequiredCount(existingCount, minRetentionNumerator, minRetentionDenominator);
+      throw new Error(
+        `Refusing to overwrite ${label} (${kind} ${name}): count dropped abnormally from ${existingCount} to ${entries.length} (minimum required: ${minRequired})`
+      );
     }
   }
 }
@@ -243,18 +250,20 @@ export function validateSoundMappings(
   candidate: SoundMappings,
   existing: { java_to_bedrock?: unknown; bedrock_to_java?: unknown },
   label: string,
-  minRetentionRatio: number = MIN_SOUND_RETENTION_RATIO
+  minRetentionNumerator: number = MIN_RETENTION_NUMERATOR,
+  minRetentionDenominator: number = MIN_RETENTION_DENOMINATOR
 ): void {
-  validateBidirectionalMappings('sound', candidate, existing, label, minRetentionRatio);
+  validateBidirectionalMappings('sound', candidate, existing, label, minRetentionNumerator, minRetentionDenominator);
 }
 
 export function validateLanguageMappings(
   candidate: SoundMappings,
   existing: { java_to_bedrock?: unknown; bedrock_to_java?: unknown },
   label: string,
-  minRetentionRatio: number = MIN_SOUND_RETENTION_RATIO
+  minRetentionNumerator: number = MIN_RETENTION_NUMERATOR,
+  minRetentionDenominator: number = MIN_RETENTION_DENOMINATOR
 ): void {
-  validateBidirectionalMappings('language', candidate, existing, label, minRetentionRatio);
+  validateBidirectionalMappings('language', candidate, existing, label, minRetentionNumerator, minRetentionDenominator);
 }
 
 function requireExistingSoundTables(content: any, label: string): Record<string, string> {
@@ -1033,7 +1042,8 @@ export type UpdateMappingsOptions = {
   soundsOnly?: boolean;
   fetchFn?: typeof fetch;
   getLangMappingsFn?: (javaVerId: string, bedrockVerId: string) => SoundMappings;
-  minRetentionRatio?: number;
+  minRetentionNumerator?: number;
+  minRetentionDenominator?: number;
 };
 
 export async function updateMappings(options: UpdateMappingsOptions = {}) {
@@ -1044,7 +1054,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
   const baseMappingPath = options.baseMappingPath ?? path.join(__dirname, '../src/lib/pack/mappings.json');
   const fetchFn = options.fetchFn ?? fetch;
   const getLangMappingsFn = options.getLangMappingsFn ?? getPrismarineLanguageMappings;
-  const minRetentionRatio = options.minRetentionRatio ?? MIN_SOUND_RETENTION_RATIO;
+  const minRetentionNumerator = options.minRetentionNumerator ?? MIN_RETENTION_NUMERATOR;
+  const minRetentionDenominator = options.minRetentionDenominator ?? MIN_RETENTION_DENOMINATOR;
 
   // 1. Fetch and validate upstream Geyser sound mappings before touching any files
   const shouldFetchSounds = !texturesOnly && !langOnly && !soundsOnly;
@@ -1072,7 +1083,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
           bedrock_to_java: content.sounds_bedrock_to_java,
         },
         file,
-        minRetentionRatio
+        minRetentionNumerator,
+        minRetentionDenominator
       );
       content.sounds_java_to_bedrock = rebuilt.java_to_bedrock;
       content.sounds_bedrock_to_java = rebuilt.bedrock_to_java;
@@ -1099,7 +1111,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
               bedrock_to_java: content.sounds_bedrock_to_java,
             },
             file,
-            minRetentionRatio
+            minRetentionNumerator,
+            minRetentionDenominator
           );
           content.sounds_java_to_bedrock = geyserSounds.java_to_bedrock;
           content.sounds_bedrock_to_java = geyserSounds.bedrock_to_java;
@@ -1112,7 +1125,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
             bedrock_to_java: content.lang_bedrock_to_java,
           },
           file,
-          minRetentionRatio
+          minRetentionNumerator,
+          minRetentionDenominator
         );
         content.lang_java_to_bedrock = langMap.java_to_bedrock;
         content.lang_bedrock_to_java = langMap.bedrock_to_java;
@@ -1136,7 +1150,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
         bedrock_to_java: baseContent.sounds_bedrock_to_java,
       },
       baseLabel,
-      minRetentionRatio
+      minRetentionNumerator,
+      minRetentionDenominator
     );
     baseContent.sounds_java_to_bedrock = rebuilt.java_to_bedrock;
     baseContent.sounds_bedrock_to_java = rebuilt.bedrock_to_java;
@@ -1155,7 +1170,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
             bedrock_to_java: baseContent.sounds_bedrock_to_java,
           },
           baseLabel,
-          minRetentionRatio
+          minRetentionNumerator,
+          minRetentionDenominator
         );
         baseContent.sounds_java_to_bedrock = geyserSounds.java_to_bedrock;
         baseContent.sounds_bedrock_to_java = geyserSounds.bedrock_to_java;
@@ -1168,7 +1184,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
           bedrock_to_java: baseContent.lang_bedrock_to_java,
         },
         baseLabel,
-        minRetentionRatio
+        minRetentionNumerator,
+        minRetentionDenominator
       );
       baseContent.lang_java_to_bedrock = defaultLang.java_to_bedrock;
       baseContent.lang_bedrock_to_java = defaultLang.bedrock_to_java;
