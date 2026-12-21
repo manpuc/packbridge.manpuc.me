@@ -237,6 +237,23 @@ describe('generate_mappings sound support', () => {
     };
     expect(() => validateSoundMappings(healthy, existing, 'test.json')).not.toThrow();
     expect(() => validateLanguageMappings(healthy, existing, 'test.json')).not.toThrow();
+
+    // Reject legacy float 0.8 (must NOT be silently treated as 0.8/5 = 16%) and invalid fractions
+    expect(() => validateSoundMappings(healthy, existing, 'test.json', 0.8)).toThrow(
+      /Invalid retention fraction \(0\.8\/5\)/
+    );
+    expect(() => validateLanguageMappings(healthy, existing, 'test.json', 0.8)).toThrow(
+      /Invalid retention fraction \(0\.8\/5\)/
+    );
+    expect(() => validateSoundMappings(healthy, existing, 'test.json', -1, 5)).toThrow(
+      /Invalid retention fraction/
+    );
+    expect(() => validateSoundMappings(healthy, existing, 'test.json', 4, 0)).toThrow(
+      /Invalid retention fraction/
+    );
+    expect(() => validateSoundMappings(healthy, existing, 'test.json', 6, 5)).toThrow(
+      /Invalid retention fraction/
+    );
   });
 
   it('fetchGeyserSounds fails closed on HTTP error and network rejection', async () => {

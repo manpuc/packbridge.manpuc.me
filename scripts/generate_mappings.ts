@@ -211,6 +211,18 @@ function validateBidirectionalMappings(
   minRetentionNumerator: number = MIN_RETENTION_NUMERATOR,
   minRetentionDenominator: number = MIN_RETENTION_DENOMINATOR
 ): void {
+  if (
+    !Number.isInteger(minRetentionNumerator) ||
+    !Number.isInteger(minRetentionDenominator) ||
+    minRetentionNumerator < 0 ||
+    minRetentionDenominator <= 0 ||
+    minRetentionNumerator > minRetentionDenominator
+  ) {
+    throw new Error(
+      `Invalid retention fraction (${minRetentionNumerator}/${minRetentionDenominator}): expected integers with 0 <= numerator <= denominator and denominator > 0`
+    );
+  }
+
   const directions: Array<{ key: 'java_to_bedrock' | 'bedrock_to_java'; name: string }> = [
     { key: 'java_to_bedrock', name: 'java_to_bedrock' },
     { key: 'bedrock_to_java', name: 'bedrock_to_java' },
