@@ -3285,4 +3285,94 @@ describe('convertBuffer', () => {
     }
     expect((countErr as { safetyReason?: string })?.safetyReason).toBe('too_many_files');
   });
+
+  it('converts bidirectionally between Java 26.4 and Bedrock 1.26.70/1.26.71 without regressing 26.3/1.26.60', async () => {
+    const stonePng = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
+
+    const java264Zip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'Java 26.4' } })),
+      'assets/minecraft/textures/block/stone.png': stonePng,
+      'assets/minecraft/lang/en_us.json': strToU8(JSON.stringify({ 'block.minecraft.stone': 'Stone' })),
+    });
+
+    const j2b70 = await convertBuffer(toArrayBuffer(java264Zip), 'java-26-4.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.70',
+    });
+    expect(j2b70.report.convertedCount).toBeGreaterThan(0);
+    expect(j2b70.report.skippedCount).toBe(0);
+    expect(j2b70.report.errorCount).toBe(0);
+    const out70 = unzipSync(j2b70.buffer);
+    const manifest70 = JSON.parse(strFromU8(out70['manifest.json']));
+    expect(manifest70.header.min_engine_version).toEqual([1, 26, 70]);
+    expect(out70['textures/blocks/stone.png']).toBeDefined();
+    expect(out70['texts/en_US.lang']).toBeDefined();
+
+    const bedrock2670Zip = zipSync({
+      'manifest.json': strToU8(
+        JSON.stringify({
+          format_version: 2,
+          header: {
+            name: 'Bedrock 1.26.70',
+            description: 'Test',
+            uuid: '11111111-1111-4111-8111-111111111111',
+            version: [1, 0, 0],
+            min_engine_version: [1, 26, 70],
+          },
+          modules: [
+            {
+              type: 'resources',
+              uuid: '22222222-2222-4222-8222-222222222222',
+              version: [1, 0, 0],
+            },
+          ],
+        })
+      ),
+      'textures/blocks/stone.png': stonePng,
+    });
+
+    const b2j264 = await convertBuffer(toArrayBuffer(bedrock2670Zip), 'bedrock-1-26-70.mcpack', {
+      ...baseOptions,
+      direction: 'bedrock-to-java',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.70',
+    });
+    expect(b2j264.report.convertedCount).toBeGreaterThan(0);
+    expect(b2j264.report.skippedCount).toBe(0);
+    expect(b2j264.report.errorCount).toBe(0);
+    const outJava = unzipSync(b2j264.buffer);
+    const mcmeta = JSON.parse(strFromU8(outJava['pack.mcmeta']));
+    expect(mcmeta.pack.pack_format).toBe(104);
+    expect(mcmeta.pack.min_format).toBe(104);
+    expect(mcmeta.pack.max_format).toBe(104);
+    expect(outJava['assets/minecraft/textures/block/stone.png']).toBeDefined();
+
+    const j2b71 = await convertBuffer(toArrayBuffer(java264Zip), 'java-26-4-to-71.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.71',
+    });
+    expect(j2b71.report.convertedCount).toBeGreaterThan(0);
+    expect(j2b71.report.errorCount).toBe(0);
+    const manifest71 = JSON.parse(strFromU8(unzipSync(j2b71.buffer)['manifest.json']));
+    expect(manifest71.header.min_engine_version).toEqual([1, 26, 71]);
+
+    const java263Zip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 97, description: 'Java 26.3' } })),
+      'assets/minecraft/textures/block/stone.png': stonePng,
+    });
+    const j2b60 = await convertBuffer(toArrayBuffer(java263Zip), 'java-26-3.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.3.0',
+      bedrockVersionId: '1.26.60',
+    });
+    expect(j2b60.report.convertedCount).toBeGreaterThan(0);
+    expect(j2b60.report.errorCount).toBe(0);
+    const manifest60 = JSON.parse(strFromU8(unzipSync(j2b60.buffer)['manifest.json']));
+    expect(manifest60.header.min_engine_version).toEqual([1, 26, 60]);
+  });
 });

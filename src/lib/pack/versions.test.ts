@@ -11,10 +11,12 @@ describe('version detection helpers', () => {
     expect(getJavaVersionByPackFormat(1)).toBe('1.8.0');
     expect(getJavaVersionByPackFormat(46)).toBe('1.21.4');
     expect(getJavaVersionByPackFormat(97)).toBe('26.3.0');
+    expect(getJavaVersionByPackFormat(103)).toBe('26.3.0');
+    expect(getJavaVersionByPackFormat(104)).toBe('26.4.0');
 
     expect(getJavaVersionByPackFormat(50)).toBe('1.21.4');
     expect(getJavaVersionByPackFormat(70)).toBe('1.21.9');
-    expect(getJavaVersionByPackFormat(120)).toBe('26.3.0');
+    expect(getJavaVersionByPackFormat(120)).toBe('26.4.0');
 
     expect(getJavaVersionByPackFormat(0)).toBeNull();
     expect(getJavaVersionByPackFormat(-1)).toBeNull();
@@ -23,7 +25,10 @@ describe('version detection helpers', () => {
   it('getBedrockVersionByEngineVersion matches, rounds down, and rejects invalid/old vectors', () => {
     expect(getBedrockVersionByEngineVersion([1, 21, 50])).toBe('1.21.50');
     expect(getBedrockVersionByEngineVersion([1, 21, 70])).toBe('1.21.50');
-    expect(getBedrockVersionByEngineVersion([2, 0, 0])).toBe('1.26.60');
+    expect(getBedrockVersionByEngineVersion([1, 26, 60])).toBe('1.26.60');
+    expect(getBedrockVersionByEngineVersion([1, 26, 70])).toBe('1.26.70');
+    expect(getBedrockVersionByEngineVersion([1, 26, 71])).toBe('1.26.71');
+    expect(getBedrockVersionByEngineVersion([2, 0, 0])).toBe('1.26.71');
 
     expect(getBedrockVersionByEngineVersion([1, 11, 0])).toBeNull();
     expect(getBedrockVersionByEngineVersion([1, 21])).toBeNull();
@@ -45,5 +50,7 @@ describe('version detection helpers', () => {
     expect(extractPackFormat({ min_format: [69, 0] })).toBe(69);
     expect(extractPackFormat({ min_format: [69, 0], max_format: [97, 1], pack_format: 84 })).toBe(97);
     expect(extractMinPackFormat({ min_format: [69, 0], max_format: [97, 1], pack_format: 84 })).toBe(69);
+    expect(extractPackFormat({ min_format: [97, 0], max_format: [104, 0], pack_format: 97 })).toBe(104);
+    expect(extractMinPackFormat({ min_format: [97, 0], max_format: [104, 0], pack_format: 97 })).toBe(97);
   });
 });

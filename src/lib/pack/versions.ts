@@ -13,6 +13,7 @@ export interface BedrockVersion {
 }
 
 export const JAVA_VERSIONS: JavaVersion[] = [
+  { id: '26.4.0', name: '26.4', packFormat: 104 },
   { id: '26.3.0', name: '26.3', packFormat: 97 },
   { id: '26.2.0', name: '26.2', packFormat: 88 },
   { id: '26.1.0', name: '26.1', packFormat: 84 },
@@ -47,6 +48,8 @@ export const JAVA_VERSIONS: JavaVersion[] = [
 ];
 
 export const BEDROCK_VERSIONS: BedrockVersion[] = [
+  { id: '1.26.71', name: '26.x (1.26.71)', minEngineVersion: [1, 26, 71] },
+  { id: '1.26.70', name: '26.x (1.26.70)', minEngineVersion: [1, 26, 70] },
   { id: '1.26.60', name: '26.x (1.26.60)', minEngineVersion: [1, 26, 60] },
   { id: '1.26.50', name: '26.x (1.26.50)', minEngineVersion: [1, 26, 50] },
   { id: '1.21.50', name: '1.21.50+', minEngineVersion: [1, 21, 50] },
