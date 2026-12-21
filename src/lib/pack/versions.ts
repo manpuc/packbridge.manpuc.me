@@ -13,6 +13,7 @@ export interface BedrockVersion {
 }
 
 export const JAVA_VERSIONS: JavaVersion[] = [
+  { id: '26.4.0', name: '26.4', packFormat: 104 },
   { id: '26.3.0', name: '26.3', packFormat: 97 },
   { id: '26.2.0', name: '26.2', packFormat: 88 },
   { id: '26.1.0', name: '26.1', packFormat: 84 },
@@ -47,6 +48,8 @@ export const JAVA_VERSIONS: JavaVersion[] = [
 ];
 
 export const BEDROCK_VERSIONS: BedrockVersion[] = [
+  { id: '1.26.71', name: '26.x (1.26.71)', minEngineVersion: [1, 26, 71] },
+  { id: '1.26.70', name: '26.x (1.26.70)', minEngineVersion: [1, 26, 70] },
   { id: '1.26.60', name: '26.x (1.26.60)', minEngineVersion: [1, 26, 60] },
   { id: '1.26.50', name: '26.x (1.26.50)', minEngineVersion: [1, 26, 50] },
   { id: '1.21.50', name: '1.21.50+', minEngineVersion: [1, 21, 50] },
@@ -61,6 +64,31 @@ export const BEDROCK_VERSIONS: BedrockVersion[] = [
   { id: '1.14.0', name: '1.14.0', minEngineVersion: [1, 14, 0] },
   { id: '1.12.0', name: '1.12.0', minEngineVersion: [1, 12, 0] },
 ];
+
+export const DEFAULT_JAVA_VERSION_ID = '26.4.0';
+export const DEFAULT_BEDROCK_VERSION_ID = '1.26.70';
+
+export function resolveTargetVersionAfterDetect(
+  direction: ConversionDirection,
+  sourceEdition: 'java' | 'bedrock',
+  detectedVersionId: string,
+  currentTargetVersionId: string,
+  isManuallySelected: boolean
+): string {
+  if (direction === 'java-to-bedrock' && sourceEdition === 'java') {
+    return detectedVersionId;
+  }
+  if (direction === 'bedrock-to-java' && sourceEdition === 'bedrock') {
+    return detectedVersionId;
+  }
+  if (direction === 'java-to-java' && sourceEdition === 'java') {
+    return isManuallySelected ? currentTargetVersionId : DEFAULT_JAVA_VERSION_ID;
+  }
+  if (direction === 'bedrock-to-bedrock' && sourceEdition === 'bedrock') {
+    return isManuallySelected ? currentTargetVersionId : DEFAULT_BEDROCK_VERSION_ID;
+  }
+  return currentTargetVersionId;
+}
 
 export function getJavaVersionByPackFormat(format: number): string | null {
   // JAVA_VERSIONS は降順（新しい順）に並んでいるため、

@@ -53,6 +53,37 @@ export function migrateJavaGuiContainerPath(
   return path;
 }
 
+const JAVA_264_PACK_FORMAT = 104;
+const JAVA_264_GUI_SPRITE_RENAMES: Array<{ oldPath: string; newPath: string }> = [
+  { oldPath: 'assets/minecraft/textures/gui/sprites/friends/button.png', newPath: 'assets/minecraft/textures/gui/sprites/friends/tab.png' },
+  { oldPath: 'assets/minecraft/textures/gui/sprites/friends/button_highlighted.png', newPath: 'assets/minecraft/textures/gui/sprites/friends/tab_highlighted.png' },
+  { oldPath: 'assets/minecraft/textures/gui/sprites/friends/loading.png', newPath: 'assets/minecraft/textures/gui/sprites/widget/loading.png' },
+];
+const JAVA_264_REMOVED_GUI_SPRITES = new Set<string>([
+  'assets/minecraft/textures/gui/sprites/friends/button_disabled.png',
+  'assets/minecraft/textures/gui/sprites/friends/remove.png',
+  'assets/minecraft/textures/gui/sprites/pause_menu/player_reporting.png',
+  'assets/minecraft/textures/gui/sprites/toast/social_interactions.png',
+]);
+
+/**
+ * Migrates Java 26.3 <-> 26.4 GUI sprite paths.
+ * Returns null when the sprite was removed in the target version (26.4+).
+ */
+export function migrateJavaGuiSpritePath(path: string, targetPackFormat: number): string | null {
+  if (path.endsWith('.mcmeta')) {
+    const migratedBase = migrateJavaGuiSpritePath(path.slice(0, -7), targetPackFormat);
+    return migratedBase === null ? null : `${migratedBase}.mcmeta`;
+  }
+  if (targetPackFormat >= JAVA_264_PACK_FORMAT) {
+    if (JAVA_264_REMOVED_GUI_SPRITES.has(path)) return null;
+    const hit = JAVA_264_GUI_SPRITE_RENAMES.find((r) => r.oldPath === path);
+    return hit ? hit.newPath : path;
+  }
+  const hit = JAVA_264_GUI_SPRITE_RENAMES.find((r) => r.newPath === path);
+  return hit ? hit.oldPath : path;
+}
+
 export const BUTTON_WIDGET_METADATA = JSON.stringify(
   {
     gui: {

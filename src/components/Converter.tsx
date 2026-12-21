@@ -5,7 +5,7 @@ import { Upload } from 'lucide-react';
 import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
-import { JAVA_VERSIONS, BEDROCK_VERSIONS, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
+import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
 import { parseJsonc } from '@/lib/pack/metadata';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { Bug } from 'lucide-react';
@@ -51,8 +51,8 @@ export default function Converter({
   t,
   lang: initialLang,
   initialDirection = 'java-to-bedrock',
-  initialJavaVersion = JAVA_VERSIONS[0].id,
-  initialBedrockVersion = BEDROCK_VERSIONS[0].id,
+  initialJavaVersion = DEFAULT_JAVA_VERSION_ID,
+  initialBedrockVersion = DEFAULT_BEDROCK_VERSION_ID,
 }: ConverterProps) {
   const [direction, setDirection] = useState<ConversionDirection>(initialDirection);
   const [file, setFile] = useState<File | null>(null);
@@ -80,6 +80,8 @@ export default function Converter({
   const lastInputMethodRef = useRef<'drop' | 'file_picker'>('drop');
   const fileBufferRef = useRef<ArrayBuffer | null>(null);
   const autoSwitchedFileRef = useRef<File | null>(null);
+  const manualJavaVersionRef = useRef(false);
+  const manualBedrockVersionRef = useRef(false);
 
   const trackUploadInteract = useCallback((action: 'picker_open' | 'drag_enter') => {
     if (hasTrackedInteractRef.current) return;
@@ -401,11 +403,9 @@ export default function Converter({
               const detected = getJavaVersionByPackFormat(rawFormat);
               if (detected) {
                 setSourceJavaVersion(detected);
-                if (direction === 'java-to-bedrock') {
-                  setSelectedJavaVersion(detected);
-                } else if (direction === 'java-to-java') {
-                  setSelectedJavaVersion(JAVA_VERSIONS[0].id);
-                }
+                setSelectedJavaVersion((current) =>
+                  resolveTargetVersionAfterDetect(direction, 'java', detected, current, manualJavaVersionRef.current)
+                );
                 setIsAutoDetected(true);
               }
             }
@@ -415,11 +415,9 @@ export default function Converter({
               const detected = getBedrockVersionByEngineVersion(json.header.min_engine_version);
               if (detected) {
                 setSourceBedrockVersion(detected);
-                if (direction === 'bedrock-to-java') {
-                  setSelectedBedrockVersion(detected);
-                } else if (direction === 'bedrock-to-bedrock') {
-                  setSelectedBedrockVersion(BEDROCK_VERSIONS[0].id);
-                }
+                setSelectedBedrockVersion((current) =>
+                  resolveTargetVersionAfterDetect(direction, 'bedrock', detected, current, manualBedrockVersionRef.current)
+                );
                 setIsAutoDetected(true);
               }
             }
@@ -714,9 +712,15 @@ export default function Converter({
             setDirection(d);
           }}
           selectedJavaVersion={selectedJavaVersion}
-          setSelectedJavaVersion={setSelectedJavaVersion}
+          setSelectedJavaVersion={(v) => {
+            manualJavaVersionRef.current = true;
+            setSelectedJavaVersion(v);
+          }}
           selectedBedrockVersion={selectedBedrockVersion}
-          setSelectedBedrockVersion={setSelectedBedrockVersion}
+          setSelectedBedrockVersion={(v) => {
+            manualBedrockVersionRef.current = true;
+            setSelectedBedrockVersion(v);
+          }}
           sourceJavaVersion={sourceJavaVersion}
           sourceBedrockVersion={sourceBedrockVersion}
           isAutoDetected={isAutoDetected}

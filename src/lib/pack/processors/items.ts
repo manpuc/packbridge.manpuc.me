@@ -167,6 +167,10 @@ export function sliceDialAtlas(
   return { frames, stripPng, iconPng: frames[iconIdx] };
 }
 
+const BEDROCK_ITEM_KEY_ALIASES: Record<string, string> = {
+  music_disc_flurry: 'record_flurry',
+};
+
 /**
  * Generates Bedrock Edition item_texture.json content
  * based on the items encountered during conversion.
@@ -185,7 +189,10 @@ export function generateItemTexture(
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
     if (bedrockPath && bedrockPath.startsWith('textures/items/')) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, '');
-      const shortName = texturePath.split('/').pop() || '';
+      const rawShortName = texturePath.split('/').pop() || '';
+      const shortName = Object.hasOwn(BEDROCK_ITEM_KEY_ALIASES, rawShortName)
+        ? BEDROCK_ITEM_KEY_ALIASES[rawShortName]
+        : rawShortName;
       if (!shortName || isUnsafeObjectKey(shortName)) continue;
 
       itemTexture.texture_data[shortName] = {
