@@ -203,6 +203,20 @@ function countValidEntries(table: unknown): number {
   return Object.entries(table).filter(([k, v]) => k.trim().length > 0 && typeof v === 'string' && v.trim().length > 0).length;
 }
 
+function assertValidRetentionFraction(numerator: number, denominator: number): void {
+  if (
+    !Number.isInteger(numerator) ||
+    !Number.isInteger(denominator) ||
+    numerator < 0 ||
+    denominator <= 0 ||
+    numerator > denominator
+  ) {
+    throw new Error(
+      `Invalid retention fraction (${numerator}/${denominator}): expected integers with 0 <= numerator <= denominator and denominator > 0`
+    );
+  }
+}
+
 function validateBidirectionalMappings(
   kind: 'sound' | 'language',
   candidate: SoundMappings,
@@ -211,17 +225,7 @@ function validateBidirectionalMappings(
   minRetentionNumerator: number = MIN_RETENTION_NUMERATOR,
   minRetentionDenominator: number = MIN_RETENTION_DENOMINATOR
 ): void {
-  if (
-    !Number.isInteger(minRetentionNumerator) ||
-    !Number.isInteger(minRetentionDenominator) ||
-    minRetentionNumerator < 0 ||
-    minRetentionDenominator <= 0 ||
-    minRetentionNumerator > minRetentionDenominator
-  ) {
-    throw new Error(
-      `Invalid retention fraction (${minRetentionNumerator}/${minRetentionDenominator}): expected integers with 0 <= numerator <= denominator and denominator > 0`
-    );
-  }
+  assertValidRetentionFraction(minRetentionNumerator, minRetentionDenominator);
 
   const directions: Array<{ key: 'java_to_bedrock' | 'bedrock_to_java'; name: string }> = [
     { key: 'java_to_bedrock', name: 'java_to_bedrock' },
@@ -1068,6 +1072,13 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
   const getLangMappingsFn = options.getLangMappingsFn ?? getPrismarineLanguageMappings;
   const minRetentionNumerator = options.minRetentionNumerator ?? MIN_RETENTION_NUMERATOR;
   const minRetentionDenominator = options.minRetentionDenominator ?? MIN_RETENTION_DENOMINATOR;
+
+  if (Object.hasOwn(options, 'minRetentionRatio')) {
+    throw new Error(
+      'Legacy option "minRetentionRatio" is no longer supported; pass integer "minRetentionNumerator" and "minRetentionDenominator" instead'
+    );
+  }
+  assertValidRetentionFraction(minRetentionNumerator, minRetentionDenominator);
 
   // 1. Fetch and validate upstream Geyser sound mappings before touching any files
   const shouldFetchSounds = !texturesOnly && !langOnly && !soundsOnly;

@@ -3,16 +3,23 @@
 // formally verified with LemmaScript. Not wired into convert-core.ts on this
 // branch; integration happens separately after PR #10 and PR #9 merge.
 //
+// Integration note: convert-core.ts (924264d L1325, L1557) performs an early
+// skip when `isLowPriorityFallback && alreadyWritten` before checking the
+// Bedrock->Java PNG-over-TGA rule. That precedence is modeled directly here so
+// `decideCollisionAction` matches #10 standalone; keep that early-skip guard
+// when wiring into convert-core.ts (see both-order boundary tests in
+// scripts/collision-guard.test.ts).
+//
 // Action codes:
 //   0 = WRITE_NEW        (output path not yet written)
 //   1 = SKIP_COLLISION   (keep existing output; report current entry as skipped+warning)
 //   2 = REPLACE_EXISTING (overwrite existing output; demote previous detail to skipped+warning)
 
 //@ requires true
-//@ ensures \result === (!alreadyWritten ? 0 : ((!isLowPriorityFallback && targetIsFallback) || (isBedrockToJava && !isTgaSource && targetIsTga) ? 2 : 1))
-//@ ensures alreadyWritten && isLowPriorityFallback && !(isBedrockToJava && !isTgaSource && targetIsTga) ==> \result === 1
+//@ ensures \result === (!alreadyWritten ? 0 : (isLowPriorityFallback ? 1 : ((targetIsFallback || (isBedrockToJava && !isTgaSource && targetIsTga)) ? 2 : 1)))
+//@ ensures alreadyWritten && isLowPriorityFallback ==> \result === 1
 //@ ensures alreadyWritten && !isLowPriorityFallback && targetIsFallback ==> \result === 2
-//@ ensures alreadyWritten && isBedrockToJava && !isTgaSource && targetIsTga ==> \result === 2
+//@ ensures alreadyWritten && !isLowPriorityFallback && isBedrockToJava && !isTgaSource && targetIsTga ==> \result === 2
 //@ ensures !alreadyWritten ==> \result === 0
 export function decideCollisionAction(
   alreadyWritten: boolean,
@@ -25,7 +32,12 @@ export function decideCollisionAction(
   if (!alreadyWritten) {
     return 0;
   }
-  const replacedFallback = !isLowPriorityFallback && targetIsFallback;
+  // Matches PR #10 (924264d) early skip: low-priority fallbacks never overwrite
+  // an existing output, even when the existing output is a TGA in Bedrock->Java.
+  if (isLowPriorityFallback) {
+    return 1;
+  }
+  const replacedFallback = targetIsFallback;
   const replacingTga = isBedrockToJava && !isTgaSource && targetIsTga;
   if (replacedFallback || replacingTga) {
     return 2;

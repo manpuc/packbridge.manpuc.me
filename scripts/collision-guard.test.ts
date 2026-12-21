@@ -6,7 +6,8 @@ import {
   nextSkippedCount,
 } from './collision-guard.ts';
 
-// Reference semantics mirroring PR #10 (924264d) src/lib/pack/convert-core.ts L1820-L1865
+// Reference semantics mirroring PR #10 (924264d) src/lib/pack/convert-core.ts
+// L1325/L1557 (early skip when isLowPriorityFallback && alreadyWritten) and L1833-L1865.
 function referenceCollisionDecision(
   alreadyWritten: boolean,
   isLowPriorityFallback: boolean,
@@ -15,9 +16,10 @@ function referenceCollisionDecision(
   isTgaSource: boolean,
   targetIsTga: boolean
 ): 0 | 1 | 2 {
-  const replacedFallback = !isLowPriorityFallback && targetIsFallback;
-  const replacingTga = isBedrockToJava && !isTgaSource && targetIsTga;
   if (!alreadyWritten) return 0;
+  if (isLowPriorityFallback) return 1;
+  const replacedFallback = targetIsFallback;
+  const replacingTga = isBedrockToJava && !isTgaSource && targetIsTga;
   if (!replacedFallback && !replacingTga) return 1;
   return 2;
 }
@@ -78,11 +80,19 @@ describe('collision decision core (matching 924264d)', () => {
     expect(decideCollisionAction(true, false, true, false, false, false)).toBe(2);
     // 4. Low-priority fallback cannot overwrite explicit file -> keep existing
     expect(decideCollisionAction(true, true, false, false, false, false)).toBe(1);
-    // 5. Bedrock -> Java: PNG replaces TGA -> replace & demote TGA detail
+    // 5. Bedrock -> Java: explicit PNG replaces TGA -> replace & demote TGA detail
     expect(decideCollisionAction(true, false, false, true, false, true)).toBe(2);
     // 6. Bedrock -> Java: TGA does NOT replace PNG -> keep PNG
     expect(decideCollisionAction(true, false, false, true, true, false)).toBe(1);
     // 7. Non-Bedrock->Java (e.g. bedrock-to-bedrock): PNG does NOT replace TGA -> keep existing
     expect(decideCollisionAction(true, false, false, false, false, true)).toBe(1);
+    // 8. Bedrock -> Java early-skip precedence (both orders, e.g. leaves/grass TGA vs low-priority fallback PNG):
+    //    Order A: TGA written first, then low-priority fallback PNG arrives -> early skip keeps TGA
+    expect(decideCollisionAction(false, false, false, true, true, false)).toBe(0);
+    expect(decideCollisionAction(true, true, false, true, false, true)).toBe(1);
+    //    Order B: low-priority fallback PNG written first, then explicit TGA arrives ->
+    //    incoming TGA is NOT a low-priority fallback, so replacedFallback replaces the fallback PNG
+    expect(decideCollisionAction(false, true, false, true, false, false)).toBe(0);
+    expect(decideCollisionAction(true, false, true, true, true, false)).toBe(2);
   });
 });

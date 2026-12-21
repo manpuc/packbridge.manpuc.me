@@ -9,12 +9,15 @@ def decideCollisionAction (alreadyWritten : Bool) (isLowPriorityFallback : Bool)
   if ¬(alreadyWritten) then
     0
   else
-    let replacedFallback := ¬(isLowPriorityFallback) ∧ targetIsFallback
-    let replacingTga := isBedrockToJava ∧ ¬(isTgaSource) ∧ targetIsTga
-    if replacedFallback ∨ replacingTga then
-      2
-    else
+    if isLowPriorityFallback then
       1
+    else
+      let replacedFallback := targetIsFallback
+      let replacingTga := isBedrockToJava ∧ ¬(isTgaSource) ∧ targetIsTga
+      if replacedFallback ∨ replacingTga then
+        2
+      else
+        1
 
 def nextConvertedCount (prevConverted : Int) (action : Int) : Int :=
   if action = 0 then

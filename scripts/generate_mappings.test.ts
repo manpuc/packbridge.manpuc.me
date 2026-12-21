@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GEYSER_SOUNDS_COMMIT,
   GEYSER_SOUNDS_URL,
@@ -605,6 +605,62 @@ describe('generate_mappings sound support', () => {
       expect(updated.sounds_bedrock_to_java['mob.horse.leather']).toBe('entity.camel.saddle');
       expect(updated.sounds_bedrock_to_java['dig.test_0']).toBe('block.test_0.break');
       expect(Object.keys(updated.sounds_java_to_bedrock).some((k) => k.startsWith('minecraft:'))).toBe(false);
+    }
+  });
+
+  it('rejects legacy minRetentionRatio and invalid fractions at updateMappings entry before fetch or write', async () => {
+    const baselineJ2b = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [`block.test_${i}.break`, `dig.test_${i}`])
+    );
+    const baselineB2j = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [`dig.test_${i}`, `block.test_${i}.break`])
+    );
+    const baseline = {
+      java_to_bedrock: {},
+      bedrock_to_java: {},
+      sounds_java_to_bedrock: baselineJ2b,
+      sounds_bedrock_to_java: baselineB2j,
+      lang_java_to_bedrock: {},
+      lang_bedrock_to_java: {},
+    };
+    const { mappingsDir, baseMappingPath, allPaths } = await makeTempMappingsDir(
+      { '1.21.4_to_1.21.50.json': baseline },
+      baseline
+    );
+    const before = await snapshotFiles(allPaths);
+
+    const fetchSpy = vi.fn(mockJsonResponse(makeFakeSounds(8)));
+    const writeSpy = vi.spyOn(fs, 'writeFile');
+
+    const invalidCases: Array<{ options: Record<string, unknown>; expected: RegExp }> = [
+      { options: { minRetentionRatio: 0.9 }, expected: /Legacy option "minRetentionRatio"/ },
+      { options: { minRetentionRatio: undefined }, expected: /Legacy option "minRetentionRatio"/ },
+      { options: { minRetentionNumerator: 0.8 }, expected: /Invalid retention fraction \(0\.8\/5\)/ },
+      { options: { minRetentionNumerator: 4, minRetentionDenominator: 5.5 }, expected: /Invalid retention fraction \(4\/5\.5\)/ },
+      { options: { minRetentionNumerator: 6, minRetentionDenominator: 5 }, expected: /Invalid retention fraction \(6\/5\)/ },
+      { options: { minRetentionNumerator: 4, minRetentionDenominator: 0 }, expected: /Invalid retention fraction \(4\/0\)/ },
+      { options: { minRetentionNumerator: 4, minRetentionDenominator: -1 }, expected: /Invalid retention fraction \(4\/-1\)/ },
+      { options: { minRetentionNumerator: -1, minRetentionDenominator: 5 }, expected: /Invalid retention fraction \(-1\/5\)/ },
+    ];
+
+    try {
+      for (const { options, expected } of invalidCases) {
+        fetchSpy.mockClear();
+        writeSpy.mockClear();
+        await expect(
+          updateMappings({
+            mappingsDir,
+            baseMappingPath,
+            fetchFn: fetchSpy as unknown as typeof fetch,
+            ...options,
+          } as Parameters<typeof updateMappings>[0])
+        ).rejects.toThrow(expected);
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(writeSpy).not.toHaveBeenCalled();
+      }
+      expect(await snapshotFiles(allPaths)).toEqual(before);
+    } finally {
+      writeSpy.mockRestore();
     }
   });
 });

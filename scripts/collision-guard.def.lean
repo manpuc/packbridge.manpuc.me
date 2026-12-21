@@ -8,10 +8,10 @@ set_option velvet.semantics.termination "total"
 
 method decideCollisionAction (alreadyWritten : Bool) (isLowPriorityFallback : Bool) (targetIsFallback : Bool) (isBedrockToJava : Bool) (isTgaSource : Bool) (targetIsTga : Bool) returns (res : Int)
   requires require_1: (true : Prop)
-  ensures ensures_1: (res = (if ¬(alreadyWritten) then 0 else if ¬(isLowPriorityFallback) ∧ targetIsFallback ∨ isBedrockToJava ∧ ¬(isTgaSource) ∧ targetIsTga then 2 else 1) : Prop)
-  ensures ensures_2: (alreadyWritten → isLowPriorityFallback → ¬(isBedrockToJava ∧ ¬(isTgaSource) ∧ targetIsTga) → res = 1 : Prop)
+  ensures ensures_1: (res = (if ¬(alreadyWritten) then 0 else if isLowPriorityFallback then 1 else if targetIsFallback ∨ isBedrockToJava ∧ ¬(isTgaSource) ∧ targetIsTga then 2 else 1) : Prop)
+  ensures ensures_2: (alreadyWritten → isLowPriorityFallback → res = 1 : Prop)
   ensures ensures_3: (alreadyWritten → ¬(isLowPriorityFallback) → targetIsFallback → res = 2 : Prop)
-  ensures ensures_4: (alreadyWritten → isBedrockToJava → ¬(isTgaSource) → targetIsTga → res = 2 : Prop)
+  ensures ensures_4: (alreadyWritten → ¬(isLowPriorityFallback) → isBedrockToJava → ¬(isTgaSource) → targetIsTga → res = 2 : Prop)
   ensures ensures_5: (¬(alreadyWritten) → res = 0 : Prop)
   do
     return Pure.decideCollisionAction alreadyWritten isLowPriorityFallback targetIsFallback isBedrockToJava isTgaSource targetIsTga

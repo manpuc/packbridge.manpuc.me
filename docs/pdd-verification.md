@@ -45,16 +45,27 @@ pdd-kit tool lemmascript ready
 
 ## Re-running Proofs & Trust Gate
 
+All three target files (including the SPOT property test file) are regenerated
+and verified individually:
+
 ```bash
 # Regenerate Lean mirrors from TypeScript contracts (only when editing *.ts)
-"$HOME/.pdd-kit/tools/lemmascript/0.6.19/node_modules/.bin/lsc" gen --backend=lean \
-  scripts/mapping-guard.ts scripts/collision-guard.ts
+LSC="$HOME/.pdd-kit/tools/lemmascript/0.6.19/node_modules/.bin/lsc"
+"$LSC" gen --backend=lean scripts/mapping-guard.ts
+"$LSC" gen --backend=lean scripts/mapping-guard.spots.test.ts
+"$LSC" gen --backend=lean scripts/collision-guard.ts
 
 # Check the committed trust gate matches the installed PDD Kit version
 pdd-kit tool lemmascript trust-gate --check
 
-# Build all proof modules and run the full kernel trust gate
-pdd-kit tool lemmascript trust scripts/mapping-guard.ts scripts/collision-guard.ts
+# Build all proof modules and run the full kernel trust gate for all 3 targets
+# (including the SPOT test file together with mapping-guard.ts so its imports
+# stay inside the gate unit; passing mapping-guard.spots.test.ts alone reports
+# UNSOUND/MISSING for retentionGuardPasses and minRequiredCount).
+pdd-kit tool lemmascript trust \
+  scripts/mapping-guard.ts \
+  scripts/mapping-guard.spots.test.ts \
+  scripts/collision-guard.ts
 ```
 
 Expected final line:
@@ -76,18 +87,21 @@ PATH="$LEAN_BIN:$HOME/.local/bin:$PATH" lake build
 - `scripts/mapping-guard.ts`
   - `minRequiredCount`: exact integer `ceil(existingCount * numerator / denominator)` bounds.
   - `retentionGuardPasses`: rejects empty candidates, rejects below-ratio, accepts at-or-above ratio.
+- `scripts/mapping-guard.spots.test.ts` (SPOT / executable property proof target)
+  - Verified individually via `lsc gen` and `pdd-kit tool lemmascript trust`.
 - `scripts/collision-guard.ts` (standalone pure core matching Order 2 / PR #10 commit `924264d`, not yet wired into `src/lib/pack/convert-core.ts`)
-  - `decideCollisionAction`: deterministic `WRITE_NEW (0)` / `SKIP_COLLISION (1)` / `REPLACE_EXISTING (2)` priority rules (explicit > fallback, Bedrock→Java PNG > TGA).
+  - `decideCollisionAction`: deterministic `WRITE_NEW (0)` / `SKIP_COLLISION (1)` / `REPLACE_EXISTING (2)` priority rules, including the PR #10 early-skip rule (`alreadyWritten && isLowPriorityFallback => 1`, taking precedence over Bedrock→Java PNG→TGA replacement).
   - `nextConvertedCount`, `nextSkippedCount`, `conservedDecisionTotal`: single-winner count accounting and conservation (`Δconverted + Δskipped = 1`).
 
 ### Trusted / Out of Scope
-- `scripts/generate_mappings.ts`: `parseGeyserSounds`, `buildSoundMappings`, entry counting, HTTP fetch, write ordering, and integer-fraction validation (float `0.8` is explicitly rejected).
-- `src/lib/pack/convert-core.ts`: wiring `collision-guard.ts`, ZIP sorting, path normalization, string processing, and I/O (not merged into this branch; integration happens in a separate PR).
+- `scripts/generate_mappings.ts`: `parseGeyserSounds`, `buildSoundMappings`, entry counting, HTTP fetch, write ordering, legacy `minRetentionRatio` rejection, and integer-fraction validation at entry (float `0.8` and invalid fractions are rejected before fetch/write).
+- `src/lib/pack/convert-core.ts`: wiring `collision-guard.ts` (keep the early-skip guard when integrating), ZIP sorting, path normalization, string processing, and I/O (not merged into this branch; integration happens in a separate PR).
 - JavaScript runtime semantics vs. Lean's mathematical `Int` model (equivalence is covered by Vitest unit/exhaustive tests in `scripts/mapping-guard.test.ts` and `scripts/collision-guard.test.ts`).
 
 ## Why CI Workflow Is Not Enabled on Every PR Yet
 
 Installing Lean (~3.2 GB) and LemmaScript (~1.3 GB) plus compiling the Lake
 package is heavy for normal documentation/web PRs on `packbridge.manpuc.me`.
-The committed `.github/pdd-kit/` trust-gate bundle provides the pinned,
-reproducible CI entrypoint whenever a dedicated cached workflow is enabled.
+This is intentional for the draft experiment; when integrating into main, a
+path-filtered CI workflow should require Lake build, `trust-gate --check`, and
+`trust` for all 3 targets (including SPOT).
