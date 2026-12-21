@@ -3679,4 +3679,92 @@ describe('convertBuffer', () => {
     expect(heartDetails.filter((d) => d.status === 'converted')).toHaveLength(1);
     expect(heartDetails.filter((d) => d.status === 'skipped' && d.warning)).toHaveLength(1);
   });
+
+  it('converts Java 1.13.0 <-> 1.14.0 bidirectionally with exact stone_slab, sign, and dye names', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(130));
+
+    // 1.13.0 -> 1.14.0 (both share pack_format 4)
+    const up = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 4, description: '1.13 pack' } })),
+          'assets/minecraft/textures/block/stone_slab_side.png': tex,
+          'assets/minecraft/textures/block/stone_slab_top.png': tex,
+          'assets/minecraft/textures/item/sign.png': tex,
+          'assets/minecraft/textures/item/rose_red.png': tex,
+          'assets/minecraft/textures/item/dandelion_yellow.png': tex,
+          'assets/minecraft/textures/item/cactus_green.png': tex,
+        })
+      ),
+      '113-to-114.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '1.13.0',
+        javaVersionId: '1.14.0',
+      }
+    );
+    const upOut = unzipSync(up.buffer);
+    const expected114 = [
+      'assets/minecraft/textures/block/smooth_stone_slab_side.png',
+      'assets/minecraft/textures/block/smooth_stone.png',
+      'assets/minecraft/textures/item/oak_sign.png',
+      'assets/minecraft/textures/item/red_dye.png',
+      'assets/minecraft/textures/item/yellow_dye.png',
+      'assets/minecraft/textures/item/green_dye.png',
+    ];
+    for (const p of expected114) {
+      expect(upOut[p]).toBeDefined();
+    }
+    const wrong114 = up.report.details.filter(
+      (d) =>
+        d.status === 'converted' &&
+        d.outputPath &&
+        /^assets\/minecraft\/textures\/(?:block|item)\//.test(d.outputPath) &&
+        !expected114.includes(d.outputPath)
+    );
+    expect(wrong114).toEqual([]);
+
+    // 1.14.0 -> 1.13.0 (both share pack_format 4)
+    const down = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 4, description: '1.14 pack' } })),
+          'assets/minecraft/textures/block/smooth_stone_slab_side.png': tex,
+          'assets/minecraft/textures/block/smooth_stone.png': tex,
+          'assets/minecraft/textures/item/oak_sign.png': tex,
+          'assets/minecraft/textures/item/red_dye.png': tex,
+          'assets/minecraft/textures/item/yellow_dye.png': tex,
+          'assets/minecraft/textures/item/green_dye.png': tex,
+        })
+      ),
+      '114-to-113.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '1.14.0',
+        javaVersionId: '1.13.0',
+      }
+    );
+    const downOut = unzipSync(down.buffer);
+    const expected113 = [
+      'assets/minecraft/textures/block/stone_slab_side.png',
+      'assets/minecraft/textures/block/stone_slab_top.png',
+      'assets/minecraft/textures/item/sign.png',
+      'assets/minecraft/textures/item/rose_red.png',
+      'assets/minecraft/textures/item/dandelion_yellow.png',
+      'assets/minecraft/textures/item/cactus_green.png',
+    ];
+    for (const p of expected113) {
+      expect(downOut[p]).toBeDefined();
+    }
+    const wrong113 = down.report.details.filter(
+      (d) =>
+        d.status === 'converted' &&
+        d.outputPath &&
+        /^assets\/minecraft\/textures\/(?:block|item)\//.test(d.outputPath) &&
+        !expected113.includes(d.outputPath)
+    );
+    expect(wrong113).toEqual([]);
+  });
 });

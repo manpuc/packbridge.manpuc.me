@@ -467,18 +467,24 @@ export function normalizeLegacyPath(path: string, packFormat: number, targetVers
       if ((name === 'grass_path_side' || name === 'grass_path_top') && packFormat >= 4 && packFormat < 7) {
         return `${prefix}${name}${suffix}`;
       }
-      if (is113 && (name === 'stone_slab_side' || name === 'stone_slab_top')) {
-        return `${prefix}${name}${suffix}`;
+      if (is113) {
+        if (name === 'stone_slab_side' || name === 'stone_slab_top') return `${prefix}${name}${suffix}`;
+        if (name === 'smooth_stone_slab_side') return `${prefix}stone_slab_side${suffix}`;
+        if (name === 'smooth_stone') return `${prefix}stone_slab_top${suffix}`;
       }
       if (blockRenames[name]) {
         return `${prefix}${blockRenames[name]}${suffix}`;
       }
     } else if (prefix.includes('/item/')) {
       if (is113) {
-        if (name === 'dye_powder_red') return `${prefix}rose_red${suffix}`;
-        if (name === 'dye_powder_yellow') return `${prefix}dandelion_yellow${suffix}`;
-        if (name === 'dye_powder_green') return `${prefix}cactus_green${suffix}`;
-        if (name === 'sign') return `${prefix}sign${suffix}`;
+        if (name === 'dye_powder_red' || name === 'red_dye') return `${prefix}rose_red${suffix}`;
+        if (name === 'dye_powder_yellow' || name === 'yellow_dye') return `${prefix}dandelion_yellow${suffix}`;
+        if (name === 'dye_powder_green' || name === 'green_dye') return `${prefix}cactus_green${suffix}`;
+        if (name === 'sign' || name === 'oak_sign') return `${prefix}sign${suffix}`;
+      } else {
+        if (name === 'rose_red') return `${prefix}red_dye${suffix}`;
+        if (name === 'dandelion_yellow') return `${prefix}yellow_dye${suffix}`;
+        if (name === 'cactus_green') return `${prefix}green_dye${suffix}`;
       }
       if (itemRenames[name]) {
         return `${prefix}${itemRenames[name]}${suffix}`;

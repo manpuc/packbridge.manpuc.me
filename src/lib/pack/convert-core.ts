@@ -331,7 +331,7 @@ export async function convertBuffer(
   const formatTargetJavaPath = (jPath: string): string => {
     const formatted = targetJavaVersion.packFormat <= 3
       ? downgradeLegacyPath(jPath, targetJavaVersion.packFormat)
-      : normalizeLegacyPath(jPath, targetJavaVersion.packFormat);
+      : normalizeLegacyPath(jPath, targetJavaVersion.packFormat, targetJavaVersion.id);
     if (targetJavaVersion.packFormat >= 4 && formatted.startsWith('assets/')) {
       return formatted.toLowerCase();
     }
