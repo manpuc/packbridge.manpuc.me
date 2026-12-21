@@ -34,7 +34,7 @@ import {
   expandBedrockFlipbookEntry,
   type FlipbookEntry,
 } from './processors/animation';
-import { JAVA_VERSIONS, BEDROCK_VERSIONS, extractPackFormat, extractMinPackFormat } from './versions';
+import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPackFormat, extractMinPackFormat } from './versions';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
 import { generateUUID, generateManifestContent, generateMcmetaContent, parseJsonc } from './metadata';
 import {
@@ -50,6 +50,7 @@ import {
   getJavaModernSpriteSheetTarget,
   getBedrockGuiSheetTarget,
   migrateJavaGuiContainerPath,
+  migrateJavaGuiSpritePath,
   type BedrockSemver,
   type CropBox
 } from './processors/gui';
@@ -137,7 +138,10 @@ export async function convertBuffer(
   }
 
   const targetJavaVersion = JAVA_VERSIONS.find(v => v.id === options.javaVersionId) || JAVA_VERSIONS[0];
-  const targetBedrockVersion = BEDROCK_VERSIONS.find(v => v.id === options.bedrockVersionId) || BEDROCK_VERSIONS[0];
+  const targetBedrockVersion =
+    BEDROCK_VERSIONS.find(v => v.id === options.bedrockVersionId) ||
+    BEDROCK_VERSIONS.find(v => v.id === DEFAULT_BEDROCK_VERSION_ID) ||
+    BEDROCK_VERSIONS[0];
 
   // Load mappings
   await loadMappings(targetJavaVersion.id, targetBedrockVersion.id, direction);
@@ -1210,13 +1214,42 @@ export async function convertBuffer(
         continue;
       }
 
+      if (
+        direction === 'java-to-bedrock' &&
+        relativePath === 'assets/minecraft/textures/entity/zombie/frostbite_outer_layer.png'
+      ) {
+        const detail: ConversionResult = {
+          filename: path,
+          status: 'skipped',
+          warning: true,
+          reason: 'No Bedrock counterpart for Frostbite outer layer texture',
+        };
+        report.skippedCount++;
+        report.details.push(detail);
+        zeroConversionEvidence.set(detail, 'UNSUPPORTED_TARGET');
+        continue;
+      }
+
       if (!targetPath) {
         if (direction === 'java-to-java') {
+          const migratedGuiSprite = migrateJavaGuiSpritePath(relativePath, targetJavaVersion.packFormat);
+          if (migratedGuiSprite === null) {
+            const detail: ConversionResult = {
+              filename: path,
+              status: 'skipped',
+              warning: true,
+              reason: 'GUI sprite removed in target Java version (26.4+)',
+            };
+            report.skippedCount++;
+            report.details.push(detail);
+            zeroConversionEvidence.set(detail, 'UNSUPPORTED_TARGET');
+            continue;
+          }
           // Perform version migration between Java versions
           targetPath = migrateJavaContainerSlotPath(
             migrateJavaSkyPath(
               migrateJavaGuiContainerPath(
-                migrateJavaPath(relativePath, sourcePackFormat, targetJavaVersion.packFormat),
+                migrateJavaPath(migratedGuiSprite, sourcePackFormat, targetJavaVersion.packFormat),
                 targetJavaVersion.packFormat,
                 targetJavaVersion.id
               ),

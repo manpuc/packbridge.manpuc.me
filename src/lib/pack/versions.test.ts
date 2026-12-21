@@ -1,12 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_BEDROCK_VERSION_ID,
+  DEFAULT_JAVA_VERSION_ID,
   extractMinPackFormat,
   extractPackFormat,
   getBedrockVersionByEngineVersion,
   getJavaVersionByPackFormat,
+  resolveTargetVersionAfterDetect,
 } from './versions';
 
 describe('version detection helpers', () => {
+  it('defaults Bedrock to 1.26.70 while keeping 1.26.71 detectable', () => {
+    expect(DEFAULT_JAVA_VERSION_ID).toBe('26.4.0');
+    expect(DEFAULT_BEDROCK_VERSION_ID).toBe('1.26.70');
+    expect(getBedrockVersionByEngineVersion([1, 26, 70])).toBe('1.26.70');
+    expect(getBedrockVersionByEngineVersion([1, 26, 71])).toBe('1.26.71');
+  });
+
+  it('preserves manual target version selection for same-edition conversions', () => {
+    expect(resolveTargetVersionAfterDetect('java-to-java', 'java', '26.3.0', '1.21.4', true)).toBe('1.21.4');
+    expect(resolveTargetVersionAfterDetect('java-to-java', 'java', '26.3.0', '1.21.4', false)).toBe(DEFAULT_JAVA_VERSION_ID);
+    expect(resolveTargetVersionAfterDetect('bedrock-to-bedrock', 'bedrock', '1.26.60', '1.21.50', true)).toBe('1.21.50');
+    expect(resolveTargetVersionAfterDetect('bedrock-to-bedrock', 'bedrock', '1.26.60', '1.21.50', false)).toBe(DEFAULT_BEDROCK_VERSION_ID);
+    expect(resolveTargetVersionAfterDetect('java-to-bedrock', 'java', '26.3.0', '26.4.0', true)).toBe('26.3.0');
+    expect(resolveTargetVersionAfterDetect('bedrock-to-java', 'bedrock', '1.26.60', '1.26.70', true)).toBe('1.26.60');
+  });
+
   it('getJavaVersionByPackFormat resolves exact, intermediate, above-max, and below-min formats', () => {
     expect(getJavaVersionByPackFormat(1)).toBe('1.8.0');
     expect(getJavaVersionByPackFormat(46)).toBe('1.21.4');

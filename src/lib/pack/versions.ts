@@ -65,6 +65,31 @@ export const BEDROCK_VERSIONS: BedrockVersion[] = [
   { id: '1.12.0', name: '1.12.0', minEngineVersion: [1, 12, 0] },
 ];
 
+export const DEFAULT_JAVA_VERSION_ID = '26.4.0';
+export const DEFAULT_BEDROCK_VERSION_ID = '1.26.70';
+
+export function resolveTargetVersionAfterDetect(
+  direction: ConversionDirection,
+  sourceEdition: 'java' | 'bedrock',
+  detectedVersionId: string,
+  currentTargetVersionId: string,
+  isManuallySelected: boolean
+): string {
+  if (direction === 'java-to-bedrock' && sourceEdition === 'java') {
+    return detectedVersionId;
+  }
+  if (direction === 'bedrock-to-java' && sourceEdition === 'bedrock') {
+    return detectedVersionId;
+  }
+  if (direction === 'java-to-java' && sourceEdition === 'java') {
+    return isManuallySelected ? currentTargetVersionId : DEFAULT_JAVA_VERSION_ID;
+  }
+  if (direction === 'bedrock-to-bedrock' && sourceEdition === 'bedrock') {
+    return isManuallySelected ? currentTargetVersionId : DEFAULT_BEDROCK_VERSION_ID;
+  }
+  return currentTargetVersionId;
+}
+
 export function getJavaVersionByPackFormat(format: number): string | null {
   // JAVA_VERSIONS は降順（新しい順）に並んでいるため、
   // 指定された format 以下の最初のフォーマットを見つける

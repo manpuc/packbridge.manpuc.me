@@ -210,6 +210,20 @@ const BEDROCK_ARRAY_TERRAIN_TILES: Record<string, string[]> = {
   sculk_catalyst_top: ['textures/blocks/sculk_catalyst_top', 'textures/blocks/sculk_catalyst_top_bloom'],
   sculk_shrieker_inner_top: ['textures/blocks/sculk_shrieker_inner_top', 'textures/blocks/sculk_shrieker_can_summon_inner_top'],
   firefly_bush: ['textures/blocks/firefly_bush', 'textures/blocks/firefly_bush_firefly'],
+  brittle_ice: [
+    'textures/blocks/brittle_ice_0',
+    'textures/blocks/brittle_ice_1',
+    'textures/blocks/brittle_ice_2',
+    'textures/blocks/brittle_ice_3',
+  ],
+};
+
+const BEDROCK_TERRAIN_KEY_ALIASES: Record<string, string> = {
+  brittle_ice_0: 'brittle_ice',
+  brittle_ice_1: 'brittle_ice',
+  brittle_ice_2: 'brittle_ice',
+  brittle_ice_3: 'brittle_ice',
+  polished_calcite_slab_side: 'polished_calcite_side',
 };
 
 const BEDROCK_QUAD_TERRAIN_TILES = new Set(['flowing_water_grey', 'flowing_water', 'flowing_lava']);
@@ -257,7 +271,10 @@ export function generateTerrainTexture(convertedBlocks: Set<string>): string {
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
     if (bedrockPath && bedrockPath.startsWith('textures/blocks/')) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, ''); // Bedrock paths skip extension
-      const shortName = getBedrockAtlasTile(texturePath);
+      const rawShortName = getBedrockAtlasTile(texturePath);
+      const shortName = Object.hasOwn(BEDROCK_TERRAIN_KEY_ALIASES, rawShortName)
+        ? BEDROCK_TERRAIN_KEY_ALIASES[rawShortName]
+        : rawShortName;
       if (!shortName || isUnsafeObjectKey(shortName)) continue;
 
       if (Object.hasOwn(BEDROCK_ARRAY_TERRAIN_TILES, shortName)) {
