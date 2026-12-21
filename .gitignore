@@ -45,3 +45,6 @@ map.html
 # Python
 *.py
 __pycache__/
+# PDD Kit / LemmaScript (local toolchain and build output)
+.pdd-kit/
+.lake/
