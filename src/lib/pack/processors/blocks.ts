@@ -218,14 +218,6 @@ const BEDROCK_ARRAY_TERRAIN_TILES: Record<string, string[]> = {
   ],
 };
 
-const BEDROCK_TERRAIN_KEY_ALIASES: Record<string, string> = {
-  brittle_ice_0: 'brittle_ice',
-  brittle_ice_1: 'brittle_ice',
-  brittle_ice_2: 'brittle_ice',
-  brittle_ice_3: 'brittle_ice',
-  polished_calcite_slab_side: 'polished_calcite_side',
-};
-
 const BEDROCK_QUAD_TERRAIN_TILES = new Set(['flowing_water_grey', 'flowing_water', 'flowing_lava']);
 
 /**
@@ -271,10 +263,7 @@ export function generateTerrainTexture(convertedBlocks: Set<string>): string {
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
     if (bedrockPath && bedrockPath.startsWith('textures/blocks/')) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, ''); // Bedrock paths skip extension
-      const rawShortName = getBedrockAtlasTile(texturePath);
-      const shortName = Object.hasOwn(BEDROCK_TERRAIN_KEY_ALIASES, rawShortName)
-        ? BEDROCK_TERRAIN_KEY_ALIASES[rawShortName]
-        : rawShortName;
+      const shortName = getBedrockAtlasTile(texturePath);
       if (!shortName || isUnsafeObjectKey(shortName)) continue;
 
       if (Object.hasOwn(BEDROCK_ARRAY_TERRAIN_TILES, shortName)) {

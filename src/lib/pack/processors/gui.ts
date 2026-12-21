@@ -58,6 +58,7 @@ const JAVA_264_GUI_SPRITE_RENAMES: Array<{ oldPath: string; newPath: string }> =
   { oldPath: 'assets/minecraft/textures/gui/sprites/friends/button.png', newPath: 'assets/minecraft/textures/gui/sprites/friends/tab.png' },
   { oldPath: 'assets/minecraft/textures/gui/sprites/friends/button_highlighted.png', newPath: 'assets/minecraft/textures/gui/sprites/friends/tab_highlighted.png' },
   { oldPath: 'assets/minecraft/textures/gui/sprites/friends/loading.png', newPath: 'assets/minecraft/textures/gui/sprites/widget/loading.png' },
+  { oldPath: 'assets/minecraft/textures/gui/sprites/pause_menu/social_interactions.png', newPath: 'assets/minecraft/textures/gui/sprites/pause_menu/feedback.png' },
 ];
 const JAVA_264_REMOVED_GUI_SPRITES = new Set<string>([
   'assets/minecraft/textures/gui/sprites/friends/button_disabled.png',
@@ -65,6 +66,19 @@ const JAVA_264_REMOVED_GUI_SPRITES = new Set<string>([
   'assets/minecraft/textures/gui/sprites/pause_menu/player_reporting.png',
   'assets/minecraft/textures/gui/sprites/toast/social_interactions.png',
 ]);
+
+/**
+ * Returns true when `path` is the non-target-version side of a Java 26.3 <-> 26.4
+ * GUI sprite rename (e.g. `friends/button.png` when targeting 26.4+, or
+ * `friends/tab.png` when targeting 26.3-). Also checks `.png.mcmeta` companions.
+ */
+export function isJavaGuiSpriteRenameSource(path: string, targetPackFormat: number): boolean {
+  const basePath = path.endsWith('.mcmeta') ? path.slice(0, -7) : path;
+  if (targetPackFormat >= JAVA_264_PACK_FORMAT) {
+    return JAVA_264_GUI_SPRITE_RENAMES.some((r) => r.oldPath === basePath);
+  }
+  return JAVA_264_GUI_SPRITE_RENAMES.some((r) => r.newPath === basePath);
+}
 
 /**
  * Migrates Java 26.3 <-> 26.4 GUI sprite paths.

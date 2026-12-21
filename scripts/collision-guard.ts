@@ -12,7 +12,7 @@
 //
 // Action codes:
 //   0 = WRITE_NEW        (output path not yet written)
-//   1 = SKIP_COLLISION   (keep existing output; report current entry as skipped+warning)
+//   1 = SKIP_COLLISION   (keep existing output; skipped+warning on regular collision, skipped without warning on early fallback skip)
 //   2 = REPLACE_EXISTING (overwrite existing output; demote previous detail to skipped+warning)
 
 //@ requires true

@@ -28,6 +28,10 @@ const BEDROCK_FLIPBOOK_INDICES: Record<string, { indices: number[]; includeVaria
   'textures/blocks/sculk_shrieker_inner_top': { indices: [0], includeVariant: true },
   'textures/blocks/sculk_shrieker_can_summon_inner_top': { indices: [1], includeVariant: true },
   'textures/blocks/firefly_bush_firefly': { indices: [1], includeVariant: false },
+  'textures/blocks/brittle_ice_0': { indices: [0], includeVariant: true },
+  'textures/blocks/brittle_ice_1': { indices: [1], includeVariant: true },
+  'textures/blocks/brittle_ice_2': { indices: [2], includeVariant: true },
+  'textures/blocks/brittle_ice_3': { indices: [3], includeVariant: true },
 };
 
 function gcd(a: number, b: number): number {
@@ -91,6 +95,11 @@ export const BEDROCK_FLIPBOOK_ATLAS_TILES: Record<string, string> = {
   'textures/blocks/leaves_acacia': 'acacia_leaves',
   'textures/blocks/leaves_big_oak': 'big_oak_leaves',
   'textures/blocks/azalea_leaves_flowers': 'azalea_leaves_flowered',
+  'textures/blocks/brittle_ice_0': 'brittle_ice',
+  'textures/blocks/brittle_ice_1': 'brittle_ice',
+  'textures/blocks/brittle_ice_2': 'brittle_ice',
+  'textures/blocks/brittle_ice_3': 'brittle_ice',
+  'textures/blocks/polished_calcite_slab_side': 'polished_calcite_side',
 };
 
 export function getBedrockAtlasTile(texturePathNoExt: string): string {

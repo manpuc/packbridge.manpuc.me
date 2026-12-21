@@ -51,9 +51,11 @@ import {
   getBedrockGuiSheetTarget,
   migrateJavaGuiContainerPath,
   migrateJavaGuiSpritePath,
+  isJavaGuiSpriteRenameSource,
   type BedrockSemver,
   type CropBox
 } from './processors/gui';
+import { decideCollisionAction } from '../../../scripts/collision-guard';
 import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
@@ -697,6 +699,22 @@ export async function convertBuffer(
   let sourcePackMcmetaPath: string | null = null;
   let sourceManifestPath: string | null = null;
 
+  const preferredGuiSpriteBases = new Set<string>();
+  if (direction === 'java-to-java') {
+    for (const p of filePaths) {
+      if (!p.startsWith(packRoot)) continue;
+      const rel = p.substring(packRoot.length);
+      if (
+        rel.startsWith('assets/minecraft/textures/gui/sprites/') &&
+        rel.endsWith('.png') &&
+        migrateJavaGuiSpritePath(rel, targetJavaVersion.packFormat) !== null &&
+        !isJavaGuiSpriteRenameSource(rel, targetJavaVersion.packFormat)
+      ) {
+        preferredGuiSpriteBases.add(rel);
+      }
+    }
+  }
+
   let processedCount = 0;
   let lastProgressTime = performance.now();
 
@@ -1291,6 +1309,22 @@ export async function convertBuffer(
             zeroConversionEvidence.set(detail, 'UNSUPPORTED_TARGET');
             continue;
           }
+          const isGuiSpriteMcmeta = migratedGuiSprite.endsWith('.mcmeta');
+          const migratedGuiBase = isGuiSpriteMcmeta ? migratedGuiSprite.slice(0, -7) : migratedGuiSprite;
+          if (
+            isJavaGuiSpriteRenameSource(relativePath, targetJavaVersion.packFormat) &&
+            preferredGuiSpriteBases.has(migratedGuiBase)
+          ) {
+            report.skippedCount++;
+            report.details.push({
+              filename: path,
+              status: 'skipped',
+              warning: true,
+              reason: `Output path collision with ${migratedGuiBase}${isGuiSpriteMcmeta ? '.mcmeta' : ''} (kept target-version name)`,
+              outputPath: formatTargetJavaPath(migratedGuiSprite),
+            });
+            continue;
+          }
           // Perform version migration between Java versions
           targetPath = migrateJavaContainerSlotPath(
             migrateJavaSkyPath(
@@ -1865,10 +1899,19 @@ export async function convertBuffer(
 
         const isTgaSource = relativePath.toLowerCase().endsWith('.tga');
         const alreadyWritten = Boolean(targetFiles[targetPath]);
-        const replacedFallback = !isLowPriorityFallback && lowPriorityFallbackTargets.has(targetPath);
-        const replacingTga = direction === 'bedrock-to-java' && !isTgaSource && tgaWrittenTargets.has(targetPath);
+        const targetIsFallback = lowPriorityFallbackTargets.has(targetPath);
+        const targetIsTga = tgaWrittenTargets.has(targetPath);
+        const collisionAction = decideCollisionAction(
+          alreadyWritten,
+          isLowPriorityFallback,
+          targetIsFallback,
+          direction === 'bedrock-to-java',
+          isTgaSource,
+          targetIsTga
+        );
+        const replacedFallback = collisionAction === 2 && targetIsFallback;
 
-        if (alreadyWritten && !replacedFallback && !replacingTga) {
+        if (collisionAction === 1) {
           const winnerPath = targetFileWinners.get(targetPath) ?? targetPath;
           report.skippedCount++;
           report.details.push({
@@ -1881,7 +1924,7 @@ export async function convertBuffer(
           continue;
         }
 
-        if (alreadyWritten && (replacedFallback || replacingTga)) {
+        if (collisionAction === 2) {
           demoteReplacedDetail(targetPath, path);
         }
 
