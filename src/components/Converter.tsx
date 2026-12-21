@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Upload } from 'lucide-react';
-import { convertPackWithWorker, WorkerLoadError, type WorkerConversionError } from '@/lib/pack/worker-client';
+import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
@@ -19,10 +19,16 @@ import {
   incrementLocalConversionCount,
   getUsageTier,
   categorizeError,
-  sanitizeErrorMessage,
+  getConversionErrorMessageForAnalytics,
   analyzeReportSafety,
   getZeroConversionReasonForAnalytics,
   getZeroConversionMetricsForAnalytics,
+  getWorkerAttemptForAnalytics,
+  getWorkerCrashReasonForAnalytics,
+  getWorkerErrorFileForAnalytics,
+  getWorkerFileForAnalytics,
+  getWorkerRecoveryForAnalytics,
+  getWorkerRetryForAnalytics,
   getExtClass
 } from '@/lib/analytics';
 import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipPreviewMetadata, type ZipPreviewLimitError } from '@/lib/pack/security';
@@ -445,18 +451,27 @@ export default function Converter({
 
     // 匿名利用回数の取得（成功時にのみインクリメント、UUID不保持）
     const prevCount = getLocalConversionCount();
+    const workerFile = getWorkerFileForAnalytics(WORKER_FILE) ?? 'unknown';
+    const sameEditionSourceVersions = {
+      source_java_version: direction === 'java-to-java' && isAutoDetected ? sourceJavaVersion : undefined,
+      source_bedrock_version: direction === 'bedrock-to-bedrock' && isAutoDetected ? sourceBedrockVersion : undefined,
+    };
 
     trackEvent('conversion_start', {
       direction,
       java_version: selectedJavaVersion,
       bedrock_version: selectedBedrockVersion,
+      ...sameEditionSourceVersions,
       detection: isAutoDetected ? 'auto_detected' : 'manual_changed',
       opt_gui: enableGuiConversion,
       opt_audio_reencode: enableAudioReencode,
       user_type: prevCount === 0 ? 'first_time' : 'repeat',
       usage_tier: getUsageTier(prevCount + 1),
       ui_lang: initialLang,
+      worker_file: workerFile,
     });
+
+    let lastWorkerAttempt: WorkerAttempt | undefined;
 
     try {
       const options: ConversionOptions = {
@@ -478,8 +493,35 @@ export default function Converter({
         (processed, total) => {
           setProgress({ processed, total });
         },
-        preloadedBuffer
+        preloadedBuffer,
+        (recovery) => {
+          lastWorkerAttempt = getWorkerAttemptForAnalytics(recovery.worker_attempt) ?? 2;
+          trackEvent('worker_retry_recovered', {
+            direction,
+            java_version: selectedJavaVersion,
+            bedrock_version: selectedBedrockVersion,
+            ...sameEditionSourceVersions,
+            worker_recovery: getWorkerRecoveryForAnalytics(recovery.worker_recovery) ?? 'WORKER_RETRY_RECOVERED',
+            worker_file: getWorkerFileForAnalytics(recovery.worker_file) ?? workerFile,
+            worker_attempt: 2,
+          });
+        },
+        (retry) => {
+          lastWorkerAttempt = getWorkerAttemptForAnalytics(retry.worker_attempt) ?? 2;
+          trackEvent('worker_retry_started', {
+            direction,
+            java_version: selectedJavaVersion,
+            bedrock_version: selectedBedrockVersion,
+            ...sameEditionSourceVersions,
+            worker_retry: getWorkerRetryForAnalytics(retry.worker_retry) ?? 'WORKER_RETRY_STARTED',
+            worker_file: getWorkerFileForAnalytics(retry.worker_file) ?? workerFile,
+            worker_attempt: 2,
+          });
+        }
       );
+
+      const completedWorkerAttempt = getWorkerAttemptForAnalytics(result.workerAttempt) ?? lastWorkerAttempt ?? 1;
+      lastWorkerAttempt = completedWorkerAttempt;
 
       // Zero-converted guard: if no files were converted, prevent producing an empty pack
       if (result.report.convertedCount === 0) {
@@ -492,12 +534,15 @@ export default function Converter({
           direction,
           java_version: selectedJavaVersion,
           bedrock_version: selectedBedrockVersion,
+          ...sameEditionSourceVersions,
           error_category: 'ZERO_CONVERTED',
           error_message: 'ZERO_CONVERTED',
           zero_converted_reason: getZeroConversionReasonForAnalytics(result.report.zeroConversionReason),
           ...getZeroConversionMetricsForAnalytics(result.report),
           opt_audio_reencode: enableAudioReencode,
           size_tier: getSizeTier(file.size),
+          worker_file: getWorkerFileForAnalytics(result.workerFile) ?? workerFile,
+          worker_attempt: completedWorkerAttempt,
         });
         return;
       }
@@ -520,12 +565,17 @@ export default function Converter({
       const safety = analyzeReportSafety(result.report);
       trackEvent('conversion_success', {
         direction,
+        java_version: selectedJavaVersion,
+        bedrock_version: selectedBedrockVersion,
+        ...sameEditionSourceVersions,
         duration_tier: getDurationTier(Date.now() - startTime),
         file_count_tier: getFileCountTier(result.report.totalFiles),
         has_audio: safety.hasAudio,
         has_animations: safety.hasAnimations,
         opt_audio_reencode: enableAudioReencode,
         skip_reason_top: safety.skipReasonTop,
+        worker_file: getWorkerFileForAnalytics(result.workerFile) ?? workerFile,
+        worker_attempt: completedWorkerAttempt,
       });
     } catch (err) {
       console.error(err);
@@ -539,20 +589,29 @@ export default function Converter({
         saveContext(`[fatal] ${err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err)}`);
       }
 
-      const workerDiag = err instanceof Error ? (err as WorkerConversionError).workerDiagnostics : undefined;
+      const workerErr = err instanceof Error ? (err as WorkerConversionError) : undefined;
+      const workerDiag = workerErr?.workerDiagnostics;
+      const errorCategory = categorizeError(err);
+      const workerAttempt =
+        getWorkerAttemptForAnalytics(workerDiag?.worker_attempt) ??
+        getWorkerAttemptForAnalytics(workerErr?.workerAttempt) ??
+        lastWorkerAttempt;
 
       trackEvent('conversion_failed', {
         direction,
         java_version: selectedJavaVersion,
         bedrock_version: selectedBedrockVersion,
-        error_category: categorizeError(err),
-        error_message: sanitizeErrorMessage(err, file.name),
+        ...sameEditionSourceVersions,
+        error_category: errorCategory,
+        error_message: getConversionErrorMessageForAnalytics(err, file.name),
         opt_audio_reencode: enableAudioReencode,
         size_tier: getSizeTier(file.size),
+        worker_crash_reason: getWorkerCrashReasonForAnalytics(workerDiag?.worker_crash_reason),
         worker_event_kind: workerDiag?.worker_event_kind,
-        worker_file: workerDiag?.worker_file,
-        worker_error_file: workerDiag?.worker_error_file,
+        worker_file: getWorkerFileForAnalytics(workerDiag?.worker_file) ?? workerFile,
+        worker_error_file: getWorkerErrorFileForAnalytics(workerDiag?.worker_error_file),
         worker_phase: workerDiag?.worker_phase,
+        worker_attempt: workerAttempt,
       });
     } finally {
       setIsProcessing(false);
