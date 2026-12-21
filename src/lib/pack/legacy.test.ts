@@ -160,4 +160,38 @@ describe('legacy path migration', () => {
       'assets/minecraft/textures/items/sign.png'
     );
   });
+
+  it('distinguishes Java 1.13 from 1.14 using targetVersionId when pack_format is 4', () => {
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/stone_slab_side.png', 4, '1.13.2')).toBe(
+      'assets/minecraft/textures/block/stone_slab_side.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/stone_slab_top.png', 4, '1.13.2')).toBe(
+      'assets/minecraft/textures/block/stone_slab_top.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/sign.png', 4, '1.13.2')).toBe(
+      'assets/minecraft/textures/item/sign.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_red.png', 4, '1.13.2')).toBe(
+      'assets/minecraft/textures/item/rose_red.png'
+    );
+
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/stone_slab_side.png', 4, '1.14.4')).toBe(
+      'assets/minecraft/textures/block/smooth_stone_slab_side.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/stone_slab_top.png', 4, '1.14.4')).toBe(
+      'assets/minecraft/textures/block/smooth_stone.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/sign.png', 4, '1.14.4')).toBe(
+      'assets/minecraft/textures/item/oak_sign.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_red.png', 4, '1.14.4')).toBe(
+      'assets/minecraft/textures/item/red_dye.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_yellow.png', 4, '1.14.4')).toBe(
+      'assets/minecraft/textures/item/yellow_dye.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/dye_powder_green.png', 4, '1.14.4')).toBe(
+      'assets/minecraft/textures/item/green_dye.png'
+    );
+  });
 });

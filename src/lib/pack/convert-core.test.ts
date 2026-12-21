@@ -3489,4 +3489,194 @@ describe('convertBuffer', () => {
     expect(audioOnly.report.zeroConversionReason).toBeUndefined();
     expect(unzipSync(audioOnly.buffer)['sounds/custom/ping.ogg']).toBeDefined();
   });
+
+  it('preserves all 96 clock/compass frames across Java 1.12.2 -> 1.13.2, 1.21.4, and 26.3.0', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(100));
+    const entries: Record<string, Uint8Array> = {
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 3, description: 'Dials' } })),
+    };
+    for (let i = 0; i < 64; i++) {
+      entries[`assets/minecraft/textures/items/clock_${String(i).padStart(2, '0')}.png`] = tex;
+    }
+    for (let i = 0; i < 32; i++) {
+      entries[`assets/minecraft/textures/items/compass_${String(i).padStart(2, '0')}.png`] = tex;
+    }
+    const zip = toArrayBuffer(zipSync(entries));
+
+    for (const targetId of ['1.13.0', '1.21.4', '26.3.0']) {
+      const res = await convertBuffer(zip, `dials-${targetId}.zip`, {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '1.12.2',
+        javaVersionId: targetId,
+      });
+      const out = unzipSync(res.buffer);
+      const outDialCount = Object.keys(out).filter((k) =>
+        /^assets\/minecraft\/textures\/item\/(?:clock|compass)_\d{2}\.png$/.test(k)
+      ).length;
+      expect(outDialCount).toBe(96);
+    }
+  });
+
+  it('converts Java 1.12.2 -> 1.13.0 and 1.14.0 with distinct stone_slab, sign, and dye names', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(110));
+    const zip = toArrayBuffer(
+      zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 3, description: '1.13 vs 1.14' } })),
+        'assets/minecraft/textures/blocks/stone_slab_side.png': tex,
+        'assets/minecraft/textures/blocks/stone_slab_top.png': tex,
+        'assets/minecraft/textures/items/sign.png': tex,
+        'assets/minecraft/textures/items/dye_powder_red.png': tex,
+        'assets/minecraft/textures/items/dye_powder_yellow.png': tex,
+        'assets/minecraft/textures/items/dye_powder_green.png': tex,
+      })
+    );
+
+    const out113 = unzipSync(
+      (
+        await convertBuffer(zip, 'to-113.zip', {
+          ...baseOptions,
+          direction: 'java-to-java',
+          sourceJavaVersionId: '1.12.2',
+          javaVersionId: '1.13.0',
+        })
+      ).buffer
+    );
+    expect(out113['assets/minecraft/textures/block/stone_slab_side.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/block/stone_slab_top.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/sign.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/rose_red.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/dandelion_yellow.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/cactus_green.png']).toBeDefined();
+
+    const out114 = unzipSync(
+      (
+        await convertBuffer(zip, 'to-114.zip', {
+          ...baseOptions,
+          direction: 'java-to-java',
+          sourceJavaVersionId: '1.12.2',
+          javaVersionId: '1.14.0',
+        })
+      ).buffer
+    );
+    expect(out114['assets/minecraft/textures/block/smooth_stone_slab_side.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/block/smooth_stone.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/oak_sign.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/red_dye.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/yellow_dye.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/green_dye.png']).toBeDefined();
+  });
+
+  it('keeps non-root item/pack.png as a regular resource and treats same-edition icon/metadata-only packs as ZERO_CONVERTED', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(77));
+
+    // Java item/pack.png must NOT be diverted to pack_icon.png
+    const j2bRes = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Item Pack' } })),
+          'assets/minecraft/textures/item/pack.png': tex,
+        })
+      ),
+      'item-pack.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+    const j2bOut = unzipSync(j2bRes.buffer);
+    expect(j2bOut['pack_icon.png']).toBeUndefined();
+    expect(j2bOut['textures/items/pack.png']).toBeDefined();
+
+    // Bedrock items/pack.png must NOT be diverted to pack.png
+    const b2jRes = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'Item Pack', uuid: 'b', version: [1, 0, 0] } })),
+          'textures/items/pack.png': tex,
+        })
+      ),
+      'item-pack.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    const b2jOut = unzipSync(b2jRes.buffer);
+    expect(b2jOut['pack.png']).toBeUndefined();
+    expect(b2jOut['assets/minecraft/textures/item/pack.png']).toBeDefined();
+
+    // Same-edition Java icon + metadata only -> ZERO_CONVERTED
+    const j2jIconOnly = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'J2J Icon' } })),
+          'pack.png': tex,
+        })
+      ),
+      'j2j-icon.zip',
+      { ...baseOptions, direction: 'java-to-java', sourceJavaVersionId: '1.21.4', javaVersionId: '26.3.0' }
+    );
+    expect(j2jIconOnly.report.convertedCount).toBe(0);
+    expect(j2jIconOnly.report.zeroConversionReason).toBe('NO_CONVERTIBLE_ASSETS');
+
+    // Same-edition Bedrock icon + metadata only -> ZERO_CONVERTED
+    const b2bIconOnly = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'B2B Icon', uuid: 'c', version: [1, 0, 0] } })),
+          'pack_icon.png': tex,
+        })
+      ),
+      'b2b-icon.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-bedrock', sourceBedrockVersionId: '1.21.50', bedrockVersionId: '1.26.60' }
+    );
+    expect(b2bIconOnly.report.convertedCount).toBe(0);
+    expect(b2bIconOnly.report.zeroConversionReason).toBe('NO_CONVERTIBLE_ASSETS');
+  });
+
+  it('keeps only one converted detail and warns the replaced entry for TGA->PNG and GUI-slice replacements', async () => {
+    const tga = new Uint8Array(18 + 4 * 4 * 4);
+    tga[2] = 2; // uncompressed true-color
+    tga[12] = 4; // width
+    tga[14] = 4; // height
+    tga[16] = 32; // bpp
+    tga[17] = 0x20; // top-left origin
+    tga.fill(50, 18);
+    const png = encodeRgbaToPngSync(4, 4, new Uint8Array(4 * 4 * 4).fill(200));
+
+    // Bedrock TGA + PNG mapping to the same Java stone.png
+    const b2j = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'TGA PNG', uuid: 'd', version: [1, 0, 0] } })),
+          'textures/blocks/stone.TGA': tga,
+          'textures/blocks/stone.png': png,
+        })
+      ),
+      'tga-png.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    const stoneDetails = b2j.report.details.filter((d) => d.outputPath === 'assets/minecraft/textures/block/stone.png');
+    expect(stoneDetails.filter((d) => d.status === 'converted')).toHaveLength(1);
+    expect(stoneDetails.filter((d) => d.status === 'skipped' && d.warning)).toHaveLength(1);
+
+    // GUI sheet sliced fallback replaced by explicit textures/ui/heart.png
+    const iconsSheet = encodeRgbaToPngSync(256, 256, new Uint8Array(256 * 256 * 4).fill(180));
+    const explicitHeart = encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4).fill(255));
+    const b2b = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'GUI Replace', uuid: 'e', version: [1, 0, 0], min_engine_version: [1, 14, 0] } })),
+          'textures/gui/icons.png': iconsSheet,
+          'textures/ui/heart.png': explicitHeart,
+        })
+      ),
+      'gui-replace.mcpack',
+      {
+        ...baseOptions,
+        direction: 'bedrock-to-bedrock',
+        sourceBedrockVersionId: '1.14.0',
+        bedrockVersionId: '1.21.50',
+        enableGuiConversion: true,
+      }
+    );
+    const heartDetails = b2b.report.details.filter((d) => d.outputPath === 'textures/ui/heart.png');
+    expect(heartDetails.filter((d) => d.status === 'converted')).toHaveLength(1);
+    expect(heartDetails.filter((d) => d.status === 'skipped' && d.warning)).toHaveLength(1);
+  });
 });

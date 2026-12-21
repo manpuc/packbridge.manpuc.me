@@ -432,7 +432,14 @@ export const itemRenames: Record<string, string> = {
   "wooden_armorstand": "armor_stand"
 };
 
-export function normalizeLegacyPath(path: string, packFormat: number): string {
+function isJava113Target(packFormat: number, targetVersionId?: string): boolean {
+  if (typeof targetVersionId === 'string' && targetVersionId.length > 0) {
+    return /^1\.13(?:\.|$)/.test(targetVersionId.trim());
+  }
+  return packFormat === 4;
+}
+
+export function normalizeLegacyPath(path: string, packFormat: number, targetVersionId?: string): string {
   let normalized = path;
 
   // 1. Fix structural changes (blocks -> block, items -> item)
@@ -448,6 +455,7 @@ export function normalizeLegacyPath(path: string, packFormat: number): string {
     const prefix = match[1];
     const name = match[2];
     const suffix = match[3] || '';
+    const is113 = isJava113Target(packFormat, targetVersionId);
 
     if (prefix.includes('/block/')) {
       if ((name === 'tallgrass' || name === 'short_grass') && packFormat >= 4 && packFormat < 22) {
@@ -459,11 +467,14 @@ export function normalizeLegacyPath(path: string, packFormat: number): string {
       if ((name === 'grass_path_side' || name === 'grass_path_top') && packFormat >= 4 && packFormat < 7) {
         return `${prefix}${name}${suffix}`;
       }
+      if (is113 && (name === 'stone_slab_side' || name === 'stone_slab_top')) {
+        return `${prefix}${name}${suffix}`;
+      }
       if (blockRenames[name]) {
         return `${prefix}${blockRenames[name]}${suffix}`;
       }
     } else if (prefix.includes('/item/')) {
-      if (packFormat === 4) {
+      if (is113) {
         if (name === 'dye_powder_red') return `${prefix}rose_red${suffix}`;
         if (name === 'dye_powder_yellow') return `${prefix}dandelion_yellow${suffix}`;
         if (name === 'dye_powder_green') return `${prefix}cactus_green${suffix}`;
@@ -537,11 +548,12 @@ export function downgradeLegacyPath(path: string, targetPackFormat: number): str
 export function migrateJavaPath(
   path: string,
   sourcePackFormat: number,
-  targetPackFormat: number
+  targetPackFormat: number,
+  targetVersionId?: string
 ): string {
   // If moving from legacy (1.12-) to modern (1.13+)
   if (sourcePackFormat <= 3 && targetPackFormat >= 4) {
-    return normalizeLegacyPath(path, targetPackFormat);
+    return normalizeLegacyPath(path, targetPackFormat, targetVersionId);
   }
 
   // If moving from modern (1.13+) to legacy (1.12-)
