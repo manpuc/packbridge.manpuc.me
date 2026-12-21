@@ -734,8 +734,9 @@ export async function convertBuffer(
     }
 
     if (direction === 'java-to-bedrock') {
-      // Upgrade legacy Java source to modern layout so mappings can resolve
-      relativePath = normalizeLegacyPath(relativePath, sourcePackFormat);
+      // Upgrade legacy Java source to modern layout so Bedrock mappings can resolve.
+      // Never apply Java 1.13 reverse-renames on the Bedrock path (pack_format 4 is shared by 1.13 and 1.14).
+      relativePath = normalizeLegacyPath(relativePath, sourcePackFormat === 4 ? 5 : sourcePackFormat);
     }
 
     try {

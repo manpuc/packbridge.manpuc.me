@@ -3767,4 +3767,45 @@ describe('convertBuffer', () => {
     );
     expect(wrong113).toEqual([]);
   });
+
+  it('converts Java 1.14 dyes to Bedrock accurately for both explicit 1.14.0 and auto-detected pack_format 4', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(140));
+    const zip = toArrayBuffer(
+      zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 4, description: '1.14 dyes' } })),
+        'assets/minecraft/textures/item/red_dye.png': tex,
+        'assets/minecraft/textures/item/yellow_dye.png': tex,
+        'assets/minecraft/textures/item/green_dye.png': tex,
+      })
+    );
+
+    const cases: Array<{ label: string; sourceJavaVersionId?: string }> = [
+      { label: 'explicit', sourceJavaVersionId: '1.14.0' },
+      { label: 'auto' },
+    ];
+
+    for (const c of cases) {
+      const res = await convertBuffer(zip, `114-dyes-${c.label}.zip`, {
+        ...baseOptions,
+        direction: 'java-to-bedrock',
+        ...(c.sourceJavaVersionId ? { sourceJavaVersionId: c.sourceJavaVersionId } : {}),
+      });
+      const out = unzipSync(res.buffer);
+      expect(out['textures/items/dye_powder_red.png']).toBeDefined();
+      expect(out['textures/items/dye_powder_yellow.png']).toBeDefined();
+      expect(out['textures/items/dye_powder_green.png']).toBeDefined();
+      expect(out['textures/items/rose_red.png']).toBeUndefined();
+      expect(out['textures/items/dandelion_yellow.png']).toBeUndefined();
+      expect(out['textures/items/cactus_green.png']).toBeUndefined();
+
+      const itemTexture = JSON.parse(strFromU8(out['textures/item_texture.json']));
+      const serialized = JSON.stringify(itemTexture);
+      expect(serialized).toContain('textures/items/dye_powder_red');
+      expect(serialized).toContain('textures/items/dye_powder_yellow');
+      expect(serialized).toContain('textures/items/dye_powder_green');
+      expect(serialized).not.toContain('rose_red');
+      expect(serialized).not.toContain('dandelion_yellow');
+      expect(serialized).not.toContain('cactus_green');
+    }
+  });
 });
