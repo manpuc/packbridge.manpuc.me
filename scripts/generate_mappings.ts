@@ -333,27 +333,34 @@ function getLangCategory(k: string): string {
 }
 
 // Generate language and item mapping from PrismarineJS minecraft-data
-function getPrismarineLanguageMappings(javaVerId: string, bedrockVerId: string) {
+export function getPrismarineLanguageMappings(
+  javaVerId: string,
+  bedrockVerId: string,
+  loadMcData: (version: string) => any = minecraftData
+) {
   const jClean = javaVerId.split('.').slice(0, 3).join('.');
   const bClean = bedrockVerId.split('.').slice(0, 3).join('.');
-  const supported = (minecraftData as any).supportedVersions || {};
+  const supported = (loadMcData as any).supportedVersions || (minecraftData as any).supportedVersions || {};
   const pcList: string[] = Array.isArray(supported.pc) ? supported.pc : [];
   const bedrockList: string[] = Array.isArray(supported.bedrock) ? supported.bedrock : [];
 
   const resolvedJava = pcList.length > 0 ? resolveClosestMcDataVersion(jClean, pcList) : jClean;
   const resolvedBedrock = bedrockList.length > 0 ? resolveClosestMcDataVersion(bClean, bedrockList) : bClean;
   const cacheKey = `${resolvedJava}_${resolvedBedrock}`;
+  const useCache = loadMcData === minecraftData;
 
-  const cached = langCache.get(cacheKey);
-  if (cached) {
-    return cached;
+  if (useCache) {
+    const cached = langCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
   }
 
   const j2b: Record<string, string> = {};
   const b2j: Record<string, string> = {};
 
-  const javaData = minecraftData(resolvedJava) || minecraftData('1.21.4');
-  const bedData = minecraftData(`bedrock_${resolvedBedrock}`) || minecraftData('bedrock_1.21.0');
+  const javaData = loadMcData(resolvedJava);
+  const bedData = loadMcData(`bedrock_${resolvedBedrock}`);
 
   if (!javaData?.language || !bedData?.language) {
     throw new Error(
@@ -431,7 +438,9 @@ function getPrismarineLanguageMappings(javaVerId: string, bedrockVerId: string) 
   console.log(`  PrismarineJS matched ${Object.keys(j2b).length} language keys for Java ${resolvedJava} <-> Bedrock ${resolvedBedrock}`);
 
   const result = { java_to_bedrock: j2b, bedrock_to_java: b2j };
-  langCache.set(cacheKey, result);
+  if (useCache) {
+    langCache.set(cacheKey, result);
+  }
   return result;
 }
 
@@ -1070,8 +1079,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
     } else {
       // Parse versions from filename, e.g., "1.21.4_to_1.21.50.json"
       const parts = file.replace('.json', '').split('_to_');
-      const javaVer = parts[0] || '1.21.4';
-      const bedrockVer = parts[1] || '1.21.50';
+      const javaVer = parts[0];
+      const bedrockVer = parts[1];
 
       // Apply authoritative Mojang texture overrides
       if (!langOnly) {
@@ -1079,6 +1088,9 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
       }
 
       if (!texturesOnly) {
+        if (!javaVer || !bedrockVer) {
+          throw new Error(`Invalid mapping filename "${file}": expected <javaVer>_to_<bedrockVer>.json`);
+        }
         if (!langOnly && geyserSounds) {
           validateSoundMappings(
             geyserSounds,

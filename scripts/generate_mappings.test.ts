@@ -7,6 +7,7 @@ import {
   GEYSER_SOUNDS_URL,
   buildSoundMappings,
   fetchGeyserSounds,
+  getPrismarineLanguageMappings,
   parseGeyserSounds,
   updateMappings,
   validateLanguageMappings,
@@ -471,6 +472,64 @@ describe('generate_mappings sound support', () => {
         },
       })
     ).resolves.toBeUndefined();
+  });
+
+  it('does not fall back to another version when target Java or Bedrock language data is null', async () => {
+    const mockJavaNull = (version: string) => {
+      if (version === '1.21.4' || version === 'bedrock_1.21.0' || version.startsWith('bedrock_')) {
+        return { language: { 'block.minecraft.stone': 'Stone' } };
+      }
+      return null;
+    };
+    expect(() => getPrismarineLanguageMappings('1.18.2', '1.18.30', mockJavaNull)).toThrow(
+      /Missing required PrismarineJS language data.*Java 1\.18\.2/
+    );
+
+    const mockBedrockNull = (version: string) => {
+      if (version === '1.18.2' || version === 'bedrock_1.21.0') {
+        return { language: { 'block.minecraft.stone': 'Stone' } };
+      }
+      return null;
+    };
+    expect(() => getPrismarineLanguageMappings('1.18.2', '1.18.30', mockBedrockNull)).toThrow(
+      /Missing required PrismarineJS language data.*Bedrock 1\.18\.30/
+    );
+
+    const baseline = {
+      java_to_bedrock: {},
+      bedrock_to_java: {},
+      sounds_java_to_bedrock: { 'block.test_0.break': 'dig.test_0' },
+      sounds_bedrock_to_java: { 'dig.test_0': 'block.test_0.break' },
+      lang_java_to_bedrock: { 'block.minecraft.stone': 'tile.stone.name' },
+      lang_bedrock_to_java: { 'tile.stone.name': 'block.minecraft.stone' },
+    };
+    const { mappingsDir, baseMappingPath, allPaths } = await makeTempMappingsDir(
+      { '1.18.2_to_1.18.30.json': baseline },
+      baseline
+    );
+    const before = await snapshotFiles(allPaths);
+
+    await expect(
+      updateMappings({
+        mappingsDir,
+        baseMappingPath,
+        fetchFn: mockJsonResponse({ 'minecraft:block.test_0.break': 'dig.test_0' }),
+        getLangMappingsFn: (j, b) => getPrismarineLanguageMappings(j, b, mockJavaNull),
+      })
+    ).rejects.toThrow(/Missing required PrismarineJS language data.*Java 1\.18\.2/);
+    expect(await snapshotFiles(allPaths)).toEqual(before);
+
+    // Invalid filename without _to_ version pair also fails before writing any file
+    const badFileSetup = await makeTempMappingsDir({ 'invalid.json': baseline }, baseline);
+    const beforeBadFile = await snapshotFiles(badFileSetup.allPaths);
+    await expect(
+      updateMappings({
+        mappingsDir: badFileSetup.mappingsDir,
+        baseMappingPath: badFileSetup.baseMappingPath,
+        fetchFn: mockJsonResponse({ 'minecraft:block.test_0.break': 'dig.test_0' }),
+      })
+    ).rejects.toThrow(/Invalid mapping filename "invalid\.json"/);
+    expect(await snapshotFiles(badFileSetup.allPaths)).toEqual(beforeBadFile);
   });
 
   it('updates all files cleanly when upstream provides valid string and play_sound entries', async () => {
