@@ -23,6 +23,8 @@ import {
   analyzeReportSafety,
   getZeroConversionReasonForAnalytics,
   getZeroConversionMetricsForAnalytics,
+  getWorkerCrashReasonForAnalytics,
+  getWorkerRecoveryForAnalytics,
   getExtClass
 } from '@/lib/analytics';
 import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipPreviewMetadata, type ZipPreviewLimitError } from '@/lib/pack/security';
@@ -480,6 +482,7 @@ export default function Converter({
         },
         preloadedBuffer
       );
+      const workerRecovery = getWorkerRecoveryForAnalytics(result.workerRecovery);
 
       // Zero-converted guard: if no files were converted, prevent producing an empty pack
       if (result.report.convertedCount === 0) {
@@ -498,6 +501,8 @@ export default function Converter({
           ...getZeroConversionMetricsForAnalytics(result.report),
           opt_audio_reencode: enableAudioReencode,
           size_tier: getSizeTier(file.size),
+          worker_recovery: workerRecovery,
+          worker_file: workerRecovery ? result.workerFile : undefined,
         });
         return;
       }
@@ -520,12 +525,16 @@ export default function Converter({
       const safety = analyzeReportSafety(result.report);
       trackEvent('conversion_success', {
         direction,
+        java_version: selectedJavaVersion,
+        bedrock_version: selectedBedrockVersion,
         duration_tier: getDurationTier(Date.now() - startTime),
         file_count_tier: getFileCountTier(result.report.totalFiles),
         has_audio: safety.hasAudio,
         has_animations: safety.hasAnimations,
         opt_audio_reencode: enableAudioReencode,
         skip_reason_top: safety.skipReasonTop,
+        worker_recovery: workerRecovery,
+        worker_file: workerRecovery ? result.workerFile : undefined,
       });
     } catch (err) {
       console.error(err);
@@ -540,15 +549,17 @@ export default function Converter({
       }
 
       const workerDiag = err instanceof Error ? (err as WorkerConversionError).workerDiagnostics : undefined;
+      const errorCategory = categorizeError(err);
 
       trackEvent('conversion_failed', {
         direction,
         java_version: selectedJavaVersion,
         bedrock_version: selectedBedrockVersion,
-        error_category: categorizeError(err),
+        error_category: errorCategory,
         error_message: sanitizeErrorMessage(err, file.name),
         opt_audio_reencode: enableAudioReencode,
         size_tier: getSizeTier(file.size),
+        worker_crash_reason: getWorkerCrashReasonForAnalytics(workerDiag?.worker_crash_reason, errorCategory),
         worker_event_kind: workerDiag?.worker_event_kind,
         worker_file: workerDiag?.worker_file,
         worker_error_file: workerDiag?.worker_error_file,

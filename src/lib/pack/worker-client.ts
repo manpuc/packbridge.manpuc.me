@@ -1,6 +1,8 @@
-import type { PackReport, ConversionOptions } from './types';
+import type { PackReport, ConversionOptions, WorkerCrashReason, WorkerRecoveryStatus } from './types';
 // Bundled worker entry URL (Vite emits the hashed converter.worker chunk for this import).
 import converterWorkerUrl from './converter.worker.ts?worker&url';
+
+export type { WorkerCrashReason, WorkerRecoveryStatus };
 
 /**
  * Diagnostics captured when the conversion worker itself fails to load or crashes.
@@ -8,7 +10,8 @@ import converterWorkerUrl from './converter.worker.ts?worker&url';
  * can be told apart from a client-side block. Basenames only — never full URLs or paths.
  */
 export interface WorkerErrorDiagnostics {
-  worker_event_kind: 'error_event' | 'plain_event';
+  worker_crash_reason: WorkerCrashReason;
+  worker_event_kind?: 'error_event' | 'plain_event';
   worker_file: string;
   worker_error_file?: string;
   worker_phase: 'startup' | 'converting';
@@ -16,15 +19,36 @@ export interface WorkerErrorDiagnostics {
 
 export type WorkerConversionError = Error & { workerDiagnostics?: WorkerErrorDiagnostics };
 
-type WorkerResult = { blob: Blob; report: PackReport };
+export type WorkerResult = {
+  blob: Blob;
+  report: PackReport;
+  workerRecovery?: WorkerRecoveryStatus;
+  workerFile?: string;
+};
 
 export class WorkerLoadError extends Error {}
 
 const WORKER_RETRY_DELAY_MS = 500;
 
 function baseName(urlOrPath: string): string | undefined {
-  const name = urlOrPath.split(/[?#]/)[0].split('/').pop();
+  const name = urlOrPath.split(/[?#]/)[0].split(/[/\\]/).pop();
   return name || undefined;
+}
+
+function attachWorkerDiagnostics(
+  err: unknown,
+  diagnostics: WorkerErrorDiagnostics
+): WorkerConversionError {
+  if (err instanceof Error && Object.isExtensible(err)) {
+    (err as WorkerConversionError).workerDiagnostics = diagnostics;
+    return err as WorkerConversionError;
+  }
+  const error: WorkerConversionError = new Error(err instanceof Error ? err.message : String(err));
+  if (err instanceof Error && err.name) {
+    error.name = err.name;
+  }
+  error.workerDiagnostics = diagnostics;
+  return error;
 }
 
 /**
@@ -36,6 +60,7 @@ export async function convertPackWithWorker(
   onProgress?: (processed: number, total: number) => void,
   preloadedBuffer?: ArrayBuffer | null
 ): Promise<WorkerResult> {
+  const workerFile = baseName(converterWorkerUrl) ?? 'unknown';
   // Share the read across attempts, even if the first worker fails while it's pending.
   let input: Promise<ArrayBuffer> | undefined;
   const attempt = () => new Promise<WorkerResult>((resolve, reject) => {
@@ -43,7 +68,11 @@ export async function convertPackWithWorker(
     try {
       worker = new Worker(converterWorkerUrl, { type: 'module' });
     } catch (err) {
-      reject(err instanceof Error ? err : new Error(String(err)));
+      reject(attachWorkerDiagnostics(err, {
+        worker_crash_reason: 'WORKER_STARTUP_FAILED',
+        worker_file: workerFile,
+        worker_phase: 'startup',
+      }));
       return;
     }
 
@@ -71,7 +100,11 @@ export async function convertPackWithWorker(
         messagePosted = true;
         worker.postMessage({ fileBuffer, fileName: file.name, options }, [fileBuffer]);
       } catch (err) {
-        finishReject(err);
+        finishReject(attachWorkerDiagnostics(err, {
+          worker_crash_reason: 'WORKER_MESSAGE_ERROR',
+          worker_file: workerFile,
+          worker_phase: 'converting',
+        }));
       }
     };
 
@@ -95,13 +128,15 @@ export async function convertPackWithWorker(
       err.preventDefault?.();
       // A failed script fetch fires a plain Event. An uncaught exception fires an ErrorEvent.
       const isErrorEvent = typeof ErrorEvent !== 'undefined' && err instanceof ErrorEvent;
-      const message = err.message || 'Worker failed to load';
-      const error: WorkerConversionError = !ready && !isErrorEvent
+      const isStartup = !ready;
+      const message = err.message || (isStartup ? 'Worker failed to load' : 'Worker runtime error');
+      const error: WorkerConversionError = isStartup && !isErrorEvent
         ? new WorkerLoadError(message)
         : new Error(message);
       error.workerDiagnostics = {
+        worker_crash_reason: isStartup ? 'WORKER_STARTUP_FAILED' : 'WORKER_RUNTIME_ERROR',
         worker_event_kind: isErrorEvent ? 'error_event' : 'plain_event',
-        worker_file: baseName(converterWorkerUrl) ?? 'unknown',
+        worker_file: workerFile,
         worker_error_file: err.filename ? baseName(err.filename) : undefined,
         worker_phase: messagePosted ? 'converting' : 'startup',
       };
@@ -109,7 +144,13 @@ export async function convertPackWithWorker(
     };
 
     worker.onmessageerror = () => {
-      finishReject(new Error('Worker message deserialization failed'));
+      const error: WorkerConversionError = new Error('Worker message deserialization failed');
+      error.workerDiagnostics = {
+        worker_crash_reason: 'WORKER_MESSAGE_ERROR',
+        worker_file: workerFile,
+        worker_phase: messagePosted ? 'converting' : 'startup',
+      };
+      finishReject(error);
     };
 
     input ??= preloadedBuffer && preloadedBuffer.byteLength > 0 ? Promise.resolve(preloadedBuffer) : file.arrayBuffer();
@@ -124,6 +165,11 @@ export async function convertPackWithWorker(
   } catch (err) {
     if (!(err instanceof WorkerLoadError)) throw err;
     await new Promise(resolve => setTimeout(resolve, WORKER_RETRY_DELAY_MS));
-    return attempt();
+    const result = await attempt();
+    return {
+      ...result,
+      workerRecovery: 'WORKER_RETRY_RECOVERED',
+      workerFile,
+    };
   }
 }

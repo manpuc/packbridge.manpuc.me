@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { analyzeReportSafety, getZeroConversionMetricsForAnalytics, getZeroConversionReasonForAnalytics, sanitizeErrorMessage } from './analytics';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  analyzeReportSafety,
+  categorizeError,
+  getWorkerCrashReasonForAnalytics,
+  getWorkerRecoveryForAnalytics,
+  getZeroConversionMetricsForAnalytics,
+  getZeroConversionReasonForAnalytics,
+  sanitizeErrorMessage,
+  trackEvent,
+} from './analytics';
 
 describe('getZeroConversionReasonForAnalytics', () => {
   it.each(['UNSUPPORTED_TARGET', 'FORMAT_OR_DECODE_FAILED', 'NO_CONVERTIBLE_ASSETS', 'MIXED_OR_UNKNOWN'])(
@@ -26,6 +35,128 @@ describe('getZeroConversionMetricsForAnalytics', () => {
     })).toEqual({ input_file_count: undefined, convertible_candidate_count: undefined, detected_pack_format: undefined });
     expect(getZeroConversionMetricsForAnalytics({ detectedPackFormat: 0 }).detected_pack_format).toBeUndefined();
     expect(getZeroConversionMetricsForAnalytics({ detectedPackFormat: null }).detected_pack_format).toBeUndefined();
+  });
+});
+
+describe('getWorkerCrashReasonForAnalytics', () => {
+  it.each(['WORKER_STARTUP_FAILED', 'WORKER_RUNTIME_ERROR', 'WORKER_MESSAGE_ERROR'])(
+    'allows the fixed category %s',
+    (reason) => expect(getWorkerCrashReasonForAnalytics(reason, 'WORKER_CRASH')).toBe(reason),
+  );
+
+  it.each([undefined, 'Uncaught TypeError: secret.zip', '/Users/alice/pack.mcpack', { message: 'private' }])(
+    'rejects missing or arbitrary values and falls back only for WORKER_CRASH',
+    (reason) => {
+      expect(getWorkerCrashReasonForAnalytics(reason, 'WORKER_CRASH')).toBe('WORKER_RUNTIME_ERROR');
+      expect(getWorkerCrashReasonForAnalytics(reason, 'INVALID_ARCHIVE')).toBeUndefined();
+      expect(getWorkerCrashReasonForAnalytics(reason)).toBeUndefined();
+    },
+  );
+});
+
+describe('getWorkerRecoveryForAnalytics', () => {
+  it('allows only WORKER_RETRY_RECOVERED', () => {
+    expect(getWorkerRecoveryForAnalytics('WORKER_RETRY_RECOVERED')).toBe('WORKER_RETRY_RECOVERED');
+    expect(getWorkerRecoveryForAnalytics('other')).toBeUndefined();
+    expect(getWorkerRecoveryForAnalytics(undefined)).toBeUndefined();
+    expect(getWorkerRecoveryForAnalytics({ status: 'ok' })).toBeUndefined();
+  });
+});
+
+describe('categorizeError', () => {
+  it.each([
+    ['WORKER_STARTUP_FAILED', 'Blocked by CSP'],
+    ['WORKER_RUNTIME_ERROR', 'Uncaught TypeError: Cannot read properties of undefined'],
+    ['WORKER_MESSAGE_ERROR', 'Failed to clone payload'],
+  ] as const)('classifies %s with message %s as WORKER_CRASH', (reason, message) => {
+    const err = Object.assign(new Error(message), {
+      workerDiagnostics: {
+        worker_crash_reason: reason,
+        worker_file: 'converter.worker-abc.js',
+        worker_phase: reason === 'WORKER_STARTUP_FAILED' ? 'startup' : 'converting',
+      },
+    });
+    expect(categorizeError(err)).toBe('WORKER_CRASH');
+  });
+
+  it('preserves OUT_OF_MEMORY, FFMPEG_ERROR, INVALID_ARCHIVE, and non-worker UNKNOWN categories', () => {
+    expect(categorizeError(Object.assign(new Error('ffmpeg failed'), {
+      workerDiagnostics: { worker_crash_reason: 'WORKER_RUNTIME_ERROR' },
+    }))).toBe('FFMPEG_ERROR');
+    expect(categorizeError(Object.assign(new Error('out of memory'), {
+      workerDiagnostics: { worker_crash_reason: 'WORKER_RUNTIME_ERROR' },
+    }))).toBe('OUT_OF_MEMORY');
+    expect(categorizeError(new Error('corrupt zip archive'))).toBe('INVALID_ARCHIVE');
+    expect(categorizeError(Object.assign(new Error('unexpected failure'), {
+      workerDiagnostics: { worker_crash_reason: 'secret.zip' },
+    }))).toBe('UNKNOWN');
+  });
+});
+
+describe('trackEvent', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('omits undefined optional fields and forwards fixed worker enum values', () => {
+    const track = vi.fn();
+    vi.stubGlobal('window', { umami: { track } });
+
+    trackEvent('conversion_failed', {
+      direction: 'java-to-bedrock',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      error_category: 'WORKER_CRASH',
+      error_message: 'Worker script exception',
+      opt_audio_reencode: false,
+      size_tier: '<10MB',
+      worker_crash_reason: 'WORKER_RUNTIME_ERROR',
+      worker_event_kind: undefined,
+      worker_file: 'converter.worker-abc.js',
+      worker_error_file: undefined,
+      worker_phase: 'converting',
+    });
+
+    expect(track).toHaveBeenLastCalledWith('conversion_failed', {
+      direction: 'java-to-bedrock',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      error_category: 'WORKER_CRASH',
+      error_message: 'Worker script exception',
+      opt_audio_reencode: false,
+      size_tier: '<10MB',
+      worker_crash_reason: 'WORKER_RUNTIME_ERROR',
+      worker_file: 'converter.worker-abc.js',
+      worker_phase: 'converting',
+    });
+
+    trackEvent('conversion_success', {
+      direction: 'java-to-bedrock',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      duration_tier: '<5s',
+      file_count_tier: '<100',
+      has_audio: false,
+      has_animations: false,
+      opt_audio_reencode: false,
+      skip_reason_top: 'NONE',
+      worker_recovery: 'WORKER_RETRY_RECOVERED',
+      worker_file: 'converter.worker-abc.js',
+    });
+
+    expect(track).toHaveBeenLastCalledWith('conversion_success', {
+      direction: 'java-to-bedrock',
+      java_version: '1.21.4',
+      bedrock_version: '1.21.50',
+      duration_tier: '<5s',
+      file_count_tier: '<100',
+      has_audio: false,
+      has_animations: false,
+      opt_audio_reencode: false,
+      skip_reason_top: 'NONE',
+      worker_recovery: 'WORKER_RETRY_RECOVERED',
+      worker_file: 'converter.worker-abc.js',
+    });
   });
 });
 

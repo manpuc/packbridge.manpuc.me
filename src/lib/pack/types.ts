@@ -14,6 +14,13 @@ export type ZeroConversionReason =
   | 'NO_CONVERTIBLE_ASSETS'
   | 'MIXED_OR_UNKNOWN';
 
+export type WorkerCrashReason =
+  | 'WORKER_STARTUP_FAILED'
+  | 'WORKER_RUNTIME_ERROR'
+  | 'WORKER_MESSAGE_ERROR';
+
+export type WorkerRecoveryStatus = 'WORKER_RETRY_RECOVERED';
+
 export interface PackReport {
   totalFiles: number;
   convertedCount: number;

@@ -1,4 +1,4 @@
-import type { ConversionDirection, PackReport, ZeroConversionReason } from './pack/types';
+import type { ConversionDirection, PackReport, WorkerCrashReason, WorkerRecoveryStatus, ZeroConversionReason } from './pack/types';
 
 /**
  * Umami Window Object Declaration
@@ -40,12 +40,16 @@ export type AnalyticsEventMap = {
   };
   conversion_success: {
     direction: ConversionDirection;
+    java_version: string;
+    bedrock_version: string;
     duration_tier: '<5s' | '5-15s' | '15-30s' | '30-60s' | '>60s';
     file_count_tier: '<100' | '100-500' | '500-2000' | '>2000';
     has_audio: boolean;
     has_animations: boolean;
     opt_audio_reencode: boolean;
     skip_reason_top: 'NONE' | 'NO_MAPPING' | 'UNSUPPORTED_FORMAT';
+    worker_recovery?: WorkerRecoveryStatus;
+    worker_file?: string;
   };
   conversion_failed: {
     direction: ConversionDirection;
@@ -62,6 +66,8 @@ export type AnalyticsEventMap = {
     detected_pack_format?: number;
     // Worker-failure diagnostics (only present when the conversion worker itself failed).
     // Basenames only — full URLs and paths are never sent.
+    worker_crash_reason?: WorkerCrashReason;
+    worker_recovery?: WorkerRecoveryStatus;
     worker_event_kind?: 'error_event' | 'plain_event';
     worker_file?: string;
     worker_error_file?: string;
@@ -140,6 +146,24 @@ export function getZeroConversionMetricsForAnalytics(report: {
     convertible_candidate_count: count(report.convertibleCandidateCount),
     detected_pack_format: packFormat !== undefined && packFormat > 0 ? packFormat : undefined,
   };
+}
+
+export function getWorkerCrashReasonForAnalytics(
+  reason: unknown,
+  errorCategory?: AnalyticsEventMap['conversion_failed']['error_category']
+): WorkerCrashReason | undefined {
+  switch (reason) {
+    case 'WORKER_STARTUP_FAILED':
+    case 'WORKER_RUNTIME_ERROR':
+    case 'WORKER_MESSAGE_ERROR':
+      return reason;
+    default:
+      return errorCategory === 'WORKER_CRASH' ? 'WORKER_RUNTIME_ERROR' : undefined;
+  }
+}
+
+export function getWorkerRecoveryForAnalytics(recovery: unknown): WorkerRecoveryStatus | undefined {
+  return recovery === 'WORKER_RETRY_RECOVERED' ? recovery : undefined;
 }
 
 /**
@@ -234,6 +258,13 @@ export function getUsageTier(count: number): '1st' | '2-5th' | '6-10th' | '11th+
   return '11th+';
 }
 
+function getWorkerDiagnosticsCrashReason(err: unknown): WorkerCrashReason | undefined {
+  if (!err || typeof err !== 'object' || !('workerDiagnostics' in err)) return undefined;
+  const diag = (err as { workerDiagnostics?: unknown }).workerDiagnostics;
+  if (!diag || typeof diag !== 'object' || !('worker_crash_reason' in diag)) return undefined;
+  return getWorkerCrashReasonForAnalytics((diag as { worker_crash_reason?: unknown }).worker_crash_reason);
+}
+
 /**
  * エラーの抽象化（生メッセージやスタックトレースは送信しない）
  */
@@ -247,7 +278,11 @@ export function categorizeError(err: unknown): 'INVALID_ARCHIVE' | 'OUT_OF_MEMOR
   if (str.includes('memory') || str.includes('heap') || str.includes('oom') || str.includes('allocation')) {
     return 'OUT_OF_MEMORY';
   }
-  if (str.includes('worker') || str.includes('terminated')) {
+  if (
+    str.includes('worker') ||
+    str.includes('terminated') ||
+    getWorkerDiagnosticsCrashReason(err) !== undefined
+  ) {
     return 'WORKER_CRASH';
   }
   if (str.includes('zip') || str.includes('archive') || str.includes('corrupt') || str.includes('end of data') || str.includes('format') || str.includes('offset is out of bounds')) {
