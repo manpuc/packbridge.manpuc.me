@@ -1,6 +1,6 @@
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
-import { getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
+import { getActiveMappings, getFallbackMappings, getLegacyJavaMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
   formatLocaleCode,
@@ -183,8 +183,11 @@ export async function convertBuffer(
     zeroConversionEvidence.set(detail, evidence);
   };
 
-  // Filter out directories from file count so totalFiles accurately reflects actual files
-  const filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/'));
+  // Filter out directories from file count so totalFiles accurately reflects actual files.
+  // Sort deterministically so conversion results never depend on ZIP entry order.
+  const filePaths = Object.keys(sourceFiles)
+    .filter(p => !p.endsWith('/'))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   report.totalFiles = filePaths.length;
 
   let packName = (fileName || "pack").replace(/\.(zip|mcpack)$/i, '');
@@ -530,6 +533,8 @@ export async function convertBuffer(
   const pendingJavaModels: Array<{ sourcePath: string; relativePath: string; rawText: string }> = [];
   const lowPriorityFallbackTargets = new Set<string>();
   const tgaWrittenTargets = new Set<string>();
+  const targetFileWinners = new Map<string, string>();
+  let pendingPackIcon: { path: string; iconName: string; content: Uint8Array; isRoot: boolean } | null = null;
 
   const writeSlicedOutputs = (
     sourcePath: string,
@@ -542,6 +547,12 @@ export async function convertBuffer(
       if (!overwrite && targetFiles[outPath]) continue;
       const alreadyWritten = Boolean(targetFiles[outPath]);
       targetFiles[outPath] = [outData, { level: getFileCompressionLevel(outPath) }];
+      targetFileWinners.set(outPath, sourcePath);
+      if (!overwrite) {
+        lowPriorityFallbackTargets.add(outPath);
+      } else {
+        lowPriorityFallbackTargets.delete(outPath);
+      }
       allTargetTextures.add(outPath);
       if (!alreadyWritten) report.convertedCount++;
       report.details.push({ filename: sourcePath, status: 'converted', outputPath: outPath });
@@ -1224,9 +1235,41 @@ export async function convertBuffer(
             ),
             targetJavaVersion.packFormat
           );
+
+          const crossesFlattening = (sourcePackFormat <= 3) !== (targetJavaVersion.packFormat <= 3);
+          if (
+            crossesFlattening &&
+            targetPath &&
+            /^assets\/minecraft\/textures\/(?:blocks?|items?)\/[^/]+\.png$/i.test(targetPath)
+          ) {
+            const targetTable = getActiveMappings().java_to_bedrock;
+            const sourceTable =
+              sourcePackFormat <= 3
+                ? getLegacyJavaMappings()?.java_to_bedrock
+                : getFallbackMappings().java_to_bedrock;
+            const fallbackKey = relativePath.replace(/^assets\/minecraft\//, 'assets/');
+            const isKnownSourceTexture =
+              sourceTable &&
+              (Object.hasOwn(sourceTable, relativePath) || Object.hasOwn(sourceTable, fallbackKey));
+            if (targetTable && isKnownSourceTexture && !Object.hasOwn(targetTable, targetPath)) {
+              recordClassifiedSkip(path, 'No equivalent texture name in target Java version', 'UNSUPPORTED_TARGET');
+              continue;
+            }
+          }
         } else {
           targetPath = getTargetContext(relativePath, direction);
         }
+      }
+
+      if (
+        (direction === 'java-to-bedrock' || direction === 'bedrock-to-java') &&
+        (relativePath === 'pack_icon.png' ||
+          relativePath === 'pack.png' ||
+          /^pack_icon\.tga$/i.test(relativePath) ||
+          relativePath.endsWith('/pack_icon.png') ||
+          relativePath.endsWith('/pack.png'))
+      ) {
+        targetPath = null;
       }
 
       if ((direction === 'bedrock-to-java' || direction === 'java-to-java') && targetPath) {
@@ -1292,8 +1335,7 @@ export async function convertBuffer(
       if (targetPath) {
         if (!options.enableGuiConversion && !isModernSpriteHandled && !isPanoramaPath(relativePath) && (direction === 'java-to-bedrock' || direction === 'bedrock-to-java')) {
           if (relativePath.includes('/gui/') || targetPath.includes('/gui/') || targetPath.startsWith('textures/ui/')) {
-            report.skippedCount++;
-            report.details.push({ filename: path, status: 'skipped', reason: 'GUI conversion disabled' });
+            recordClassifiedSkip(path, 'GUI conversion disabled', 'UNSUPPORTED_TARGET');
             continue;
           }
         }
@@ -1737,6 +1779,21 @@ export async function convertBuffer(
         const isTgaSource = relativePath.toLowerCase().endsWith('.tga');
         const alreadyWritten = Boolean(targetFiles[targetPath]);
         const replacedFallback = !isLowPriorityFallback && lowPriorityFallbackTargets.has(targetPath);
+        const replacingTga = direction === 'bedrock-to-java' && !isTgaSource && tgaWrittenTargets.has(targetPath);
+
+        if (alreadyWritten && !replacedFallback && !replacingTga) {
+          const winnerPath = targetFileWinners.get(targetPath) ?? targetPath;
+          report.skippedCount++;
+          report.details.push({
+            filename: path,
+            status: 'skipped',
+            warning: true,
+            reason: `Output path collision with ${winnerPath} (kept)`,
+            outputPath: targetPath,
+          });
+          continue;
+        }
+
         if (isLowPriorityFallback) {
           lowPriorityFallbackTargets.add(targetPath);
         } else if (replacedFallback) {
@@ -1749,6 +1806,7 @@ export async function convertBuffer(
         }
 
         targetFiles[targetPath] = [finalBytes, { level: getFileCompressionLevel(targetPath) }];
+        targetFileWinners.set(targetPath, path);
         if (!alreadyWritten) {
           report.convertedCount++;
         }
@@ -1760,25 +1818,34 @@ export async function convertBuffer(
           ...(note ? { reason: note } : {})
         });
       } else {
-        // Special metadata handling (deferred to Finalization so metadata-only packs don't bypass zero-converted guard)
+        // Special metadata and icon handling (deferred to Finalization so metadata/icon-only packs don't bypass zero-converted guard)
         if (direction === 'java-to-bedrock' && relativePath === 'pack.mcmeta') {
           sourcePackMcmetaPath = path;
         } else if (direction === 'bedrock-to-java' && relativePath === 'manifest.json') {
           sourceManifestPath = path;
-        } else if (relativePath === 'pack_icon.png' || relativePath === 'pack.png' || relativePath.endsWith('/pack_icon.png') || relativePath.endsWith('/pack.png')) {
+        } else if (
+          relativePath === 'pack_icon.png' ||
+          relativePath === 'pack.png' ||
+          /^pack_icon\.tga$/i.test(relativePath) ||
+          relativePath.endsWith('/pack_icon.png') ||
+          relativePath.endsWith('/pack.png')
+        ) {
           const iconName = direction === 'java-to-bedrock' ? 'pack_icon.png' : 'pack.png';
-          if (targetFiles[iconName]) {
-            report.skippedCount++;
-            report.details.push({ filename: path, status: 'skipped', reason: 'Pack icon already present' });
-          } else {
-            const iconBytes = convertTgaToPng(content);
-            if (iconBytes) {
-              targetFiles[iconName] = [iconBytes, { level: getFileCompressionLevel(iconName) }];
-              report.convertedCount++;
-              report.details.push({ filename: path, status: 'converted', outputPath: iconName });
+          const isRoot =
+            relativePath === 'pack_icon.png' ||
+            relativePath === 'pack.png' ||
+            /^pack_icon\.tga$/i.test(relativePath);
+          if (pendingPackIcon) {
+            if (isRoot && !pendingPackIcon.isRoot) {
+              report.skippedCount++;
+              report.details.push({ filename: pendingPackIcon.path, status: 'skipped', reason: 'Pack icon already present' });
+              pendingPackIcon = { path, iconName, content, isRoot };
             } else {
-              recordClassifiedSkip(path, 'Invalid pack icon format', 'FORMAT_OR_DECODE_FAILED');
+              report.skippedCount++;
+              report.details.push({ filename: path, status: 'skipped', reason: 'Pack icon already present' });
             }
+          } else {
+            pendingPackIcon = { path, iconName, content, isRoot };
           }
         } else {
           let reason = 'Unsupported or unmapped file';
@@ -2951,7 +3018,21 @@ export async function convertBuffer(
         report.details.push({ filename: sourceManifestPath || 'manifest.json', status: 'converted', outputPath: 'pack.mcmeta' });
       }
     }
+
+    if (pendingPackIcon && !targetFiles[pendingPackIcon.iconName]) {
+      const iconBytes = convertTgaToPng(pendingPackIcon.content);
+      if (iconBytes) {
+        targetFiles[pendingPackIcon.iconName] = [iconBytes, { level: getFileCompressionLevel(pendingPackIcon.iconName) }];
+        report.convertedCount++;
+        report.details.push({ filename: pendingPackIcon.path, status: 'converted', outputPath: pendingPackIcon.iconName });
+      } else {
+        recordClassifiedSkip(pendingPackIcon.path, 'Invalid pack icon format', 'FORMAT_OR_DECODE_FAILED');
+      }
+    }
   } else {
+    if (pendingPackIcon) {
+      recordClassifiedSkip(pendingPackIcon.path, 'No convertible resource pack assets found', 'NON_RESOURCE');
+    }
     if (sourcePackMcmetaPath) {
       recordClassifiedSkip(sourcePackMcmetaPath, 'No convertible resource pack assets found', 'NON_RESOURCE');
     }

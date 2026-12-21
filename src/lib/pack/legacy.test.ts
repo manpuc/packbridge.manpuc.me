@@ -111,4 +111,53 @@ describe('legacy path migration', () => {
       'assets/minecraft/textures/block/oak_planks.png'
     );
   });
+
+  it('migrates previously missing 1.12.2 <-> 26.3 block/item names and respects version gates', () => {
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/wool_colored_silver.png', 84)).toBe(
+      'assets/minecraft/textures/block/light_gray_wool.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/glass_red.png', 84)).toBe(
+      'assets/minecraft/textures/block/red_stained_glass.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/concrete_white.png', 84)).toBe(
+      'assets/minecraft/textures/block/white_concrete.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/grass_path_top.png', 4)).toBe(
+      'assets/minecraft/textures/block/grass_path_top.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/blocks/grass_path_top.png', 84)).toBe(
+      'assets/minecraft/textures/block/dirt_path_top.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/gold_sword.png', 84)).toBe(
+      'assets/minecraft/textures/item/golden_sword.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/record_cat.png', 84)).toBe(
+      'assets/minecraft/textures/item/music_disc_cat.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/sign.png', 4)).toBe(
+      'assets/minecraft/textures/item/sign.png'
+    );
+    expect(normalizeLegacyPath('assets/minecraft/textures/items/sign.png', 84)).toBe(
+      'assets/minecraft/textures/item/oak_sign.png'
+    );
+
+    expect(downgradeLegacyPath('assets/minecraft/textures/block/light_gray_wool.png', 3)).toBe(
+      'assets/minecraft/textures/blocks/wool_colored_silver.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/block/red_stained_glass.png', 3)).toBe(
+      'assets/minecraft/textures/blocks/glass_red.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/block/dirt_path_top.png', 3)).toBe(
+      'assets/minecraft/textures/blocks/grass_path_top.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/golden_sword.png', 3)).toBe(
+      'assets/minecraft/textures/items/gold_sword.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/music_disc_cat.png', 3)).toBe(
+      'assets/minecraft/textures/items/record_cat.png'
+    );
+    expect(downgradeLegacyPath('assets/minecraft/textures/item/oak_sign.png', 3)).toBe(
+      'assets/minecraft/textures/items/sign.png'
+    );
+  });
 });
