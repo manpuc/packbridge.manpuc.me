@@ -4238,6 +4238,90 @@ describe('convertBuffer', () => {
     expect(downNewFirst.report.skippedCount).toBe(downOldFirst.report.skippedCount);
   });
 
+  it('ignores orphaned .mcmeta from the other rename path in both ZIP orders whether or not the adopted PNG has .mcmeta', async () => {
+    const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(123));
+    const adoptedMeta = strToU8(JSON.stringify({ gui: { scaling: { type: 'stretch' } }, marker: 'adopted' }));
+    const orphanMeta = strToU8(JSON.stringify({ gui: { scaling: { type: 'stretch' } }, marker: 'orphan' }));
+
+    const scenarios: Array<{
+      label: string;
+      packFormat: number;
+      sourceJavaVersionId: string;
+      javaVersionId: string;
+      adoptedPngSrc: string;
+      adoptedMetaSrc: string;
+      orphanMetaSrc: string;
+      expectedOutPng: string;
+      expectedOutMeta: string;
+    }> = [
+      {
+        label: '26.3->26.4 orphan tab.png.mcmeta',
+        packFormat: 97,
+        sourceJavaVersionId: '26.3.0',
+        javaVersionId: '26.4.0',
+        adoptedPngSrc: 'assets/minecraft/textures/gui/sprites/friends/button.png',
+        adoptedMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta',
+        orphanMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta',
+        expectedOutPng: 'assets/minecraft/textures/gui/sprites/friends/tab.png',
+        expectedOutMeta: 'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta',
+      },
+      {
+        label: '26.4->26.3 orphan button.png.mcmeta',
+        packFormat: 104,
+        sourceJavaVersionId: '26.4.0',
+        javaVersionId: '26.3.0',
+        adoptedPngSrc: 'assets/minecraft/textures/gui/sprites/friends/tab.png',
+        adoptedMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta',
+        orphanMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta',
+        expectedOutPng: 'assets/minecraft/textures/gui/sprites/friends/button.png',
+        expectedOutMeta: 'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta',
+      },
+    ];
+
+    for (const s of scenarios) {
+      const packMeta = strToU8(JSON.stringify({ pack: { pack_format: s.packFormat, description: s.label } }));
+
+      for (const hasAdoptedMeta of [true, false]) {
+        for (const orphanFirst of [true, false]) {
+          const entries: Record<string, Uint8Array> = { 'pack.mcmeta': packMeta };
+          if (orphanFirst) {
+            entries[s.orphanMetaSrc] = orphanMeta;
+            entries[s.adoptedPngSrc] = png;
+            if (hasAdoptedMeta) entries[s.adoptedMetaSrc] = adoptedMeta;
+          } else {
+            entries[s.adoptedPngSrc] = png;
+            if (hasAdoptedMeta) entries[s.adoptedMetaSrc] = adoptedMeta;
+            entries[s.orphanMetaSrc] = orphanMeta;
+          }
+
+          const res = await convertBuffer(
+            toArrayBuffer(zipSync(entries)),
+            `${s.label}-${hasAdoptedMeta ? 'with' : 'without'}-${orphanFirst ? 'orphan-first' : 'orphan-last'}.zip`,
+            {
+              ...baseOptions,
+              direction: 'java-to-java',
+              sourceJavaVersionId: s.sourceJavaVersionId,
+              javaVersionId: s.javaVersionId,
+            }
+          );
+
+          const out = unzipSync(res.buffer);
+          expect(out[s.expectedOutPng]).toEqual(png);
+          if (hasAdoptedMeta) {
+            expect(strFromU8(out[s.expectedOutMeta])).toBe(strFromU8(adoptedMeta));
+          } else {
+            expect(out[s.expectedOutMeta]).toBeUndefined();
+          }
+          expect(res.report.details.find((d) => d.filename === s.orphanMetaSrc)).toMatchObject({
+            status: 'skipped',
+            warning: true,
+          });
+        }
+      }
+    }
+  });
+
+
   it('aligns brittle_ice (0..3) and polished_calcite_slab_side flipbook atlas_tile keys with terrain_texture.json', async () => {
     const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(150));
     const animMeta = strToU8(JSON.stringify({ animation: { frametime: 2 } }));

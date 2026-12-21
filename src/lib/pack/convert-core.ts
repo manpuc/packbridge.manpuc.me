@@ -699,18 +699,17 @@ export async function convertBuffer(
   let sourcePackMcmetaPath: string | null = null;
   let sourceManifestPath: string | null = null;
 
-  const preferredGuiSpriteBases = new Set<string>();
+  const guiSpriteWinningSourceBases = new Map<string, string>();
   if (direction === 'java-to-java') {
     for (const p of filePaths) {
       if (!p.startsWith(packRoot)) continue;
       const rel = p.substring(packRoot.length);
-      if (
-        rel.startsWith('assets/minecraft/textures/gui/sprites/') &&
-        rel.endsWith('.png') &&
-        migrateJavaGuiSpritePath(rel, targetJavaVersion.packFormat) !== null &&
-        !isJavaGuiSpriteRenameSource(rel, targetJavaVersion.packFormat)
-      ) {
-        preferredGuiSpriteBases.add(rel);
+      if (!rel.startsWith('assets/minecraft/textures/gui/sprites/') || !rel.endsWith('.png')) continue;
+      const migrated = migrateJavaGuiSpritePath(rel, targetJavaVersion.packFormat);
+      if (migrated === null) continue;
+      const isRenameSource = isJavaGuiSpriteRenameSource(rel, targetJavaVersion.packFormat);
+      if (!isRenameSource || !guiSpriteWinningSourceBases.has(migrated)) {
+        guiSpriteWinningSourceBases.set(migrated, rel);
       }
     }
   }
@@ -1311,16 +1310,15 @@ export async function convertBuffer(
           }
           const isGuiSpriteMcmeta = migratedGuiSprite.endsWith('.mcmeta');
           const migratedGuiBase = isGuiSpriteMcmeta ? migratedGuiSprite.slice(0, -7) : migratedGuiSprite;
-          if (
-            isJavaGuiSpriteRenameSource(relativePath, targetJavaVersion.packFormat) &&
-            preferredGuiSpriteBases.has(migratedGuiBase)
-          ) {
+          const relativeGuiBase = isGuiSpriteMcmeta ? relativePath.slice(0, -7) : relativePath;
+          const winningGuiSourceBase = guiSpriteWinningSourceBases.get(migratedGuiBase);
+          if (winningGuiSourceBase && relativeGuiBase !== winningGuiSourceBase) {
             report.skippedCount++;
             report.details.push({
               filename: path,
               status: 'skipped',
               warning: true,
-              reason: `Output path collision with ${migratedGuiBase}${isGuiSpriteMcmeta ? '.mcmeta' : ''} (kept target-version name)`,
+              reason: `Output path collision with ${winningGuiSourceBase}${isGuiSpriteMcmeta ? '.mcmeta' : ''} (kept winning sprite pair)`,
               outputPath: formatTargetJavaPath(migratedGuiSprite),
             });
             continue;
