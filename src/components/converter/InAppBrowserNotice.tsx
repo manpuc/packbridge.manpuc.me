@@ -156,7 +156,7 @@ export function InAppBrowserNotice({ t }: { t: Translation }) {
           justify-content: center;
           gap: 8px;
           min-height: 48px;
-          background: var(--color-accent-blue);
+          background: var(--color-accent-blue-bg, #0066cc);
           color: #ffffff;
           font-size: 16px;
           font-weight: 700;
