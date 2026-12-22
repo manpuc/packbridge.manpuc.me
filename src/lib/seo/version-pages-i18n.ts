@@ -38,6 +38,11 @@ export interface ConvertHubLocalizedCopy {
 
 const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
   ja: {
+    '26.4.0_to_1.26.70': [
+      'Java Edition 26.4（pack_format 104）と Bedrock Edition 26.7（内部 min_engine_version [1, 26, 70]）の最新ペアです。',
+      '26.4 で改名・削除された GUI スプライトや新要素（つらら等）のテクスチャ名に対応し、pack.mcmeta / manifest.json を最新フォーマット番号で生成します。',
+      '変換はブラウザ内で完結し、ファイルがサーバーへ送信されることはありません。',
+    ],
     '26.3.0_to_1.26.60': [
       'Java Edition 26.3（pack_format 97）と Bedrock Edition 26.6（内部 min_engine_version [1, 26, 60]）の新バージョニング体系に対応した最新世代ペアです。',
       '1.21.4 以降で導入された items/ アイテムモデル定義および 1.20.2 以降の GUI スプライト分割構造を維持しつつ、pack.mcmeta / manifest.json を最新フォーマット番号で生成します。',
@@ -60,6 +65,11 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
     ],
   },
   en: {
+    '26.4.0_to_1.26.70': [
+      'The latest pair: Java Edition 26.4 (pack_format 104) and Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
+      'Handles GUI sprites renamed or removed in 26.4 and new asset names, generating pack.mcmeta / manifest.json with the latest format numbers.',
+      'Conversion runs entirely in your browser; files are never uploaded.',
+    ],
     '26.3.0_to_1.26.60': [
       'Covers the latest Minecraft versioning era: Java Edition 26.3 (pack_format 97) and Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Generates valid pack.mcmeta (format 97) or manifest.json headers while preserving post-1.21.4 item model structures and split GUI sprites.',
@@ -82,6 +92,11 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
     ],
   },
   zh: {
+    '26.4.0_to_1.26.70': [
+      '最新版本组合：Java 版 26.4（pack_format 104）与基岩版 26.7（内部 min_engine_version [1, 26, 70]）互转。',
+      '对应 26.4 中重命名或移除的 GUI 精灵图及新增材质名称，自动生成最新格式的 pack.mcmeta / manifest.json。',
+      '转换完全在浏览器本地完成，文件不会上传到服务器。',
+    ],
     '26.3.0_to_1.26.60': [
       '面向最新版本号体系：Java 版 26.3（pack_format 97）与基岩版 26.6（内部 min_engine_version [1, 26, 60]）互转。',
       '自动生成符合 pack_format 97 或 [1, 26, 60] 规范的元数据文件，兼容 1.21.4+ 的物品模型结构与新版拆分 GUI 精灵图。',
@@ -104,6 +119,11 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
     ],
   },
   ko: {
+    '26.4.0_to_1.26.70': [
+      '최신 페어인 Java Edition 26.4(pack_format 104)와 Bedrock Edition 26.7(min_engine_version [1, 26, 70]) 간의 변환을 지원합니다.',
+      '26.4에서 이름이 바뀌거나 삭제된 GUI 스프라이트와 신규 에셋 이름에 대응하며 최신 형식의 pack.mcmeta / manifest.json을 생성합니다.',
+      '변환은 브라우저 내에서 완결되며 파일이 서버로 전송되지 않습니다.',
+    ],
     '26.3.0_to_1.26.60': [
       '최신 버전 체계인 Java Edition 26.3(pack_format 97)과 Bedrock Edition 26.6(min_engine_version [1, 26, 60]) 간의 변환을 지원합니다.',
       '1.21.4 이후의 아이템 모델 구조와 분할된 GUI 스프라이트를 유지하며 최신 pack.mcmeta 및 manifest.json을 생성합니다.',
@@ -126,6 +146,11 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
     ],
   },
   tl: {
+    '26.4.0_to_1.26.70': [
+      'Ang pinakabagong pares: Java Edition 26.4 (pack_format 104) at Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
+      'Sinusuportahan ang mga GUI sprite na pinalitan o inalis sa 26.4 at mga bagong pangalan ng asset, at gumagawa ng pack.mcmeta / manifest.json sa pinakabagong format.',
+      'Buong conversion ay sa browser lang; hindi ina-upload ang mga file.',
+    ],
     '26.3.0_to_1.26.60': [
       'Para sa pinakabagong sistema ng bersyon: Java Edition 26.3 (pack_format 97) at Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Gumagawa ng tamang pack.mcmeta (format 97) o manifest.json habang pinapanatili ang bagong item model structure at split GUI sprites.',
@@ -148,6 +173,11 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
     ],
   },
   es: {
+    '26.4.0_to_1.26.70': [
+      'El par más reciente: Java Edition 26.4 (pack_format 104) y Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
+      'Compatible con los sprites GUI renombrados o eliminados en 26.4 y los nuevos nombres de recursos, generando pack.mcmeta / manifest.json con los formatos más recientes.',
+      'La conversión se realiza por completo en tu navegador; los archivos nunca se suben.',
+    ],
     '26.3.0_to_1.26.60': [
       'Compatible con la numeración más reciente: Java Edition 26.3 (pack_format 97) y Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Genera archivos pack.mcmeta (formato 97) o manifest.json válidos conservando los modelos de objetos modernos y sprites GUI divididos.',
@@ -170,6 +200,11 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
     ],
   },
   fr: {
+    '26.4.0_to_1.26.70': [
+      'Le dernier duo : Java Edition 26.4 (pack_format 104) et Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
+      'Prend en charge les sprites GUI renommés ou supprimés en 26.4 et les nouveaux noms de ressources, avec génération de pack.mcmeta / manifest.json aux derniers formats.',
+      'La conversion s’effectue entièrement dans le navigateur ; aucun fichier n’est envoyé.',
+    ],
     '26.3.0_to_1.26.60': [
       'Prend en charge la dernière génération : Java Edition 26.3 (pack_format 97) et Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Génère un pack.mcmeta (format 97) ou manifest.json conforme tout en préservant la structure des modèles 1.21.4+ et les sprites GUI découpés.',
@@ -192,6 +227,11 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
     ],
   },
   de: {
+    '26.4.0_to_1.26.70': [
+      'Das neueste Paar: Java Edition 26.4 (pack_format 104) und Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
+      'Unterstützt in 26.4 umbenannte oder entfernte GUI-Sprites und neue Asset-Namen und erzeugt pack.mcmeta / manifest.json in den neuesten Formaten.',
+      'Die Konvertierung läuft vollständig im Browser; Dateien werden nie hochgeladen.',
+    ],
     '26.3.0_to_1.26.60': [
       'Unterstützt die neueste Versionsgeneration: Java Edition 26.3 (pack_format 97) und Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Erzeugt passende pack.mcmeta (Format 97) bzw. manifest.json-Dateien unter Beibehaltung moderner Item-Modelle und aufgeteilter GUI-Sprites.',
@@ -218,7 +258,7 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
 export function getVersionPageCopy(
   lang: Language,
   spec: VersionPageSpec,
-  counts: MappingCounts
+  counts: MappingCounts | null
 ): VersionPageLocalizedCopy {
   const isJ2B = spec.direction === 'java-to-bedrock';
   const fromVer = spec.slugFrom;
@@ -227,7 +267,7 @@ export function getVersionPageCopy(
   const bVer = spec.bedrockDisplayVersion;
   const notes = PAIR_NOTES[lang]?.[spec.basePairKey] ?? PAIR_NOTES.en[spec.basePairKey];
 
-  const totalCount = counts.total.toLocaleString();
+  const totalCount = counts ? counts.total.toLocaleString() : null;
 
   switch (lang) {
     case 'ja': {
@@ -237,7 +277,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `Java ${jVer} リソースパックを統合版 ${bVer} に変換 | PackBridge`
           : `統合版(Bedrock) ${bVer} リソースパックを Java ${jVer} に変換 | PackBridge`,
-        metaDescription: `${fromName} のマイクラ リソースパック・テクスチャパックを ${toName} へブラウザ内で即座に変換。アップロード不要・最大 ${totalCount} 件のテクスチャ/サウンド/言語マッピングに対応。`,
+        metaDescription: totalCount ? `${fromName} のマイクラ リソースパック・テクスチャパックを ${toName} へブラウザ内で即座に変換。アップロード不要・最大 ${totalCount} 件のテクスチャ/サウンド/言語マッピングに対応。` : `${fromName} のマイクラ リソースパック・テクスチャパックを ${toName} へブラウザ内で即座に変換。アップロード不要でテクスチャ/サウンド/言語マッピングに対応。`,
         h1: isJ2B
           ? `Java ${jVer} リソースパックを統合版 ${bVer} に変換`
           : `統合版 ${bVer} リソースパックを Java ${jVer} に変換`,
@@ -261,7 +301,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `Java ${jVer} 材质包转基岩版 ${bVer} | PackBridge`
           : `基岩版 ${bVer} 材质包转 Java ${jVer} | PackBridge`,
-        metaDescription: `在浏览器内将 Minecraft ${fromName} 资源包/材质包一键转换为 ${toName}。无需上传服务器，内置 ${totalCount} 项纹理、音效与语言键精准映射。`,
+        metaDescription: totalCount ? `在浏览器内将 Minecraft ${fromName} 资源包/材质包一键转换为 ${toName}。无需上传服务器，内置 ${totalCount} 项纹理、音效与语言键精准映射。` : `在浏览器内将 Minecraft ${fromName} 资源包/材质包一键转换为 ${toName}。无需上传服务器，内置纹理、音效与语言键精准映射。`,
         h1: isJ2B
           ? `Java ${jVer} 材质包转基岩版 ${bVer}`
           : `基岩版 ${bVer} 材质包转 Java ${jVer}`,
@@ -285,7 +325,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `Java ${jVer} 리소스팩을 베드락 ${bVer}으로 변환 | PackBridge`
           : `베드락 ${bVer} 리소스팩을 Java ${jVer}로 변환 | PackBridge`,
-        metaDescription: `마인크래프트 ${fromName} 리소스팩·텍스처팩을 ${toName} 버전으로 브라우저에서 즉시 변환하세요. 서버 업로드 없이 총 ${totalCount}개의 에셋 매핑을 지원합니다.`,
+        metaDescription: totalCount ? `마인크래프트 ${fromName} 리소스팩·텍스처팩을 ${toName} 버전으로 브라우저에서 즉시 변환하세요. 서버 업로드 없이 총 ${totalCount}개의 에셋 매핑을 지원합니다.` : `마인크래프트 ${fromName} 리소스팩·텍스처팩을 ${toName} 버전으로 브라우저에서 즉시 변환하세요. 서버 업로드 없이 에셋 매핑을 지원합니다.`,
         h1: isJ2B
           ? `Java ${jVer} 리소스팩을 베드락 ${bVer}으로 변환`
           : `베드락 ${bVer} 리소스팩을 Java ${jVer}로 변환`,
@@ -309,7 +349,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `I-convert ang Java ${jVer} Resource Pack sa Bedrock ${bVer} | PackBridge`
           : `I-convert ang Bedrock ${bVer} Resource Pack sa Java ${jVer} | PackBridge`,
-        metaDescription: `I-convert ang Minecraft ${fromName} resource at texture pack papuntang ${toName} nang direkta sa iyong browser. Walang upload sa server, may ${totalCount} asset mappings.`,
+        metaDescription: totalCount ? `I-convert ang Minecraft ${fromName} resource at texture pack papuntang ${toName} nang direkta sa iyong browser. Walang upload sa server, may ${totalCount} asset mappings.` : `I-convert ang Minecraft ${fromName} resource at texture pack papuntang ${toName} nang direkta sa iyong browser. Walang upload sa server.`,
         h1: isJ2B
           ? `I-convert ang Java ${jVer} Resource Pack sa Bedrock ${bVer}`
           : `I-convert ang Bedrock ${bVer} Resource Pack sa Java ${jVer}`,
@@ -333,7 +373,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `Convertir Resource Pack de Java ${jVer} a Bedrock ${bVer} | PackBridge`
           : `Convertir Resource Pack de Bedrock ${bVer} a Java ${jVer} | PackBridge`,
-        metaDescription: `Convierte paquetes de recursos y texturas de Minecraft ${fromName} a ${toName} directamente en tu navegador. Sin subir archivos al servidor y con ${totalCount} asignaciones.`,
+        metaDescription: totalCount ? `Convierte paquetes de recursos y texturas de Minecraft ${fromName} a ${toName} directamente en tu navegador. Sin subir archivos al servidor y con ${totalCount} asignaciones.` : `Convierte paquetes de recursos y texturas de Minecraft ${fromName} a ${toName} directamente en tu navegador. Sin subir archivos al servidor.`,
         h1: isJ2B
           ? `Convertir Resource Pack de Java ${jVer} a Bedrock ${bVer}`
           : `Convertir Resource Pack de Bedrock ${bVer} a Java ${jVer}`,
@@ -357,7 +397,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `Convertir un Resource Pack Java ${jVer} vers Bedrock ${bVer} | PackBridge`
           : `Convertir un Resource Pack Bedrock ${bVer} vers Java ${jVer} | PackBridge`,
-        metaDescription: `Convertissez vos packs de ressources et textures Minecraft de ${fromName} vers ${toName} directement dans le navigateur. Sans envoi sur serveur, avec ${totalCount} correspondances.`,
+        metaDescription: totalCount ? `Convertissez vos packs de ressources et textures Minecraft de ${fromName} vers ${toName} directement dans le navigateur. Sans envoi sur serveur, avec ${totalCount} correspondances.` : `Convertissez vos packs de ressources et textures Minecraft de ${fromName} vers ${toName} directement dans le navigateur. Sans envoi sur serveur.`,
         h1: isJ2B
           ? `Convertir un Resource Pack Java ${jVer} vers Bedrock ${bVer}`
           : `Convertir un Resource Pack Bedrock ${bVer} vers Java ${jVer}`,
@@ -381,7 +421,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `Java ${jVer} Resource Pack in Bedrock ${bVer} umwandeln | PackBridge`
           : `Bedrock ${bVer} Resource Pack in Java ${jVer} umwandeln | PackBridge`,
-        metaDescription: `Konvertiere Minecraft ${fromName} Resource- und Texture-Packs direkt im Browser zu ${toName}. Kein Server-Upload, mit ${totalCount} Asset-Zuordnungen.`,
+        metaDescription: totalCount ? `Konvertiere Minecraft ${fromName} Resource- und Texture-Packs direkt im Browser zu ${toName}. Kein Server-Upload, mit ${totalCount} Asset-Zuordnungen.` : `Konvertiere Minecraft ${fromName} Resource- und Texture-Packs direkt im Browser zu ${toName}. Kein Server-Upload.`,
         h1: isJ2B
           ? `Java ${jVer} Resource Pack in Bedrock ${bVer} umwandeln`
           : `Bedrock ${bVer} Resource Pack in Java ${jVer} umwandeln`,
@@ -406,7 +446,7 @@ export function getVersionPageCopy(
         title: isJ2B
           ? `Convert Java ${jVer} Resource Pack to Bedrock ${bVer} | PackBridge`
           : `Convert Bedrock ${bVer} Resource Pack to Java ${jVer} | PackBridge`,
-        metaDescription: `Convert Minecraft ${fromName} resource packs and texture packs to ${toName} directly in your browser. No server upload required, with ${totalCount} mapped assets.`,
+        metaDescription: totalCount ? `Convert Minecraft ${fromName} resource packs and texture packs to ${toName} directly in your browser. No server upload required, with ${totalCount} mapped assets.` : `Convert Minecraft ${fromName} resource packs and texture packs to ${toName} directly in your browser. No server upload required.`,
         h1: isJ2B
           ? `Convert Java ${jVer} Resource Pack to Bedrock ${bVer}`
           : `Convert Bedrock ${bVer} Resource Pack to Java ${jVer}`,

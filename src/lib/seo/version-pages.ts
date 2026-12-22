@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Language } from '@/lib/i18n/config';
 
 export type BasePairKey =
+  | '26.4.0_to_1.26.70'
   | '26.3.0_to_1.26.60'
   | '1.21.4_to_1.21.50'
   | '1.20.4_to_1.20.80'
@@ -56,6 +57,15 @@ interface BasePairConfig {
 }
 
 const BASE_PAIRS: BasePairConfig[] = [
+  {
+    basePairKey: '26.4.0_to_1.26.70',
+    javaSlug: '26.4',
+    bedrockSlug: '26.7',
+    javaVersionId: '26.4.0',
+    bedrockVersionId: '1.26.70',
+    javaPackFormat: 104,
+    bedrockMinEngineVersion: [1, 26, 70],
+  },
   {
     basePairKey: '26.3.0_to_1.26.60',
     javaSlug: '26.3',
@@ -136,12 +146,15 @@ const countsCache = new Map<string, MappingCounts>();
 /**
  * Build-time helper to read mapping JSON counts via node:fs without bundling JSON into client JS.
  */
-export function getMappingCounts(spec: VersionPageSpec): MappingCounts {
+export function getMappingCounts(spec: VersionPageSpec): MappingCounts | null {
   const cacheKey = `${spec.mappingFile}:${spec.direction}`;
   const cached = countsCache.get(cacheKey);
   if (cached) return cached;
 
   const filePath = path.resolve(process.cwd(), 'src/lib/pack/mappings', spec.mappingFile);
+  // No dedicated mapping file for this pair yet: hide counts instead of
+  // showing another version pair's numbers.
+  if (!fs.existsSync(filePath)) return null;
   const raw = fs.readFileSync(filePath, 'utf-8');
   const data = JSON.parse(raw) as Record<string, Record<string, string>>;
 
