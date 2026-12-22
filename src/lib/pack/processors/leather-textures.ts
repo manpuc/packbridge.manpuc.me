@@ -4,7 +4,7 @@ import type { TextureConversion } from './vanilla-entity-textures';
 const javaTextures = 'assets/minecraft/textures/';
 const bedrockItems = 'textures/items/';
 const bedrockArmor = 'textures/models/armor/';
-const leatherItems = /^leather_(helmet|chestplate|leggings|boots)$/;
+const leatherItems = /^leather_(helmet|chestplate|leggings|boots|horse_armor)$/;
 
 interface LeatherTexture {
   javaStem: string;
