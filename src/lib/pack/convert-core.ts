@@ -64,6 +64,7 @@ import { decideCollisionAction } from '../../../scripts/collision-guard';
 import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } from './processors/model-texture-scope';
 import { convertVanillaEntityTexture, JAVA_DONKEY_BODY, JAVA_DONKEY_SADDLE } from './processors/vanilla-entity-textures';
 import { convertLeatherTexture } from './processors/leather-textures';
+import { createFoxTextureConverter, hasBedrockFoxModel, isFoxTexturePath } from './processors/fox-textures';
 import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
@@ -445,6 +446,14 @@ export async function convertBuffer(
   const modelBindings = vanillaPair && options.enableModelConversion
     ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles()))
     : undefined;
+  const foxPairs = crossEdition && options.enableModelConversion
+    ? [...activeFiles()].filter(([path]) => isFoxTexturePath(path, toBedrock))
+    : [];
+  const foxModelOverride = foxPairs.length > 0 && vanillaPair && (toBedrock
+    ? [...(modelBindings?.identifiers ?? [])].some(name => /^fox(?:$|_|[0-9])/.test(name))
+    : !!modelBindings?.identifiers.has('minecraft:fox') || hasBedrockFoxModel(activeFiles()));
+  const convertFox = createFoxTextureConverter(foxPairs, toBedrock, vanillaPair, path =>
+    foxModelOverride || !!modelBindings?.textures.has(path.toLowerCase().replace(/\.(?:png|tga)$/, '')));
   const mergedVanillaTextures = new Map<string, string>();
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
 
@@ -464,7 +473,7 @@ export async function convertBuffer(
       } else if (activeSubpackPaths.has(rel.toLowerCase())) {
         continue;
       }
-      if (skipModelAsset?.(rel)) continue;
+      if (skipModelAsset?.(rel) || isFoxTexturePath(rel, false)) continue;
       bedrockActiveFiles.set(rel.toLowerCase(), { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
     }
 
@@ -801,14 +810,15 @@ export async function convertBuffer(
       relativePath = normalizeLegacyPath(relativePath, sourcePackFormat === 4 ? 5 : sourcePackFormat);
     }
 
-    if (skipModelAsset?.(relativePath)) {
+    const foxAsset = crossEdition && isFoxTexturePath(relativePath, toBedrock);
+    if (skipModelAsset?.(relativePath) || (foxAsset && !options.enableModelConversion)) {
       recordClassifiedSkip(path, '3D Model conversion is disabled (Beta)', 'UNSUPPORTED_TARGET');
       continue;
     }
 
     try {
       let vanillaTextureWarning: string | undefined;
-      if (vanillaPair) {
+      if (vanillaPair || foxAsset) {
         if (toBedrock && relativePath === JAVA_DONKEY_SADDLE && sourceFiles[packRoot + JAVA_DONKEY_BODY]) {
           pendingDonkeySaddle = { path, bytes: content };
           continue;
@@ -821,7 +831,7 @@ export async function convertBuffer(
         const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
           (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : undefined);
         const leather = convertLeatherTexture(relativePath, content, toBedrock, readPeer);
-        const special = leather ?? (options.enableModelConversion ? convertVanillaEntityTexture(
+        const special = foxAsset ? convertFox(relativePath) : leather ?? (options.enableModelConversion ? convertVanillaEntityTexture(
           relativePath, content, toBedrock, readPeer,
           (entity, texture) => !!modelBindings?.identifiers.has(entity) ||
             !!modelBindings?.identifiers.has(entity + '_baby') || !!modelBindings?.identifiers.has(entity + '_wool') ||
