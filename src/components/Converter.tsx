@@ -45,6 +45,8 @@ interface ConverterProps {
   initialDirection?: ConversionDirection;
   initialJavaVersion?: string;
   initialBedrockVersion?: string;
+  initialSourceJavaVersion?: string;
+  initialSourceBedrockVersion?: string;
 }
 
 export default function Converter({
@@ -53,6 +55,8 @@ export default function Converter({
   initialDirection = 'java-to-bedrock',
   initialJavaVersion = DEFAULT_JAVA_VERSION_ID,
   initialBedrockVersion = DEFAULT_BEDROCK_VERSION_ID,
+  initialSourceJavaVersion,
+  initialSourceBedrockVersion,
 }: ConverterProps) {
   const [direction, setDirection] = useState<ConversionDirection>(initialDirection);
   const [file, setFile] = useState<File | null>(null);
@@ -62,8 +66,8 @@ export default function Converter({
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [selectedJavaVersion, setSelectedJavaVersion] = useState(initialJavaVersion);
   const [selectedBedrockVersion, setSelectedBedrockVersion] = useState(initialBedrockVersion);
-  const [sourceJavaVersion, setSourceJavaVersion] = useState(initialJavaVersion);
-  const [sourceBedrockVersion, setSourceBedrockVersion] = useState(initialBedrockVersion);
+  const [sourceJavaVersion, setSourceJavaVersion] = useState(initialSourceJavaVersion ?? initialJavaVersion);
+  const [sourceBedrockVersion, setSourceBedrockVersion] = useState(initialSourceBedrockVersion ?? initialBedrockVersion);
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);

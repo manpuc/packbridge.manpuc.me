@@ -23,6 +23,7 @@ const hubCopy = getConvertHubCopy(lang);
 const allPages = getAllVersionPages();
 const j2bPages = allPages.filter((p) => p.direction === "java-to-bedrock");
 const b2jPages = allPages.filter((p) => p.direction === "bedrock-to-java");
+const updatePages = allPages.filter((p) => p.direction === "java-to-java" || p.direction === "bedrock-to-bedrock");
 const homeHref = `/${lang}`;
 const hubHref = getConvertHubHref(lang);
 ---
@@ -92,6 +93,31 @@ const hubHref = getConvertHubHref(lang);
 							>
 								<span class="pair-badge">
 									Bedrock {spec.slugFrom} → Java {spec.slugTo}
+								</span>
+								<span class="pair-arrow" aria-hidden="true">→</span>
+							</a>
+						))
+					}
+				</div>
+			</section>
+
+			<div class="flat-divider" role="separator"></div>
+
+			<section class="hub-section">
+				<div class="hub-section-header">
+					<h2 class="hub-section-title">{hubCopy.updateHeading}</h2>
+					<p class="hub-section-sub">{hubCopy.updateSub}</p>
+				</div>
+				<div class="pair-list">
+					{
+						updatePages.map((spec) => (
+							<a
+								href={getVersionPageHref(lang, spec)}
+								class="pair-item"
+								data-astro-prefetch="tap"
+							>
+								<span class="pair-badge">
+									{spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugTo}
 								</span>
 								<span class="pair-arrow" aria-hidden="true">→</span>
 							</a>
