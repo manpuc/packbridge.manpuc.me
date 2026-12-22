@@ -173,14 +173,15 @@ it('preserves partial alpha or ambiguous leather colors and reports the unavaila
   expect(rev.report.details.find(d => d.filename === b + '.tga')).toMatchObject({ status: 'converted', warning: true });
 });
 
-it('prefers the tga sheep texture over a coexisting png and counts only the winner', async () => {
-  const png = texture(64, 32, 1, [[9, 9, rgba(10, 20, 30)]]);
-  const tga = texture(64, 32, 1, [[9, 9, rgba(200, 100, 50)]], true);
+it('prefers the tga leather texture over a coexisting png and counts only the winner', async () => {
+  const png = texture(16, 16, 1, [[1, 1, rgba(80, 80, 80)]]);
+  const tga = texture(16, 16, 1, [[1, 1, rgba(80, 80, 80)], [2, 3, [46, 82, 59, 3]]], true);
   const out = await convert('bedrock-to-java', {
-    [beEntity + 'sheep/sheep.png']: png,
-    [beEntity + 'sheep/sheep.tga']: tga,
+    'textures/items/leather_chestplate.png': png,
+    'textures/items/leather_chestplate.tga': tga,
   });
-  const sheepDetails = out.report.details.filter((d) => d.filename.includes('sheep/sheep'));
-  expect(sheepDetails.filter((d) => d.status === 'converted').length).toBeGreaterThan(0);
-  expect(sheepDetails.some((d) => d.status === 'skipped' && d.warning)).toBe(true);
+  const details = out.report.details.filter((d) => d.filename.includes('leather_chestplate'));
+  expect(details.filter((d) => d.status === 'converted').length).toBeGreaterThan(0);
+  expect(details.some((d) => d.status === 'skipped' && d.warning)).toBe(true);
+  expect(out.files[java + 'item/leather_chestplate_overlay.png']).toBeDefined();
 });
