@@ -1509,6 +1509,20 @@ export async function convertBuffer(
         continue;
       }
 
+      if (
+        direction === 'java-to-bedrock' &&
+        /^assets\/minecraft\/textures\/entity\/projectiles\/spectral_arrow\.png$/i.test(path)
+      ) {
+        report.skippedCount++;
+        report.details.push({
+          filename: path,
+          status: 'skipped',
+          warning: true,
+          reason: 'Bedrock has no separate spectral arrow entity texture; skipped so the normal arrow texture is not overwritten',
+        });
+        continue;
+      }
+
       let isLowPriorityFallback = isLowPriorityBlockFallback || isLowPriorityGuiFallback;
       if (isLowPriorityFallback && targetPath && targetFiles[targetPath]) {
         report.skippedCount++;
