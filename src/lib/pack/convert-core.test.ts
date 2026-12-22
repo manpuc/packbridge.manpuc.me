@@ -4587,6 +4587,18 @@ describe('convertBuffer', () => {
     );
     expect(noOverlay.report.details.some(d => d.warning && /No potion_overlay/.test(d.reason ?? ''))).toBe(true);
 
+    // Splash/lingering only, no overlay -> still warns for each bottle
+    const splashOnly = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/items/potion_bottle_splash.png': bottle,
+        'textures/items/potion_bottle_lingering.png': bottle,
+      })),
+      'potion.mcpack', opts
+    );
+    const splashWarnings = splashOnly.report.details.filter(d => d.warning && /No potion_overlay/.test(d.reason ?? ''));
+    expect(splashWarnings.length).toBe(2);
+
     // Size mismatch -> warning
     const smallOverlay = encodeRgbaToPngSync(8, 8, new Uint8Array(8 * 8 * 4).fill(255));
     const mismatch = await convertBuffer(

@@ -3159,8 +3159,8 @@ export async function convertBuffer(
       }
 
       if (direction === 'bedrock-to-java') {
-        const itemDir = targetFiles['assets/minecraft/textures/item/potion_overlay.png'] ||
-          targetFiles['assets/minecraft/textures/item/potion.png']
+        const potionNames = ['potion_overlay', 'potion', 'splash_potion', 'lingering_potion'];
+        const itemDir = potionNames.some((n) => targetFiles[`assets/minecraft/textures/item/${n}.png`])
           ? 'assets/minecraft/textures/item'
           : 'assets/minecraft/textures/items';
         const overlayEntry = targetFiles[`${itemDir}/potion_overlay.png`];
