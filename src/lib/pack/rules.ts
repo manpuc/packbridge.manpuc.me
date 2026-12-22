@@ -23,6 +23,10 @@ export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
   { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite\.png$/, replace: 'textures/entity/frostbite/frostbite.png' },
   { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite_baby\.png$/, replace: 'textures/entity/frostbite/frostbite_baby.png' },
   { match: /^assets\/minecraft\/textures\/entity\/projectiles\/arrow\.png$/, replace: 'textures/entity/arrows.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/chicken\/temperate_chicken\.png$/, replace: 'textures/entity/chicken/chicken.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/chicken\/warm_chicken\.png$/, replace: 'textures/entity/chicken/chicken_warm.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/chicken\/cold_chicken\.png$/, replace: 'textures/entity/chicken/chicken_cold.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/pig\/temperate_pig\.png$/, replace: 'textures/entity/pig/pig_v3.png' },
   // Generic regex rules as fallback
   { match: /^assets\/minecraft\/textures\/item\/bow\.png$/, replace: 'textures/items/bow_standby.png' },
   { match: /^assets\/minecraft\/textures\/blocks?\/(.*)$/, replace: 'textures/blocks/$1' },
