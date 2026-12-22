@@ -26,12 +26,14 @@ import {
   classifyBedrockDialPath,
   stitchDialAtlas,
   sliceDialAtlas,
+  stripPotionLiquid,
   type DialItemKind,
 } from './processors/items';
 import {
   parseJavaAnimation,
   generateJavaAnimation,
   expandBedrockFlipbookEntry,
+  getVanillaJavaAnimationMcmeta,
   type FlipbookEntry,
 } from './processors/animation';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPackFormat, extractMinPackFormat } from './versions';
@@ -1384,6 +1386,20 @@ export async function convertBuffer(
         }
       } else if (direction === 'java-to-bedrock' && targetPath && /^sounds\/.+\.(ogg|fsb|wav|mp3)$/i.test(targetPath)) {
         targetPath = targetPath.toLowerCase();
+      }
+
+      if (
+        direction === 'bedrock-to-java' &&
+        /^textures\/items\/potion_bottle_(?!drinkable\.|empty\.|splash\.|lingering\.)[^/]+\.(?:png|tga)$/i.test(relativePath)
+      ) {
+        report.skippedCount++;
+        report.details.push({
+          filename: path,
+          status: 'skipped',
+          warning: true,
+          reason: 'Per-effect Bedrock potion textures cannot be restored in Java (base bottle + tinted potion overlay); potion colors come from the Java tint',
+        });
+        continue;
       }
 
       let isLowPriorityFallback = isLowPriorityBlockFallback || isLowPriorityGuiFallback;
@@ -3128,11 +3144,29 @@ export async function convertBuffer(
               }
             } catch { }
           }
-          const finalMcmeta = fallbackMcmeta || JSON.stringify({ animation: {} }, null, 2);
+          const finalMcmeta = fallbackMcmeta || getVanillaJavaAnimationMcmeta(pngPath) || JSON.stringify({ animation: {} }, null, 2);
           targetFiles[mcmetaPath] = [strToU8(finalMcmeta), { level: getFileCompressionLevel(mcmetaPath) }];
           writtenJavaMcmetas.set(mcmetaPath, finalMcmeta);
           report.convertedCount++;
           report.details.push({ filename: pngPath, status: 'converted', outputPath: mcmetaPath });
+        }
+      }
+
+      if (direction === 'bedrock-to-java') {
+        const itemDir = targetFiles['assets/minecraft/textures/item/potion_overlay.png']
+          ? 'assets/minecraft/textures/item'
+          : 'assets/minecraft/textures/items';
+        const overlayEntry = targetFiles[`${itemDir}/potion_overlay.png`];
+        if (overlayEntry) {
+          for (const name of ['potion', 'splash_potion', 'lingering_potion']) {
+            const bottlePath = `${itemDir}/${name}.png`;
+            const bottleEntry = targetFiles[bottlePath];
+            if (!bottleEntry) continue;
+            const stripped = stripPotionLiquid(bottleEntry[0], overlayEntry[0]);
+            if (stripped) {
+              targetFiles[bottlePath] = [stripped, { level: getFileCompressionLevel(bottlePath) }];
+            }
+          }
         }
       }
 

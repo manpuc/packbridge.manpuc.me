@@ -244,3 +244,68 @@ export function generateJavaAnimation(entry: FlipbookEntry, frameHeight?: number
 
   return JSON.stringify(mcmeta, null, 2);
 }
+
+/**
+ * Vanilla Java animation settings for block textures whose Bedrock packs often
+ * rely on the game's built-in flipbook definitions instead of shipping their
+ * own flipbook_textures.json entry (e.g. Faithful Bedrock only defines kelp).
+ * Without these, the tall-strip fallback emitted {"animation":{}} (frametime 1),
+ * making prismarine etc. rotate at 1 tick per frame.
+ */
+const VANILLA_JAVA_ANIMATION_DEFAULTS: Record<string, { frametime: number; interpolate?: boolean; frames?: number[] }> = {
+  prismarine: { frametime: 300, interpolate: true, frames: [0, 1, 0, 2, 0, 3, 0, 1, 2, 1, 3, 1, 0, 2, 1, 2, 3, 2, 0, 3, 1, 3] },
+  sea_lantern: { frametime: 5 },
+  lantern: { frametime: 8 },
+  soul_lantern: { frametime: 8 },
+  copper_lantern: { frametime: 8 },
+  exposed_copper_lantern: { frametime: 8 },
+  weathered_copper_lantern: { frametime: 8 },
+  oxidized_copper_lantern: { frametime: 8 },
+  campfire_fire: { frametime: 2 },
+  soul_campfire_fire: { frametime: 2 },
+  campfire_log_lit: { frametime: 20, interpolate: true },
+  soul_campfire_log_lit: { frametime: 20, interpolate: true },
+  lava_still: { frametime: 2 },
+  lava_flow: { frametime: 3 },
+  water_still: { frametime: 2 },
+  magma: { frametime: 8, interpolate: true, frames: [0, 1, 2] },
+  command_block_front: { frametime: 10, interpolate: true },
+  command_block_back: { frametime: 10, interpolate: true },
+  command_block_side: { frametime: 10, interpolate: true },
+  command_block_conditional: { frametime: 10, interpolate: true },
+  chain_command_block_front: { frametime: 10, interpolate: true },
+  chain_command_block_back: { frametime: 10, interpolate: true },
+  chain_command_block_side: { frametime: 10, interpolate: true },
+  chain_command_block_conditional: { frametime: 10, interpolate: true },
+  repeating_command_block_front: { frametime: 10, interpolate: true },
+  repeating_command_block_back: { frametime: 10, interpolate: true },
+  repeating_command_block_side: { frametime: 10, interpolate: true },
+  repeating_command_block_conditional: { frametime: 10, interpolate: true },
+  crimson_stem: { frametime: 10, interpolate: true },
+  warped_stem: { frametime: 10, interpolate: true },
+  sculk: { frametime: 20, interpolate: true },
+  sculk_vein: { frametime: 20, interpolate: true },
+  sculk_sensor_tendril_inactive: { frametime: 2 },
+  sculk_shrieker_inner_top: { frametime: 6, interpolate: true },
+  sculk_shrieker_can_summon_inner_top: { frametime: 3, interpolate: true },
+  seagrass: { frametime: 2 },
+  tall_seagrass_bottom: { frametime: 2 },
+  tall_seagrass_top: { frametime: 2 },
+  kelp: { frametime: 2 },
+  kelp_plant: { frametime: 2 },
+  blast_furnace_front_on: { frametime: 10, interpolate: true },
+  smoker_front_on: { frametime: 4 },
+  firefly_bush_emissive: { frametime: 3 },
+};
+
+export function getVanillaJavaAnimationMcmeta(javaPngPath: string): string | null {
+  const base = javaPngPath.split('/').pop()?.replace(/\.png$/i, '').toLowerCase() ?? '';
+  const def = Object.hasOwn(VANILLA_JAVA_ANIMATION_DEFAULTS, base)
+    ? VANILLA_JAVA_ANIMATION_DEFAULTS[base]
+    : null;
+  if (!def) return null;
+  const animation: Record<string, unknown> = { frametime: def.frametime };
+  if (def.interpolate) animation.interpolate = true;
+  if (def.frames) animation.frames = def.frames;
+  return JSON.stringify({ animation }, null, 2);
+}

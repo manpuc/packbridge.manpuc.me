@@ -4473,4 +4473,56 @@ describe('convertBuffer', () => {
     expect(unzipSync(grassOrderA.buffer)['assets/minecraft/textures/block/grass_block_side.png']).toBeDefined();
     expect(unzipSync(grassOrderB.buffer)['assets/minecraft/textures/block/grass_block_side.png']).toBeDefined();
   });
+
+  it('uses vanilla animation defaults and strips baked potion liquid (Faithful BE regression)', async () => {
+    const manifest = strToU8(JSON.stringify({
+      format_version: 2,
+      header: { name: 'FaithfulLike', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 26, 70] },
+      modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+    }));
+    // Tall prismarine strip, no flipbook entry (pack relies on vanilla Bedrock flipbook defaults)
+    const prism = encodeRgbaToPngSync(16, 64, new Uint8Array(16 * 64 * 4).fill(200));
+    const seaLantern = encodeRgbaToPngSync(16, 80, new Uint8Array(16 * 80 * 4).fill(210));
+    // Bottle with opaque blue liquid baked in + grayscale overlay covering the liquid area
+    const bottleRgba = new Uint8Array(16 * 16 * 4);
+    const overlayRgba = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 16 * 16; i++) {
+      bottleRgba.set([44, 73, 156, 255], i * 4); // blue liquid everywhere
+      if (i % 16 >= 4 && i % 16 < 12 && Math.floor(i / 16) >= 6) {
+        overlayRgba.set([197, 197, 197, 255], i * 4); // liquid area
+      }
+    }
+    const { buffer, report } = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/blocks/prismarine_rough.png': prism,
+        'textures/blocks/sea_lantern.png': seaLantern,
+        'textures/items/potion_bottle_drinkable.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+        'textures/items/potion_bottle_splash.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+        'textures/items/potion_bottle_lingering.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+        'textures/items/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlayRgba),
+        'textures/items/potion_bottle_heal.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+      })),
+      'faithful-like.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '26.3.0', bedrockVersionId: '1.26.60' }
+    );
+    const out = unzipSync(buffer);
+    const prismMcmeta = JSON.parse(strFromU8(out['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(prismMcmeta.animation.frametime).toBe(300);
+    expect(prismMcmeta.animation.interpolate).toBe(true);
+    const seaMcmeta = JSON.parse(strFromU8(out['assets/minecraft/textures/block/sea_lantern.png.mcmeta']));
+    expect(seaMcmeta.animation.frametime).toBe(5);
+    for (const name of ['potion', 'splash_potion', 'lingering_potion']) {
+      const decoded = decodePngToRgbaSync(out[`assets/minecraft/textures/item/${name}.png`]);
+      expect(decoded).not.toBeNull();
+      // Liquid area (overlay-covered) must be transparent so Java tint shows; glass area stays opaque
+      const liquidIdx = (10 * 16 + 8) * 4;
+      const glassIdx = (2 * 16 + 2) * 4;
+      expect(decoded!.rgba[liquidIdx + 3]).toBe(0);
+      expect(decoded!.rgba[glassIdx + 3]).toBe(255);
+    }
+    // Per-effect Bedrock bottles cannot be restored in Java base+overlay form: warn explicitly
+    expect(report.details.some(d => d.warning && /potion/i.test(d.reason ?? ''))).toBe(true);
+    expect(out['assets/minecraft/textures/item/potion_bottle_heal.png']).toBeUndefined();
+  });
 });

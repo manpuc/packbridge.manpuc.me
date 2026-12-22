@@ -212,3 +212,25 @@ export function generateItemTexture(
 
   return JSON.stringify(itemTexture, null, 2);
 }
+
+/**
+ * Bedrock potion bottle textures bake the (blue) liquid into the bottle sprite,
+ * while Java renders a tinted potion_overlay underneath a mostly-transparent
+ * bottle. Copying the Bedrock bottle as-is covers the tinted overlay, so every
+ * potion looks blue. Clear base pixels where the overlay is opaque.
+ */
+export function stripPotionLiquid(baseBytes: Uint8Array, overlayBytes: Uint8Array): Uint8Array | null {
+  const base = decodeImageToRgbaSync(baseBytes);
+  const overlay = decodeImageToRgbaSync(overlayBytes);
+  if (!base || !overlay || base.width !== overlay.width || base.height !== overlay.height) return null;
+  const rgba = new Uint8Array(base.rgba);
+  let changed = false;
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (overlay.rgba[i + 3] > 0 && rgba[i + 3] > 0) {
+      rgba[i + 3] = 0;
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+  return encodeRgbaToPngSync(base.width, base.height, rgba);
+}
