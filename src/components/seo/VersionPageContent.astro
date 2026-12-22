@@ -118,7 +118,11 @@ const currentHref = getVersionPageHref(lang, spec);
 								<span>
 									{other.direction === "java-to-bedrock"
 										? `Java ${other.slugFrom} → Bedrock ${other.slugTo}`
-										: `Bedrock ${other.slugFrom} → Java ${other.slugTo}`}
+										: other.direction === "bedrock-to-java"
+											? `Bedrock ${other.slugFrom} → Java ${other.slugTo}`
+											: other.direction === "java-to-java"
+												? `Java ${other.slugFrom} → Java ${other.slugTo}`
+												: `Bedrock ${other.slugFrom} → Bedrock ${other.slugTo}`}
 								</span>
 								<span class="arrow" aria-hidden="true">→</span>
 							</a>
