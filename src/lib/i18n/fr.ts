@@ -121,7 +121,7 @@ const fr: Translation = {
 	betaWarningAudioReencode: 'Télécharge ~10 Mo de bibliothèques FFmpeg lors de la première utilisation et ré-encode les fichiers .wav/.mp3 ou .ogg non 44,1 kHz/non Vorbis tout en préservant les canaux mono/stéréo (augmente le temps de conversion et la charge CPU).',
 	betaWarningGuiConversion: 'Découpe dynamiquement icons.png et widgets.png, ce qui peut augmenter l\'utilisation de la mémoire sur les packs HD. En raison des différences structurelles entre Java et Bedrock, certains inventaires ou conteneurs peuvent ne pas s\'aligner parfaitement.',
 	betaWarningPbrConversion: 'Convertit les textures PBR Bedrock (_mer/_normal) et LabPBR Java (_s/_n). Allonge le temps de traitement et nécessite un mod de shaders (Iris/OptiFine) sur Java.',
-	betaWarningModelConversion: 'Convertit expérimentalement les modèles 3D et la géométrie d\'entités (.geo.json ⇄ .json / OptiFine CEM .jem). Les modèles ou entités peuvent s\'afficher incorrectement. S\'ils semblent cassés, désactivez cette option.',
+	betaWarningModelConversion: 'Convertit expérimentalement les modèles 3D et la géométrie d\'entités (.geo.json ⇄ .json / OptiFine CEM .jem). Les modèles ou entités peuvent s\'afficher incorrectement. S\'ils semblent cassés, désactivez cette option. Désactivé, les textures de modèles/entités concernées ne sont pas converties et s\'affichent en vanilla.',
 };
 
 export default fr;

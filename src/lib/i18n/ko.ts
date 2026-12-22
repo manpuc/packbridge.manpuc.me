@@ -121,7 +121,7 @@ const ko: Translation = {
 	betaWarningAudioReencode: '최초 실행 시 약 10MB의 FFmpeg 라이브러리를 로드하여 .wav/.mp3 및 비 44.1kHz/비 Vorbis .ogg를 모노/스테레오 채널을 유지한 채 재인코딩합니다(변환 시간과 CPU 부하 증가).',
 	betaWarningGuiConversion: 'icons.png와 widgets.png를 동적으로 잘라내므로 고해상도 팩에서 메모리 사용량이 늘어날 수 있습니다. 또한 Java와 Bedrock 간의 GUI 구조 차이로 인해 일부 보관함 또는 컨테이너 화면이 완벽하게 맞지 않을 수 있습니다.',
 	betaWarningPbrConversion: 'Bedrock RTX/Deferred PBR 맵(_mer/_normal)과 Java LabPBR 셰이더 맵(_s/_n)을 상호 변환합니다. 픽셀 단위 연산으로 처리 시간이 늘어나며 Java에서는 Iris/OptiFine 등의 모드가 필요합니다.',
-	betaWarningModelConversion: '3D 블록/아이템 모델 및 엔티티 지오메트리(.geo.json ⇄ .json / OptiFine CEM .jem)를 실험적으로 변환합니다. 모델이나 엔티티 표시가 깨질 수 있습니다. 깨져 보이면 OFF로 해주세요.',
+	betaWarningModelConversion: '3D 블록/아이템 모델 및 엔티티 지오메트리(.geo.json ⇄ .json / OptiFine CEM .jem)를 실험적으로 변환합니다. 모델이나 엔티티 표시가 깨질 수 있습니다. 깨져 보이면 OFF로 해주세요. OFF에서는 대상 모델/엔티티 텍스처를 변환하지 않으며 바닐라로 표시됩니다.',
 };
 
 export default ko;
