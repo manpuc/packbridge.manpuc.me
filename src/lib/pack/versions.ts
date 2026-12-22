@@ -13,7 +13,7 @@ export interface BedrockVersion {
 }
 
 export const JAVA_VERSIONS: JavaVersion[] = [
-  { id: '26.4.0', name: '26.4', packFormat: 104 },
+  { id: '26.4.0', name: '26.4 - 26.4.1', packFormat: 104 },
   { id: '26.3.0', name: '26.3', packFormat: 97 },
   { id: '26.2.0', name: '26.2', packFormat: 88 },
   { id: '26.1.0', name: '26.1', packFormat: 84 },
