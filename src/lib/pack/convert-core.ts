@@ -3200,13 +3200,17 @@ export async function convertBuffer(
             report.details.push({ filename: `textures/items/${baseName}.png`, status: 'converted', warning: true, reason: water.warning });
             continue;
           }
-          for (const [effect, color] of BEDROCK_POTION_EFFECTS) {
+          const minEngine = targetBedrockVersion.minEngineVersion;
+          const effects = BEDROCK_POTION_EFFECTS.filter(([effect]) =>
+            compareBedrockVersion(minEngine, [1, 13, 0]) >= 0 || (effect !== 'slowFall' && effect !== 'turtleMaster'));
+          for (const [effect, color] of effects) {
             const outPath = `textures/items/${effectPrefix}${effect}.png`;
             if (targetFiles[outPath]) continue;
             const composed = composePotionBottle(bottleEntry[0] as Uint8Array, overlayEntry[0] as Uint8Array, color);
             if (composed.bytes) {
               targetFiles[outPath] = [composed.bytes, { level: getFileCompressionLevel(outPath) }];
               report.convertedCount++;
+              report.details.push({ filename: `textures/items/${baseName}.png`, status: 'converted', outputPath: outPath, reason: 'Generated per-effect Bedrock potion texture from Java overlay (vanilla effect color)' });
             }
           }
         }

@@ -4657,6 +4657,18 @@ describe('convertBuffer', () => {
     expect([heal!.rgba[idx], heal!.rgba[idx + 1], heal!.rgba[idx + 2], heal!.rgba[idx + 3]]).toEqual([0xf8, 0x24, 0x23, 255]);
     expect(out['textures/items/potion_bottle_splash_heal.png']).toBeDefined();
     expect(out['textures/items/potion_bottle_lingering_heal.png']).toBeDefined();
+    const old = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'pack.mcmeta': mcmeta,
+        'assets/minecraft/textures/item/potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlay),
+      })),
+      'potion-old.zip',
+      { ...baseOptions, direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId: '1.12.0' }
+    );
+    const oldOut = unzipSync(old.buffer);
+    expect(oldOut['textures/items/potion_bottle_slowFall.png']).toBeUndefined();
+    expect(oldOut['textures/items/potion_bottle_heal.png']).toBeDefined();
     const water = decodePngToRgbaSync(out['textures/items/potion_bottle_drinkable.png']);
     expect([water!.rgba[idx], water!.rgba[idx + 1], water!.rgba[idx + 2]]).toEqual([0x38, 0x5d, 0xc6]);
   });
