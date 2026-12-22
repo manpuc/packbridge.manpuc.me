@@ -56,6 +56,7 @@ import {
   type CropBox
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
+import { createModelAssetFilter } from './processors/model-texture-scope';
 import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
@@ -408,6 +409,24 @@ export async function convertBuffer(
     normalFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number };
     heightmapFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number };
   }
+  const skipModelAsset = !options.enableModelConversion &&
+    (direction === 'java-to-bedrock' || direction === 'bedrock-to-java')
+    ? createModelAssetFilter(direction, (function* (): IterableIterator<[string, Uint8Array]> {
+        for (const path of filePaths) {
+          if (!path.startsWith(packRoot)) continue;
+          let relative = path.slice(packRoot.length);
+          const subpack = relative.match(/^subpacks\/([^/]+)\/(.+)$/);
+          if (subpack) {
+            if (subpack[1] !== activeSubpackFolder) continue;
+            relative = subpack[2];
+          } else if (activeSubpackPaths.has(relative.toLowerCase())) {
+            continue;
+          }
+          yield [relative, sourceFiles[path]];
+        }
+      })())
+    : undefined;
+
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   const claimedBedrockPbrFiles = new Set<string>();
   const claimedBedrockColorAliases = new Set<string>();
@@ -424,6 +443,7 @@ export async function convertBuffer(
       } else if (activeSubpackPaths.has(rel.toLowerCase())) {
         continue;
       }
+      if (skipModelAsset?.(rel)) continue;
       bedrockActiveFiles.set(rel.toLowerCase(), { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
     }
 
@@ -758,6 +778,11 @@ export async function convertBuffer(
       // Upgrade legacy Java source to modern layout so Bedrock mappings can resolve.
       // Never apply Java 1.13 reverse-renames on the Bedrock path (pack_format 4 is shared by 1.13 and 1.14).
       relativePath = normalizeLegacyPath(relativePath, sourcePackFormat === 4 ? 5 : sourcePackFormat);
+    }
+
+    if (skipModelAsset?.(relativePath)) {
+      recordClassifiedSkip(path, '3D Model conversion is disabled (Beta)', 'UNSUPPORTED_TARGET');
+      continue;
     }
 
     try {
