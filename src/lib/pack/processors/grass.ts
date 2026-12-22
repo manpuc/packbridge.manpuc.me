@@ -183,7 +183,16 @@ export function splitBedrockGrassSideForJava(
   }
 
   if (!hasLowAlpha) {
-    return { sidePng: encodeRgbaToPngSync(width, height, rgba), overlayPng: null };
+    // All pixels are tint-masked. Fully opaque input passes through; any
+    // semi-transparent alpha (128-254) must still split, otherwise the Java
+    // block side would stay transparent.
+    let allOpaque = true;
+    for (let i = 3; i < rgba.length; i += 4) {
+      if (rgba[i] !== 255) { allOpaque = false; break; }
+    }
+    if (allOpaque) {
+      return { sidePng: encodeRgbaToPngSync(width, height, rgba), overlayPng: null };
+    }
   }
 
   if (!hasHighAlpha) {

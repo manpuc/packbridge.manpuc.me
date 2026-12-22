@@ -149,4 +149,19 @@ describe('grass texture processor', () => {
     expect(splitLow?.overlayPng).toBeNull();
     expect(Array.from(decodePngToRgbaSync(splitLow!.sidePng)!.rgba)).toEqual([80, 60, 40, 255]);
   });
+
+  it('splitBedrockGrassSideForJava opacifies all-semi-transparent tint mask (alpha 128-254)', () => {
+    const semi = encodeRgbaToPngSync(2, 1, new Uint8Array([
+      200, 200, 200, 128,
+      200, 200, 200, 254,
+    ]));
+    const split = splitBedrockGrassSideForJava(semi);
+    expect(split?.overlayPng).not.toBeNull();
+    const side = decodePngToRgbaSync(split!.sidePng)!;
+    expect(side.rgba[3]).toBe(255);
+    expect(side.rgba[7]).toBe(255);
+    const overlay = decodePngToRgbaSync(split!.overlayPng!)!;
+    expect(overlay.rgba[3]).toBe(255);
+    expect(overlay.rgba[7]).toBe(255);
+  });
 });
