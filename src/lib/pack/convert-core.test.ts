@@ -4627,4 +4627,37 @@ describe('convertBuffer', () => {
     expect(decoded!.rgba[3]).toBe(255); // under semi-transparent overlay: kept
     expect(decoded!.rgba[7]).toBe(0); // under opaque overlay: cleared
   });
+
+  it('generates per-effect Bedrock potion bottles from Java overlay', async () => {
+    const bottle = new Uint8Array(16 * 16 * 4);
+    const overlay = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 16 * 16; i++) {
+      bottle.set([200, 200, 200, 255], i * 4);
+      if (i % 16 >= 4 && i % 16 < 12 && Math.floor(i / 16) >= 6) {
+        bottle.set([0, 0, 0, 0], i * 4);
+        overlay.set([255, 255, 255, 255], i * 4);
+      }
+    }
+    const mcmeta = strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'P' } }));
+    const { buffer } = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'pack.mcmeta': mcmeta,
+        'assets/minecraft/textures/item/potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/splash_potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/lingering_potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlay),
+      })),
+      'potion.zip',
+      { ...baseOptions, direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70' }
+    );
+    const out = unzipSync(buffer);
+    const idx = (10 * 16 + 8) * 4;
+    const heal = decodePngToRgbaSync(out['textures/items/potion_bottle_heal.png']);
+    expect(heal).not.toBeNull();
+    expect([heal!.rgba[idx], heal!.rgba[idx + 1], heal!.rgba[idx + 2], heal!.rgba[idx + 3]]).toEqual([0xf8, 0x24, 0x23, 255]);
+    expect(out['textures/items/potion_bottle_splash_heal.png']).toBeDefined();
+    expect(out['textures/items/potion_bottle_lingering_heal.png']).toBeDefined();
+    const water = decodePngToRgbaSync(out['textures/items/potion_bottle_drinkable.png']);
+    expect([water!.rgba[idx], water!.rgba[idx + 1], water!.rgba[idx + 2]]).toEqual([0x38, 0x5d, 0xc6]);
+  });
 });

@@ -27,6 +27,9 @@ import {
   stitchDialAtlas,
   sliceDialAtlas,
   stripPotionLiquid,
+  composePotionBottle,
+  BEDROCK_POTION_EFFECTS,
+  POTION_WATER_COLOR,
   type DialItemKind,
 } from './processors/items';
 import {
@@ -3177,6 +3180,38 @@ export async function convertBuffer(
           ...(!sourcePackMcmetaPath ? { reason: 'Generated fallback manifest' } : {}),
         });
       }
+      if (direction === 'java-to-bedrock') {
+        const overlayEntry = targetFiles['textures/items/potion_overlay.png'];
+        const kinds: Array<[string, string]> = [
+          ['potion_bottle_drinkable', 'potion_bottle_'],
+          ['potion_bottle_splash', 'potion_bottle_splash_'],
+          ['potion_bottle_lingering', 'potion_bottle_lingering_'],
+        ];
+        for (const [baseName, effectPrefix] of kinds) {
+          const bottleEntry = targetFiles[`textures/items/${baseName}.png`];
+          if (!bottleEntry) continue;
+          if (!overlayEntry) {
+            report.details.push({ filename: `textures/items/${baseName}.png`, status: 'converted', warning: true, reason: 'No potion_overlay in pack; per-effect Bedrock potion textures were not generated and potion liquid may be invisible' });
+            continue;
+          }
+          const water = composePotionBottle(bottleEntry[0] as Uint8Array, overlayEntry[0] as Uint8Array, POTION_WATER_COLOR);
+          if (water.bytes) targetFiles[`textures/items/${baseName}.png`] = [water.bytes, { level: getFileCompressionLevel(baseName) }];
+          if (water.warning) {
+            report.details.push({ filename: `textures/items/${baseName}.png`, status: 'converted', warning: true, reason: water.warning });
+            continue;
+          }
+          for (const [effect, color] of BEDROCK_POTION_EFFECTS) {
+            const outPath = `textures/items/${effectPrefix}${effect}.png`;
+            if (targetFiles[outPath]) continue;
+            const composed = composePotionBottle(bottleEntry[0] as Uint8Array, overlayEntry[0] as Uint8Array, color);
+            if (composed.bytes) {
+              targetFiles[outPath] = [composed.bytes, { level: getFileCompressionLevel(outPath) }];
+              report.convertedCount++;
+            }
+          }
+        }
+      }
+
     } else if (direction === 'bedrock-to-java' || direction === 'java-to-java') {
       if (direction === 'bedrock-to-java') {
         const allFlipbookSources = new Set<string>();
