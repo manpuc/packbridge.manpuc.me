@@ -252,7 +252,8 @@ export const BEDROCK_POTION_EFFECTS: Array<[string, number]> = [
   ['turtleMaster', 0x8b80e3], ['waterBreathing', 0x98dac0], ['heal', 0xf82423],
   ['harm', 0xa9656a], ['poison', 0x87a363], ['regeneration', 0xcd5cab],
   ['damageBoost', 0xffc700], ['weakness', 0x484d48], ['wither', 0x736156],
-  ['slowFall', 0xfeead6],
+  ['slowFall', 0xfeead6], ['windCharged', 0xbdc9ff], ['weaving', 0x78695a],
+  ['oozing', 0x99ffa3], ['infested', 0x8c9b8c],
 ];
 export const POTION_WATER_COLOR = 0x385dc6;
 
