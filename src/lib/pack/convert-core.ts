@@ -3227,6 +3227,7 @@ export async function convertBuffer(
             if (composed.bytes) {
               targetFiles[outPath] = [composed.bytes, { level: getFileCompressionLevel(outPath) }];
               extraItemTextureEntries[`${effectPrefix}${effect}`] = outPath.replace(/\.png$/i, '');
+              allTargetTextures.add(outPath);
               report.convertedCount++;
               report.details.push({ filename: `textures/items/${baseName}.png`, status: 'converted', outputPath: outPath, reason: 'Generated per-effect Bedrock potion texture from Java overlay (vanilla effect color)' });
             }
@@ -3242,11 +3243,13 @@ export async function convertBuffer(
             return true;
           });
           for (const [effect, color] of effects) {
-            const outPath = `textures/items/tipped_arrow_${effect}.png`;
+            const arrowNames: Record<string, string> = { moveSpeed: 'swift', moveSlowdown: 'slow', damageBoost: 'strength', heal: 'healing', jump: 'leaping', regeneration: 'regen', fireResistance: 'fireres', waterBreathing: 'waterbreathing', nightVision: 'nightvision', turtleMaster: 'turtlemaster', slowFall: 'slowfalling' };
+            const outPath = `textures/items/tipped_arrow_${arrowNames[effect] ?? effect}.png`;
             if (targetFiles[outPath]) continue;
             const composed = composePotionBottle(arrowBase[0] as Uint8Array, arrowHead[0] as Uint8Array, color);
             if (composed.bytes) {
               targetFiles[outPath] = [composed.bytes, { level: getFileCompressionLevel(outPath) }];
+              allTargetTextures.add(outPath);
               report.convertedCount++;
               report.details.push({ filename: 'textures/items/tipped_arrow_base.png', status: 'converted', outputPath: outPath, reason: 'Generated per-effect Bedrock tipped arrow texture from Java base+head (vanilla effect color)' });
             }
