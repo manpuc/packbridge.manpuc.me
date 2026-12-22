@@ -145,8 +145,7 @@ export default function Converter({
       setReport(null);
       setDownloadUrl(null);
       setError(null);
-      setDirection(initialDirection);
-    setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
+      setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
       setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
       setIsAutoDetected(false);
 

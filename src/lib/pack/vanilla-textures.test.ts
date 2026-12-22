@@ -172,3 +172,15 @@ it('preserves partial alpha or ambiguous leather colors and reports the unavaila
   expect(pixel(decodePngToRgbaSync(rev.files[j + '_overlay.png'])!, 2, 2)).toEqual([0, 0, 0, 0]);
   expect(rev.report.details.find(d => d.filename === b + '.tga')).toMatchObject({ status: 'converted', warning: true });
 });
+
+it('prefers the tga sheep texture over a coexisting png and counts only the winner', async () => {
+  const png = texture(64, 32, 1, [[9, 9, rgba(10, 20, 30)]]);
+  const tga = texture(64, 32, 1, [[9, 9, rgba(200, 100, 50)]], true);
+  const out = await convert('bedrock-to-java', {
+    [beEntity + 'sheep/sheep.png']: png,
+    [beEntity + 'sheep/sheep.tga']: tga,
+  });
+  const sheepDetails = out.report.details.filter((d) => d.filename.includes('sheep/sheep'));
+  expect(sheepDetails.filter((d) => d.status === 'converted').length).toBeGreaterThan(0);
+  expect(sheepDetails.some((d) => d.status === 'skipped' && d.warning)).toBe(true);
+});

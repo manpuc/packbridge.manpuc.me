@@ -840,10 +840,12 @@ export async function convertBuffer(
             continue;
           }
           for (const { path: outputPath, bytes } of special.files) {
+            const alreadyWritten = Boolean(targetFiles[outputPath]);
+            if (alreadyWritten) demoteReplacedDetail(outputPath, path);
             targetFiles[outputPath] = [bytes, { level: getFileCompressionLevel(outputPath) }];
             targetFileWinners.set(outputPath, path);
             allTargetTextures.add(outputPath);
-            report.convertedCount++;
+            if (!alreadyWritten) report.convertedCount++;
             const detail: ConversionResult = {
               filename: path, status: 'converted', outputPath,
               ...(special.warning ? { warning: true, reason: special.warning } : {}),
