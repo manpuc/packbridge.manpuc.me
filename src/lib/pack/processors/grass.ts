@@ -171,16 +171,26 @@ export function splitBedrockGrassSideForJava(
 
   const { width, height, rgba } = img;
   const totalPixels = width * height;
-  let hasZeroAlpha = false;
+  // Bedrock alpha here is a biome-tint mask, not real transparency. Some packs
+  // (e.g. John Smith Legacy) author untinted dirt with near-zero alpha (2)
+  // instead of exactly 0, so treat anything below the tint threshold as mask-off.
+  let hasLowAlpha = false;
   let hasHighAlpha = false;
   for (let i = 3; i < rgba.length; i += 4) {
-    if (rgba[i] === 0) hasZeroAlpha = true;
-    else if (rgba[i] >= 128) hasHighAlpha = true;
-    if (hasZeroAlpha && hasHighAlpha) break;
+    if (rgba[i] < 128) hasLowAlpha = true;
+    else hasHighAlpha = true;
+    if (hasLowAlpha && hasHighAlpha) break;
   }
 
-  if (!hasZeroAlpha || !hasHighAlpha) {
+  if (!hasLowAlpha) {
     return { sidePng: encodeRgbaToPngSync(width, height, rgba), overlayPng: null };
+  }
+
+  if (!hasHighAlpha) {
+    // No tinted pixels: just make the side fully opaque, no overlay needed.
+    const sideRgba = new Uint8Array(rgba);
+    for (let i = 3; i < sideRgba.length; i += 4) sideRgba[i] = 255;
+    return { sidePng: encodeRgbaToPngSync(width, height, sideRgba), overlayPng: null };
   }
 
   const sideRgba = new Uint8Array(totalPixels * 4);
