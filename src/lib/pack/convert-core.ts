@@ -3226,6 +3226,7 @@ export async function convertBuffer(
             const composed = composePotionBottle(bottleEntry[0] as Uint8Array, overlayEntry[0] as Uint8Array, color);
             if (composed.bytes) {
               targetFiles[outPath] = [composed.bytes, { level: getFileCompressionLevel(outPath) }];
+              extraItemTextureEntries[`${effectPrefix}${effect}`] = outPath.replace(/\.png$/i, '');
               report.convertedCount++;
               report.details.push({ filename: `textures/items/${baseName}.png`, status: 'converted', outputPath: outPath, reason: 'Generated per-effect Bedrock potion texture from Java overlay (vanilla effect color)' });
             }
