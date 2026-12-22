@@ -1511,7 +1511,7 @@ export async function convertBuffer(
 
       if (
         direction === 'java-to-bedrock' &&
-        /^assets\/minecraft\/textures\/entity\/projectiles\/spectral_arrow\.png$/i.test(path)
+        /(?:^|\/)assets\/minecraft\/textures\/entity\/projectiles\/spectral_arrow\.png$/i.test(path)
       ) {
         report.skippedCount++;
         report.details.push({
