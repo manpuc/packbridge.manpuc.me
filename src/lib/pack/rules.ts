@@ -22,6 +22,7 @@ export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
   { match: /^assets\/minecraft\/textures\/block\/icicle_frustum\.png$/, replace: 'textures/blocks/icicle_frustrum.png' },
   { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite\.png$/, replace: 'textures/entity/frostbite/frostbite.png' },
   { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite_baby\.png$/, replace: 'textures/entity/frostbite/frostbite_baby.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/projectiles\/(arrow|spectral_arrow)\.png$/, replace: 'textures/entity/$1.png' },
   // Generic regex rules as fallback
   { match: /^assets\/minecraft\/textures\/item\/bow\.png$/, replace: 'textures/items/bow_standby.png' },
   { match: /^assets\/minecraft\/textures\/blocks?\/(.*)$/, replace: 'textures/blocks/$1' },
@@ -64,6 +65,7 @@ export const BEDROCK_TO_JAVA_RULES: PathRule[] = [
   { match: /^textures\/blocks?\/icicle_frustrum\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/icicle_frustum.png' },
   { match: /^textures\/entity\/frostbite\/frostbite\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite.png' },
   { match: /^textures\/entity\/frostbite\/frostbite_baby\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite_baby.png' },
+  { match: /^textures\/entity\/(arrow|spectral_arrow)\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/projectiles/$1.png' },
   // Generic regex rules as fallback
   { match: /^textures\/blocks?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },
   { match: /^textures\/items?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1.png' },
