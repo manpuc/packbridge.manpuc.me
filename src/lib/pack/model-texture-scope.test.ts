@@ -14,7 +14,8 @@ const javaModel = {
   'assets/minecraft/textures/entity/zombie/zombie.png': png,
   'assets/minecraft/textures/entity/zombie/zombie_n.png': png,
   'assets/minecraft/textures/entity/equipment/humanoid/leather.png': png,
-  'assets/minecraft/optifine/cem/zombie.jem': json({ models: [] }),
+  'assets/minecraft/optifine/cem/zombie.jem': json({ texture: 'minecraft:textures/model_art/main.png', models: [] }),
+  'assets/minecraft/textures/model_art/main.png': png,
 };
 const bedrockModel = {
   'textures/entity/zombie/zombie.tga': tga,
@@ -29,6 +30,8 @@ const bedrockModel = {
   }),
   'textures/model_art/main.tga': tga,
   'textures/model_art/main_normal.tga': tga,
+  'textures/model_art/main.texture_set.json': json({ 'minecraft:texture_set': { color: 'main', normal: 'detail_map' } }),
+  'textures/model_art/detail_map.tga': tga,
 };
 
 async function run(direction: ConversionDirection, files: Record<string, Uint8Array>, enableModelConversion?: boolean) {

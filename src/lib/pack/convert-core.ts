@@ -56,7 +56,9 @@ import {
   type CropBox
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
-import { createModelAssetFilter } from './processors/model-texture-scope';
+import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } from './processors/model-texture-scope';
+import { convertVanillaEntityTexture, JAVA_DONKEY_BODY, JAVA_DONKEY_SADDLE } from './processors/vanilla-entity-textures';
+import { convertLeatherTexture } from './processors/leather-textures';
 import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
@@ -183,8 +185,8 @@ export async function convertBuffer(
     details: [],
   };
   const zeroConversionEvidence = new WeakMap<ConversionResult, ZeroConversionEvidence>();
-  const recordClassifiedSkip = (filename: string, reason: string, evidence: ZeroConversionEvidence) => {
-    const detail: ConversionResult = { filename, status: 'skipped', reason };
+  const recordClassifiedSkip = (filename: string, reason: string, evidence: ZeroConversionEvidence, warning = false) => {
+    const detail: ConversionResult = { filename, status: 'skipped', reason, ...(warning ? { warning } : {}) };
     report.skippedCount++;
     report.details.push(detail);
     zeroConversionEvidence.set(detail, evidence);
@@ -409,23 +411,37 @@ export async function convertBuffer(
     normalFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number };
     heightmapFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number };
   }
-  const skipModelAsset = !options.enableModelConversion &&
-    (direction === 'java-to-bedrock' || direction === 'bedrock-to-java')
-    ? createModelAssetFilter(direction, (function* (): IterableIterator<[string, Uint8Array]> {
-        for (const path of filePaths) {
-          if (!path.startsWith(packRoot)) continue;
-          let relative = path.slice(packRoot.length);
-          const subpack = relative.match(/^subpacks\/([^/]+)\/(.+)$/);
-          if (subpack) {
-            if (subpack[1] !== activeSubpackFolder) continue;
-            relative = subpack[2];
-          } else if (activeSubpackPaths.has(relative.toLowerCase())) {
-            continue;
-          }
-          yield [relative, sourceFiles[path]];
-        }
-      })())
+  const activeFiles = function* (): IterableIterator<[string, Uint8Array]> {
+    for (const path of filePaths) {
+      if (!path.startsWith(packRoot)) continue;
+      let relative = path.slice(packRoot.length);
+      const subpack = direction === 'bedrock-to-java' ? relative.match(/^subpacks\/([^/]+)\/(.+)$/) : null;
+      if (subpack) {
+        if (subpack[1] !== activeSubpackFolder) continue;
+        relative = subpack[2];
+      } else if (activeSubpackPaths.has(relative.toLowerCase())) {
+        continue;
+      }
+      yield [relative, sourceFiles[path]];
+    }
+  };
+  const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
+  const skipModelAsset = !options.enableModelConversion && crossEdition
+    ? createModelAssetFilter(direction, activeFiles())
     : undefined;
+  const toBedrock = direction === 'java-to-bedrock';
+  const knownJavaSourceFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ??
+    JAVA_VERSIONS.find(version => version.id === options.javaVersionId)?.packFormat;
+  const knownBedrockSourceVersion = sourceBedrockVersion?.minEngineVersion ?? detectedSourceBedrockMinEngine ??
+    BEDROCK_VERSIONS.find(version => version.id === options.bedrockVersionId)?.minEngineVersion;
+  const vanillaPair = crossEdition && (toBedrock
+    ? knownJavaSourceFormat === 104 && targetBedrockVersion.id === '1.26.70'
+    : targetJavaVersion.packFormat === 104 && knownBedrockSourceVersion?.join('.') === '1.26.70');
+  const modelBindings = vanillaPair && options.enableModelConversion
+    ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles()))
+    : undefined;
+  const mergedVanillaTextures = new Map<string, string>();
+  let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
 
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   const claimedBedrockPbrFiles = new Set<string>();
@@ -786,6 +802,65 @@ export async function convertBuffer(
     }
 
     try {
+      let vanillaTextureWarning: string | undefined;
+      if (vanillaPair) {
+        if (toBedrock && relativePath === JAVA_DONKEY_SADDLE && sourceFiles[packRoot + JAVA_DONKEY_BODY]) {
+          pendingDonkeySaddle = { path, bytes: content };
+          continue;
+        }
+        const merged = mergedVanillaTextures.get(relativePath);
+        if (merged) {
+          report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
+          continue;
+        }
+        const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
+          (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : undefined);
+        const leather = convertLeatherTexture(relativePath, content, toBedrock, readPeer);
+        const special = leather ?? (options.enableModelConversion ? convertVanillaEntityTexture(
+          relativePath, content, toBedrock, readPeer,
+          (entity, texture) => !!modelBindings?.identifiers.has(entity) ||
+            !!modelBindings?.identifiers.has(entity + '_baby') || !!modelBindings?.identifiers.has(entity + '_wool') ||
+            !!modelBindings?.identifiers.has('minecraft:' + entity) ||
+            !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase())
+        ) : undefined);
+        if (special?.preserve) {
+          vanillaTextureWarning = special.warning;
+        } else if (special) {
+          if (special.files.length === 0) {
+            recordClassifiedSkip(path, special.warning ?? 'Unsupported vanilla texture layout', 'UNSUPPORTED_TARGET', true);
+            continue;
+          }
+          if (special.files.some(({ path: outputPath }) => Boolean(targetFiles[outputPath]))) {
+            report.skippedCount++;
+            report.details.push({ filename: path, status: 'skipped', warning: true, reason: 'Preferred vanilla texture already present' });
+            continue;
+          }
+          for (const { path: outputPath, bytes } of special.files) {
+            targetFiles[outputPath] = [bytes, { level: getFileCompressionLevel(outputPath) }];
+            targetFileWinners.set(outputPath, path);
+            allTargetTextures.add(outputPath);
+            report.convertedCount++;
+            const detail: ConversionResult = {
+              filename: path, status: 'converted', outputPath,
+              ...(special.warning ? { warning: true, reason: special.warning } : {}),
+            };
+            report.details.push(detail);
+            targetFileDetails.set(outputPath, detail);
+          }
+          for (const peer of special.merged ?? []) {
+            if (peer === JAVA_DONKEY_SADDLE && pendingDonkeySaddle) {
+              report.details.push({
+                filename: pendingDonkeySaddle.path, status: 'converted', outputPath: special.files[0].path,
+                reason: 'Merged with the matching texture',
+              });
+              pendingDonkeySaddle = undefined;
+            } else {
+              mergedVanillaTextures.set(peer, special.files[0].path);
+            }
+          }
+          continue;
+        }
+      }
       // 1. Handle PBR / Shader Companion Files (Bedrock RTX/Deferred <-> Java LabPBR)
       if (direction === 'bedrock-to-java') {
         const lowerRel = relativePath.toLowerCase();
@@ -1471,8 +1546,8 @@ export async function convertBuffer(
         }
 
         let finalBytes: Uint8Array = content;
-        let note: string | undefined;
-        let isWarning = false;
+        let note = vanillaTextureWarning;
+        let isWarning = Boolean(note);
         let extractedFromFsb = false;
 
         if (needsProcessing) {
@@ -2039,6 +2114,10 @@ export async function convertBuffer(
         reason: err instanceof Error ? err.message : 'Unknown error'
       });
     }
+  }
+
+  if (pendingDonkeySaddle) {
+    recordClassifiedSkip(pendingDonkeySaddle.path, 'Donkey saddle could not be merged with the matching body texture', 'UNSUPPORTED_TARGET', true);
   }
 
   // GUI Composition Phase (Bedrock hotbar -> Java 1.20.2+, or split sprites -> Legacy Java < 1.20.2 sheets)

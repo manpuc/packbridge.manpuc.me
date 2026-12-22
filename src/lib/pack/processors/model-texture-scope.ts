@@ -27,7 +27,7 @@ function isVanillaModelTexture(path: string): boolean {
   if (/^(?:textures\/models\/armor|assets\/minecraft\/textures\/models\/armor)\//.test(path)) return true;
   const relative = path.replace(/^(?:assets\/minecraft\/)?textures\/entity\//, '');
   if (relative === path) return false;
-  if (/^equipment\/(?:humanoid(?:_leggings|_baby)?|horse_body|wolf_body|llama_body)\//.test(relative)) return true;
+  if (/^equipment\/(?:humanoid(?:_leggings|_baby)?|horse_body|wolf_body|llama_body|[a-z_]+_saddle)\//.test(relative)) return true;
   const family = textureStem(relative).split('/')[0];
   return mobFamilies.has(family) || bedrockMobFiles.has(family);
 }
@@ -64,13 +64,49 @@ export function getBedrockModelBindings(entries: Iterable<[string, Uint8Array]>)
   return { textures, identifiers };
 }
 
+export function getJavaCemBindings(entries: Iterable<[string, Uint8Array]>): {
+  textures: Set<string>;
+  identifiers: Set<string>;
+} {
+  const textures = new Set<string>();
+  const identifiers = new Set<string>();
+  for (const [path, bytes] of entries) {
+    const model = path.toLowerCase().match(/^assets\/([^/]+)\/(?:optifine|mcpatcher)\/cem\/(.+)\.(jem|jpm)$/);
+    if (!model) continue;
+    if (model[3] === 'jem') identifiers.add(model[2].split('/').pop()!);
+    try {
+      const pending = [parseJsonc(strFromU8(bytes))];
+      while (pending.length > 0) {
+        const node = pending.pop();
+        if (typeof node !== 'object' || node === null) continue;
+        for (const [key, value] of Object.entries(node)) {
+          if (key !== 'texture' || typeof value !== 'string') {
+            if (typeof value === 'object' && value !== null) pending.push(value);
+            continue;
+          }
+          const texture = value.toLowerCase().replace(/^\//, '');
+          const ns = texture.match(/^([a-z0-9_.-]+):(.+)$/);
+          const name = ns?.[2] ?? texture;
+          const asset = name.startsWith('assets/') ? name : name.startsWith('textures/') || ns
+            ? 'assets/' + (ns?.[1] ?? model[1]) + '/' + (name.startsWith('textures/') ? name : 'textures/' + name)
+            : path.slice(0, path.lastIndexOf('/') + 1) + name;
+          if (isSafePath(asset) && !isOrdinaryTexture(asset)) textures.add(textureStem(asset.toLowerCase()));
+        }
+      }
+    } catch {
+      // Preserve the model-name boundary even when the descriptor cannot be read.
+    }
+  }
+  return { textures, identifiers };
+}
+
 export function createModelAssetFilter(
   direction: ConversionDirection,
   entries: Iterable<[string, Uint8Array]>
 ): (path: string) => boolean {
   const bedrock = direction === 'bedrock-to-java';
   const modelEntries = bedrock ? Array.from(entries) : [];
-  const bindings = getBedrockModelBindings(modelEntries).textures;
+  const bindings = bedrock ? getBedrockModelBindings(modelEntries).textures : getJavaCemBindings(entries).textures;
   const isModelTexture = (path: string) => isVanillaModelTexture(path) || bindings.has(textureStem(path));
   for (const [path, bytes] of modelEntries) {
     const lower = path.toLowerCase();
