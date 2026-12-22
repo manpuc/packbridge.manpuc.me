@@ -121,7 +121,7 @@ const tl: Translation = {
 	betaWarningAudioReencode: 'Magda-download ng ~10MB na FFmpeg library sa unang paggamit at ire-re-encode ang .wav/.mp3 o non-44.1kHz/non-Vorbis .ogg habang pinapanatili ang mono/stereo channels (nagpapataas ng oras ng conversion at CPU load).',
 	betaWarningGuiConversion: 'Dinamikong pinuputol ang icons.png at widgets.png, na maaaring magpataas ng paggamit ng memory sa mga HD pack. Dahil sa pagkakaiba ng istraktura sa pagitan ng Java at Bedrock UI, maaaring hindi perpektong mag-align ang ilang screen.',
 	betaWarningPbrConversion: 'Kino-convert ang Bedrock RTX/Deferred PBR maps (_mer/_normal) at Java LabPBR shader maps (_s/_n). Maaaring magpatagal sa pagproseso at nangangailangan ng shader mod (Iris/OptiFine) sa Java.',
-	betaWarningModelConversion: 'Eksperimental na kino-convert ang mga 3D model at entity geometry (.geo.json ⇄ .json / OptiFine CEM .jem). Maaaring hindi perpektong mag-align ang ilang kumplikadong modelo.',
+	betaWarningModelConversion: 'Eksperimental na kino-convert ang mga 3D model at entity geometry (.geo.json ⇄ .json / OptiFine CEM .jem). Maaaring masira ang itsura ng mga model o entity. Kung mukhang sira, i-OFF ito.',
 };
 
 export default tl;

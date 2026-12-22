@@ -120,7 +120,7 @@ const zh: Translation = {
 	betaWarningAudioReencode: '首次使用时加载约 10MB 的 FFmpeg 库，在保留单声道/立体声的同时将 .wav/.mp3 及非 44.1kHz/非 Vorbis 的 .ogg 重新编码（会增加转换时间与 CPU 占用）。',
 	betaWarningGuiConversion: '会动态裁剪 icons.png 和 widgets.png，高清包可能会消耗更多内存。此外由于 Java 版与基岩版 GUI 结构差异，部分物品栏或容器界面可能无法完全对齐。',
 	betaWarningPbrConversion: '在基岩版 RTX/Deferred PBR 贴图 (_mer/_normal) 与 Java 版 LabPBR 光影贴图 (_s/_n) 之间相互转换。逐像素重映射会增加处理时间，且 Java 版需配合 Iris/OptiFine 等光影模组使用。',
-	betaWarningModelConversion: '实验性转换 3D 方块/物品模型与实体几何 (.geo.json ⇄ .json / OptiFine CEM .jem)。复杂骨骼或动画可能会出现偏移。',
+	betaWarningModelConversion: '实验性转换 3D 方块/物品模型与实体几何 (.geo.json ⇄ .json / OptiFine CEM .jem)。模型或实体的显示可能会损坏。如果出现损坏，请将其关闭 (OFF)。',
 };
 
 export default zh;

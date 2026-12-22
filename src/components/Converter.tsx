@@ -106,7 +106,9 @@ export default function Converter({
       const savedPbr = localStorage.getItem(`${BETA_KEY_PREFIX}pbr`);
       if (savedPbr !== null) setEnablePbrConversion(savedPbr === 'true');
 
-      const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model`);
+      // model_v2: new key so model conversion starts OFF once after the
+      // broken-rendering warning was added; other BETA settings are kept.
+      const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model_v2`);
       if (savedModel !== null) setEnableModelConversion(savedModel === 'true');
     } catch (e) {
       // Ignore localStorage errors (e.g., in incognito mode)
@@ -732,7 +734,7 @@ export default function Converter({
           enablePbrConversion={enablePbrConversion}
           setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
           enableModelConversion={enableModelConversion}
-          setEnableModelConversion={persistBeta('model', setEnableModelConversion)}
+          setEnableModelConversion={persistBeta('model_v2', setEnableModelConversion)}
           t={t}
         />
 
