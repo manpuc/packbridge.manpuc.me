@@ -4525,4 +4525,94 @@ describe('convertBuffer', () => {
     expect(report.details.some(d => d.warning && /potion/i.test(d.reason ?? ''))).toBe(true);
     expect(out['assets/minecraft/textures/item/potion_bottle_heal.png']).toBeUndefined();
   });
+
+  it('clamps vanilla fallback frames to the actual strip and prefers explicit flipbook', async () => {
+    const manifest = strToU8(JSON.stringify({
+      format_version: 2,
+      header: { name: 'Anim', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 26, 70] },
+      modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+    }));
+    const strip = (frames: number) => encodeRgbaToPngSync(16, 16 * frames, new Uint8Array(16 * 16 * frames * 4).fill(200));
+    const opts = { ...baseOptions, direction: 'bedrock-to-java' as const, javaVersionId: '26.3.0', bedrockVersionId: '1.26.60' };
+
+    // 2-frame prismarine: vanilla sequence references indices 2/3 -> removed + warning
+    const two = await convertBuffer(
+      toArrayBuffer(zipSync({ 'manifest.json': manifest, 'textures/blocks/prismarine_rough.png': strip(2) })),
+      'anim.mcpack', opts
+    );
+    const twoMcmeta = JSON.parse(strFromU8(unzipSync(two.buffer)['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(twoMcmeta.animation.frametime).toBe(300);
+    expect(Math.max(...twoMcmeta.animation.frames)).toBeLessThan(2);
+    expect(two.report.details.some(d => d.warning && /out-of-range/.test(d.reason ?? ''))).toBe(true);
+
+    // 4-frame prismarine: full vanilla sequence kept, no warning
+    const four = await convertBuffer(
+      toArrayBuffer(zipSync({ 'manifest.json': manifest, 'textures/blocks/prismarine_rough.png': strip(4) })),
+      'anim.mcpack', opts
+    );
+    const fourMcmeta = JSON.parse(strFromU8(unzipSync(four.buffer)['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(fourMcmeta.animation.frames).toContain(3);
+    expect(four.report.details.some(d => /out-of-range/.test(d.reason ?? ''))).toBe(false);
+
+    // Explicit flipbook entry wins over the vanilla fallback
+    const explicit = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/blocks/prismarine_rough.png': strip(4),
+        'textures/flipbook_textures.json': strToU8(JSON.stringify([
+          { flipbook_texture: 'textures/blocks/prismarine_rough', atlas_tile: 'prismarine', ticks_per_frame: 7 },
+        ])),
+      })),
+      'anim.mcpack', opts
+    );
+    const explicitMcmeta = JSON.parse(strFromU8(unzipSync(explicit.buffer)['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(explicitMcmeta.animation.frametime).toBe(7);
+  });
+
+  it('warns when potion liquid cannot be stripped and preserves semi-transparent pixels', async () => {
+    const manifest = strToU8(JSON.stringify({
+      format_version: 2,
+      header: { name: 'Potion', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 26, 70] },
+      modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+    }));
+    const opts = { ...baseOptions, direction: 'bedrock-to-java' as const, javaVersionId: '26.3.0', bedrockVersionId: '1.26.60' };
+    const bottleRgba = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 16 * 16; i++) bottleRgba.set([44, 73, 156, 255], i * 4);
+    const bottle = encodeRgbaToPngSync(16, 16, bottleRgba);
+
+    // No overlay at all -> warning, bottle left as-is
+    const noOverlay = await convertBuffer(
+      toArrayBuffer(zipSync({ 'manifest.json': manifest, 'textures/items/potion_bottle_drinkable.png': bottle })),
+      'potion.mcpack', opts
+    );
+    expect(noOverlay.report.details.some(d => d.warning && /No potion_overlay/.test(d.reason ?? ''))).toBe(true);
+
+    // Size mismatch -> warning
+    const smallOverlay = encodeRgbaToPngSync(8, 8, new Uint8Array(8 * 8 * 4).fill(255));
+    const mismatch = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/items/potion_bottle_drinkable.png': bottle,
+        'textures/items/potion_overlay.png': smallOverlay,
+      })),
+      'potion.mcpack', opts
+    );
+    expect(mismatch.report.details.some(d => d.warning && /sizes differ/.test(d.reason ?? ''))).toBe(true);
+
+    // Semi-transparent overlay pixel: bottle pixel underneath is preserved
+    const overlayRgba = new Uint8Array(16 * 16 * 4);
+    overlayRgba.set([197, 197, 197, 128], 0); // pixel (0,0) semi-transparent
+    overlayRgba.set([197, 197, 197, 255], 4); // pixel (1,0) opaque
+    const semi = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/items/potion_bottle_drinkable.png': bottle,
+        'textures/items/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlayRgba),
+      })),
+      'potion.mcpack', opts
+    );
+    const decoded = decodePngToRgbaSync(unzipSync(semi.buffer)['assets/minecraft/textures/item/potion.png']);
+    expect(decoded!.rgba[3]).toBe(255); // under semi-transparent overlay: kept
+    expect(decoded!.rgba[7]).toBe(0); // under opaque overlay: cleared
+  });
 });

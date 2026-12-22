@@ -3144,28 +3144,45 @@ export async function convertBuffer(
               }
             } catch { }
           }
-          const finalMcmeta = fallbackMcmeta || getVanillaJavaAnimationMcmeta(pngPath) || JSON.stringify({ animation: {} }, null, 2);
+          const vanilla = fallbackMcmeta ? null : getVanillaJavaAnimationMcmeta(pngPath, dims.height / dims.width);
+          const finalMcmeta = fallbackMcmeta || vanilla?.mcmeta || JSON.stringify({ animation: {} }, null, 2);
           targetFiles[mcmetaPath] = [strToU8(finalMcmeta), { level: getFileCompressionLevel(mcmetaPath) }];
           writtenJavaMcmetas.set(mcmetaPath, finalMcmeta);
           report.convertedCount++;
-          report.details.push({ filename: pngPath, status: 'converted', outputPath: mcmetaPath });
+          report.details.push({
+            filename: pngPath,
+            status: 'converted',
+            outputPath: mcmetaPath,
+            ...(vanilla?.warning ? { warning: true, reason: vanilla.warning } : {}),
+          });
         }
       }
 
       if (direction === 'bedrock-to-java') {
-        const itemDir = targetFiles['assets/minecraft/textures/item/potion_overlay.png']
+        const itemDir = targetFiles['assets/minecraft/textures/item/potion_overlay.png'] ||
+          targetFiles['assets/minecraft/textures/item/potion.png']
           ? 'assets/minecraft/textures/item'
           : 'assets/minecraft/textures/items';
         const overlayEntry = targetFiles[`${itemDir}/potion_overlay.png`];
-        if (overlayEntry) {
-          for (const name of ['potion', 'splash_potion', 'lingering_potion']) {
-            const bottlePath = `${itemDir}/${name}.png`;
-            const bottleEntry = targetFiles[bottlePath];
-            if (!bottleEntry) continue;
-            const stripped = stripPotionLiquid(bottleEntry[0], overlayEntry[0]);
-            if (stripped) {
-              targetFiles[bottlePath] = [stripped, { level: getFileCompressionLevel(bottlePath) }];
-            }
+        for (const name of ['potion', 'splash_potion', 'lingering_potion']) {
+          const bottlePath = `${itemDir}/${name}.png`;
+          const bottleEntry = targetFiles[bottlePath];
+          if (!bottleEntry) continue;
+          if (!overlayEntry) {
+            report.details.push({
+              filename: bottlePath,
+              status: 'converted',
+              warning: true,
+              reason: 'No potion_overlay in pack; baked liquid in the bottle may remain and cover the Java tint',
+            });
+            continue;
+          }
+          const stripped = stripPotionLiquid(bottleEntry[0], overlayEntry[0]);
+          if (stripped.bytes) {
+            targetFiles[bottlePath] = [stripped.bytes, { level: getFileCompressionLevel(bottlePath) }];
+          }
+          if (stripped.warning) {
+            report.details.push({ filename: bottlePath, status: 'converted', warning: true, reason: stripped.warning });
           }
         }
       }

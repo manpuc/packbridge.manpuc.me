@@ -298,7 +298,10 @@ const VANILLA_JAVA_ANIMATION_DEFAULTS: Record<string, { frametime: number; inter
   firefly_bush_emissive: { frametime: 3 },
 };
 
-export function getVanillaJavaAnimationMcmeta(javaPngPath: string): string | null {
+export function getVanillaJavaAnimationMcmeta(
+  javaPngPath: string,
+  frameCount: number
+): { mcmeta: string; warning?: string } | null {
   const base = javaPngPath.split('/').pop()?.replace(/\.png$/i, '').toLowerCase() ?? '';
   const def = Object.hasOwn(VANILLA_JAVA_ANIMATION_DEFAULTS, base)
     ? VANILLA_JAVA_ANIMATION_DEFAULTS[base]
@@ -306,6 +309,15 @@ export function getVanillaJavaAnimationMcmeta(javaPngPath: string): string | nul
   if (!def) return null;
   const animation: Record<string, unknown> = { frametime: def.frametime };
   if (def.interpolate) animation.interpolate = true;
-  if (def.frames) animation.frames = def.frames;
-  return JSON.stringify({ animation }, null, 2);
+  let warning: string | undefined;
+  if (def.frames) {
+    // Fixed vanilla frame sequences assume the vanilla frame count; a pack
+    // with fewer frames must not reference indices past its own strip.
+    const inRange = def.frames.filter(f => f < frameCount);
+    if (inRange.length < def.frames.length) {
+      warning = `Vanilla animation frames for ${base} exceed the pack's ${frameCount} frame(s); out-of-range frames were removed`;
+    }
+    if (inRange.length > 0) animation.frames = inRange;
+  }
+  return { mcmeta: JSON.stringify({ animation }, null, 2), warning };
 }

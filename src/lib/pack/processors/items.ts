@@ -219,18 +219,28 @@ export function generateItemTexture(
  * bottle. Copying the Bedrock bottle as-is covers the tinted overlay, so every
  * potion looks blue. Clear base pixels where the overlay is opaque.
  */
-export function stripPotionLiquid(baseBytes: Uint8Array, overlayBytes: Uint8Array): Uint8Array | null {
+export function stripPotionLiquid(
+  baseBytes: Uint8Array,
+  overlayBytes: Uint8Array
+): { bytes: Uint8Array | null; warning?: string } {
   const base = decodeImageToRgbaSync(baseBytes);
   const overlay = decodeImageToRgbaSync(overlayBytes);
-  if (!base || !overlay || base.width !== overlay.width || base.height !== overlay.height) return null;
+  if (!base || !overlay) {
+    return { bytes: null, warning: 'Potion bottle or overlay could not be decoded; baked liquid may remain and cover the Java tint' };
+  }
+  if (base.width !== overlay.width || base.height !== overlay.height) {
+    return { bytes: null, warning: `Potion bottle (${base.width}x${base.height}) and potion_overlay (${overlay.width}x${overlay.height}) sizes differ; baked liquid may remain and cover the Java tint` };
+  }
   const rgba = new Uint8Array(base.rgba);
   let changed = false;
   for (let i = 0; i < rgba.length; i += 4) {
-    if (overlay.rgba[i + 3] > 0 && rgba[i + 3] > 0) {
+    // Only clear fully opaque bottle pixels under fully opaque overlay.
+    // Semi-transparent overlay/decoration pixels are left untouched so
+    // glass shading and bottle details are not destroyed.
+    if (overlay.rgba[i + 3] === 255 && rgba[i + 3] === 255) {
       rgba[i + 3] = 0;
       changed = true;
     }
   }
-  if (!changed) return null;
-  return encodeRgbaToPngSync(base.width, base.height, rgba);
+  return { bytes: changed ? encodeRgbaToPngSync(base.width, base.height, rgba) : null };
 }
