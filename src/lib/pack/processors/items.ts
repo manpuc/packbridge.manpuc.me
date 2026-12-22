@@ -197,7 +197,7 @@ export function generateItemTexture(
       // Potion keys use ordered vanilla arrays per effect; a single-string
       // entry would erase effect indices. Omit them so Bedrock inherits the
       // vanilla atlas entries pointing at the generated same-name PNGs.
-      if (shortName.startsWith('potion_bottle_')) continue;
+      if (shortName.startsWith('potion_bottle_') || shortName.startsWith('tipped_arrow')) continue;
 
       itemTexture.texture_data[shortName] = {
         textures: texturePath
@@ -208,7 +208,7 @@ export function generateItemTexture(
   if (extraEntries) {
     for (const [key, texturePath] of Object.entries(extraEntries)) {
       if (!key || isUnsafeObjectKey(key)) continue;
-      if (key.startsWith('potion_bottle_')) continue;
+      if (key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) continue;
       itemTexture.texture_data[key] = {
         textures: texturePath
       };

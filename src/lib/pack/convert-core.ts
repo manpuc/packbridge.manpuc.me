@@ -3232,6 +3232,26 @@ export async function convertBuffer(
             }
           }
         }
+        const arrowBase = targetFiles['textures/items/tipped_arrow_base.png'];
+        const arrowHead = targetFiles['textures/items/tipped_arrow_head.png'];
+        if (arrowBase && arrowHead) {
+          const minEngine = targetBedrockVersion.minEngineVersion;
+          const effects = BEDROCK_POTION_EFFECTS.filter(([effect]) => {
+            if (['windCharged', 'weaving', 'oozing', 'infested'].includes(effect)) return compareBedrockVersion(minEngine, [1, 21, 0]) >= 0;
+            if (effect === 'slowFall' || effect === 'turtleMaster') return compareBedrockVersion(minEngine, [1, 13, 0]) >= 0;
+            return true;
+          });
+          for (const [effect, color] of effects) {
+            const outPath = `textures/items/tipped_arrow_${effect}.png`;
+            if (targetFiles[outPath]) continue;
+            const composed = composePotionBottle(arrowBase[0] as Uint8Array, arrowHead[0] as Uint8Array, color);
+            if (composed.bytes) {
+              targetFiles[outPath] = [composed.bytes, { level: getFileCompressionLevel(outPath) }];
+              report.convertedCount++;
+              report.details.push({ filename: 'textures/items/tipped_arrow_base.png', status: 'converted', outputPath: outPath, reason: 'Generated per-effect Bedrock tipped arrow texture from Java base+head (vanilla effect color)' });
+            }
+          }
+        }
       }
 
     } else if (direction === 'bedrock-to-java' || direction === 'java-to-java') {
