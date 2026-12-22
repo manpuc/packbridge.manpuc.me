@@ -70,6 +70,10 @@ export const BEDROCK_TO_JAVA_RULES: PathRule[] = [
   { match: /^textures\/entity\/frostbite\/frostbite\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite.png' },
   { match: /^textures\/entity\/frostbite\/frostbite_baby\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite_baby.png' },
   { match: /^textures\/entity\/arrows\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/projectiles/arrow.png' },
+  { match: /^textures\/entity\/chicken\/chicken\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/chicken/temperate_chicken.png' },
+  { match: /^textures\/entity\/chicken\/chicken_warm\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/chicken/warm_chicken.png' },
+  { match: /^textures\/entity\/chicken\/chicken_cold\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/chicken/cold_chicken.png' },
+  { match: /^textures\/entity\/pig\/pig_v3\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/pig/temperate_pig.png' },
   // Generic regex rules as fallback
   { match: /^textures\/blocks?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },
   { match: /^textures\/items?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1.png' },
