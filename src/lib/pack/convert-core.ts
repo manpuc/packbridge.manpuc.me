@@ -832,7 +832,9 @@ export async function convertBuffer(
             recordClassifiedSkip(path, special.warning ?? 'Unsupported vanilla texture layout', 'UNSUPPORTED_TARGET', true);
             continue;
           }
-          if (special.files.some(({ path: outputPath }) => Boolean(targetFiles[outputPath]))) {
+          const tgaReplacesPng = /\.tga$/i.test(path) && special.files.every(({ path: outputPath }) =>
+            !targetFiles[outputPath] || /\.png$/i.test(targetFileWinners.get(outputPath) ?? ''));
+          if (!tgaReplacesPng && special.files.some(({ path: outputPath }) => Boolean(targetFiles[outputPath]))) {
             report.skippedCount++;
             report.details.push({ filename: path, status: 'skipped', warning: true, reason: 'Preferred vanilla texture already present' });
             continue;
@@ -3263,12 +3265,15 @@ export async function convertBuffer(
       }
 
       if (direction === 'bedrock-to-java') {
-        const potionNames = ['potion_overlay', 'potion', 'splash_potion', 'lingering_potion'];
+        const legacyNames = targetJavaVersion.packFormat <= 3;
+        const potionNames = legacyNames
+          ? ['potion_overlay', 'potion_bottle_drinkable', 'potion_bottle_splash', 'potion_bottle_lingering']
+          : ['potion_overlay', 'potion', 'splash_potion', 'lingering_potion'];
         const itemDir = potionNames.some((n) => targetFiles[`assets/minecraft/textures/item/${n}.png`])
           ? 'assets/minecraft/textures/item'
           : 'assets/minecraft/textures/items';
         const overlayEntry = targetFiles[`${itemDir}/potion_overlay.png`];
-        for (const name of ['potion', 'splash_potion', 'lingering_potion']) {
+        for (const name of potionNames.slice(1)) {
           const bottlePath = `${itemDir}/${name}.png`;
           const bottleEntry = targetFiles[bottlePath];
           if (!bottleEntry) continue;

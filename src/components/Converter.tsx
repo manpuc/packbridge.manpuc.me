@@ -145,7 +145,8 @@ export default function Converter({
       setReport(null);
       setDownloadUrl(null);
       setError(null);
-      setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
+      setDirection(initialDirection);
+    setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
       setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
       setIsAutoDetected(false);
 
@@ -482,8 +483,8 @@ export default function Converter({
         direction,
         javaVersionId: selectedJavaVersion,
         bedrockVersionId: selectedBedrockVersion,
-        sourceJavaVersionId: (isAutoDetected || initialSourceJavaVersion) && direction.startsWith('java') ? sourceJavaVersion : undefined,
-        sourceBedrockVersionId: (isAutoDetected || initialSourceBedrockVersion) && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
+        sourceJavaVersionId: (isAutoDetected || (initialSourceJavaVersion && direction === initialDirection)) && direction.startsWith('java') ? sourceJavaVersion : undefined,
+        sourceBedrockVersionId: (isAutoDetected || (initialSourceBedrockVersion && direction === initialDirection)) && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
         enableGuiConversion,
         enableAudioReencode,
         enablePbrConversion,
@@ -666,6 +667,7 @@ export default function Converter({
     setDownloadUrl(null);
     setError(null);
     setWarning(null);
+    setDirection(initialDirection);
     setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
     setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
     setIsAutoDetected(false);

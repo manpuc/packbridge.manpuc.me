@@ -15,7 +15,7 @@ const mobFamilies = new Set((
   'skeleton slime sniffer snow_golem spider squid strider sulfur_cube tadpole turtle vex villager villager2 ' +
   'wandering_trader warden witch wither wither_boss wolf zoglin zombie zombie_villager zombie_villager2'
 ).split(' '));
-const bedrockMobFiles = new Set('agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
+const bedrockMobFiles = new Set('saddle agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
 
 function textureStem(path: string): string {
   return path.replace(/\.texture_set\.json(?:\.json)?$|\.(?:png|tga)(?:\.mcmeta)?$/i, '')
@@ -27,7 +27,7 @@ function isVanillaModelTexture(path: string): boolean {
   if (/^(?:textures\/models\/armor|assets\/minecraft\/textures\/models\/armor)\//.test(path)) return true;
   const relative = path.replace(/^(?:assets\/minecraft\/)?textures\/entity\//, '');
   if (relative === path) return false;
-  if (/^equipment\/(?:humanoid(?:_leggings|_baby)?|horse_body|wolf_body|llama_body|[a-z_]+_saddle)\//.test(relative)) return true;
+  if (/^equipment\/(?:humanoid(?:_leggings|_baby)?|horse_body|wolf_body|llama_body|happy_ghast_body|[a-z_]+_saddle)\//.test(relative)) return true;
   const family = textureStem(relative).split('/')[0];
   return mobFamilies.has(family) || bedrockMobFiles.has(family);
 }
