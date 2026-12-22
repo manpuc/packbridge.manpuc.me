@@ -44,9 +44,9 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       '変換はブラウザ内で完結し、ファイルがサーバーへ送信されることはありません。',
     ],
     '26.3.0_to_1.26.60': [
-      'Java Edition 26.3（pack_format 97）と Bedrock Edition 26.6（内部 min_engine_version [1, 26, 60]）の新バージョニング体系に対応した最新世代ペアです。',
-      '1.21.4 以降で導入された items/ アイテムモデル定義および 1.20.2 以降の GUI スプライト分割構造を維持しつつ、pack.mcmeta / manifest.json を最新フォーマット番号で生成します。',
-      '最新スナップショット・正式版で追加されたブロック・エンティティ・サウンドイベント定義の相互変換に対応しています。',
+      'Java Edition 26.3（pack_format 97）と Bedrock Edition 26.6（内部 min_engine_version [1, 26, 60]）の新バージョニング体系に対応した世代ペアです。',
+      '1.21.4 以降で導入された items/ アイテムモデル定義および 1.20.2 以降の GUI スプライト分割構造を維持しつつ、pack.mcmeta / manifest.json を対応フォーマット番号で生成します。',
+      'この世代で追加されたブロック・エンティティ・サウンドイベント定義の相互変換に対応しています。',
     ],
     '1.21.4_to_1.21.50': [
       '「The Garden Awakens」アップデート世代である Java 1.21.4（pack_format 46）と Bedrock 1.21.5（min_engine_version [1, 21, 50]）のペアです。',
@@ -71,9 +71,9 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       'Conversion runs entirely in your browser; files are never uploaded.',
     ],
     '26.3.0_to_1.26.60': [
-      'Covers the latest Minecraft versioning era: Java Edition 26.3 (pack_format 97) and Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
+      'Covers the new Minecraft versioning era: Java Edition 26.3 (pack_format 97) and Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Generates valid pack.mcmeta (format 97) or manifest.json headers while preserving post-1.21.4 item model structures and split GUI sprites.',
-      'Includes full texture, sound event, and localization key mappings for the latest blocks and entities.',
+      'Includes full texture, sound event, and localization key mappings for blocks and entities of this era.',
     ],
     '1.21.4_to_1.21.50': [
       'Designed for the "The Garden Awakens" release: Java 1.21.4 (pack_format 46) and Bedrock 1.21.5 (min_engine_version [1, 21, 50]).',
@@ -98,9 +98,9 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       '转换完全在浏览器本地完成，文件不会上传到服务器。',
     ],
     '26.3.0_to_1.26.60': [
-      '面向最新版本号体系：Java 版 26.3（pack_format 97）与基岩版 26.6（内部 min_engine_version [1, 26, 60]）互转。',
+      '面向新版本号体系：Java 版 26.3（pack_format 97）与基岩版 26.6（内部 min_engine_version [1, 26, 60]）互转。',
       '自动生成符合 pack_format 97 或 [1, 26, 60] 规范的元数据文件，兼容 1.21.4+ 的物品模型结构与新版拆分 GUI 精灵图。',
-      '完整覆盖最新方块、实体纹理、音效事件与语言键映射。',
+      '完整覆盖该世代方块、实体纹理、音效事件与语言键映射。',
     ],
     '1.21.4_to_1.21.50': [
       '对应“苍白之园（The Garden Awakens）”版本：Java 1.21.4（pack_format 46）与基岩版 1.21.5（min_engine_version [1, 21, 50]）。',
@@ -125,7 +125,7 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       '변환은 브라우저 내에서 완결되며 파일이 서버로 전송되지 않습니다.',
     ],
     '26.3.0_to_1.26.60': [
-      '최신 버전 체계인 Java Edition 26.3(pack_format 97)과 Bedrock Edition 26.6(min_engine_version [1, 26, 60]) 간의 변환을 지원합니다.',
+      '새 버전 체계인 Java Edition 26.3(pack_format 97)과 Bedrock Edition 26.6(min_engine_version [1, 26, 60]) 간의 변환을 지원합니다.',
       '1.21.4 이후의 아이템 모델 구조와 분할된 GUI 스프라이트를 유지하며 최신 pack.mcmeta 및 manifest.json을 생성합니다.',
       '최신 블록, 엔티티 텍스처, 사운드 이벤트 및 언어 키 매핑이 모두 포함되어 있습니다.',
     ],
@@ -152,7 +152,7 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       'Buong conversion ay sa browser lang; hindi ina-upload ang mga file.',
     ],
     '26.3.0_to_1.26.60': [
-      'Para sa pinakabagong sistema ng bersyon: Java Edition 26.3 (pack_format 97) at Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
+      'Para sa bagong sistema ng bersyon: Java Edition 26.3 (pack_format 97) at Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Gumagawa ng tamang pack.mcmeta (format 97) o manifest.json habang pinapanatili ang bagong item model structure at split GUI sprites.',
       'Kumpleto sa mapping ng mga pinakabagong texture, sound event, at language file.',
     ],
@@ -179,7 +179,7 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       'La conversión se realiza por completo en tu navegador; los archivos nunca se suben.',
     ],
     '26.3.0_to_1.26.60': [
-      'Compatible con la numeración más reciente: Java Edition 26.3 (pack_format 97) y Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
+      'Compatible con la nueva numeración: Java Edition 26.3 (pack_format 97) y Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Genera archivos pack.mcmeta (formato 97) o manifest.json válidos conservando los modelos de objetos modernos y sprites GUI divididos.',
       'Incluye asignaciones completas de texturas, sonidos e idiomas de la última versión.',
     ],
@@ -206,7 +206,7 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       'La conversion s’effectue entièrement dans le navigateur ; aucun fichier n’est envoyé.',
     ],
     '26.3.0_to_1.26.60': [
-      'Prend en charge la dernière génération : Java Edition 26.3 (pack_format 97) et Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
+      'Prend en charge la nouvelle génération : Java Edition 26.3 (pack_format 97) et Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Génère un pack.mcmeta (format 97) ou manifest.json conforme tout en préservant la structure des modèles 1.21.4+ et les sprites GUI découpés.',
       'Couvre l’ensemble des textures, événements sonores et clés de langue récents.',
     ],
@@ -233,7 +233,7 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
       'Die Konvertierung läuft vollständig im Browser; Dateien werden nie hochgeladen.',
     ],
     '26.3.0_to_1.26.60': [
-      'Unterstützt die neueste Versionsgeneration: Java Edition 26.3 (pack_format 97) und Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
+      'Unterstützt die neue Versionsgeneration: Java Edition 26.3 (pack_format 97) und Bedrock Edition 26.6 (min_engine_version [1, 26, 60]).',
       'Erzeugt passende pack.mcmeta (Format 97) bzw. manifest.json-Dateien unter Beibehaltung moderner Item-Modelle und aufgeteilter GUI-Sprites.',
       'Umfasst sämtliche aktuellen Textur-, Sound- und Sprachschlüssel-Zuordnungen.',
     ],
@@ -470,7 +470,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     case 'ja':
       return {
         title: 'バージョン別 マイクラ リソースパック・テクスチャ変換一覧 | PackBridge',
-        metaDescription: 'Minecraft Java版（26.3 / 1.21.4 / 1.20.4 / 1.16.5）と統合版（Bedrock 26.6 / 1.21.5 / 1.20.8 / 1.16.2）のバージョン指定リソースパック変換ページ一覧。',
+        metaDescription: 'Minecraft Java版（26.4 / 26.3 / 1.21.4 / 1.20.4 / 1.16.5）と統合版（Bedrock 26.7 / 26.6 / 1.21.5 / 1.20.8 / 1.16.2）のバージョン指定リソースパック変換ページ一覧。',
         h1: 'バージョン別 リソースパック変換一覧',
         lead: '変換したい Minecraft のバージョンペアを選択すると、バージョンがプリセットされた専用コンバーターが開きます。すべてブラウザ内で安全に処理されます。',
         breadcrumbHome: 'ホーム',
@@ -489,7 +489,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     case 'zh':
       return {
         title: '按版本转换 Minecraft 材质包/资源包列表 | PackBridge',
-        metaDescription: '支持 Minecraft Java 版（26.3 / 1.21.4 / 1.20.4 / 1.16.5）与基岩版（26.6 / 1.21.5 / 1.20.8 / 1.16.2）指定版本材质包互转入口汇总。',
+        metaDescription: '支持 Minecraft Java 版（26.4 / 26.3 / 1.21.4 / 1.20.4 / 1.16.5）与基岩版（26.7 / 26.6 / 1.21.5 / 1.20.8 / 1.16.2）指定版本材质包互转入口汇总。',
         h1: '按版本转换 Minecraft 材质包',
         lead: '选择您需要转换的 Java 版与基岩版版本组合，即可打开已预设好参数的专属转换器，全程在浏览器本地完成。',
         breadcrumbHome: '首页',
@@ -508,7 +508,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     case 'ko':
       return {
         title: '버전별 마인크래프트 리소스팩·텍스처팩 변환 목록 | PackBridge',
-        metaDescription: 'Minecraft Java Edition(26.3 / 1.21.4 / 1.20.4 / 1.16.5)과 Bedrock Edition(26.6 / 1.21.5 / 1.20.8 / 1.16.2) 버전 지정 변환 페이지 모음.',
+        metaDescription: 'Minecraft Java Edition(26.4 / 26.3 / 1.21.4 / 1.20.4 / 1.16.5)과 Bedrock Edition(26.7 / 26.6 / 1.21.5 / 1.20.8 / 1.16.2) 버전 지정 변환 페이지 모음.',
         h1: '버전별 리소스팩 변환 목록',
         lead: '원하는 버전 페어를 선택하면 해당 버전이 미리 설정된 변환기가 열립니다. 모든 작업은 브라우저 내에서 안전하게 처리됩니다.',
         breadcrumbHome: '홈',
@@ -527,7 +527,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     case 'tl':
       return {
         title: 'Listahan ng Minecraft Resource Pack Converter ayon sa Bersyon | PackBridge',
-        metaDescription: 'I-convert ang Minecraft Java (26.3 / 1.21.4 / 1.20.4 / 1.16.5) at Bedrock (26.6 / 1.21.5 / 1.20.8 / 1.16.2) resource packs nang direkta sa browser.',
+        metaDescription: 'I-convert ang Minecraft Java (26.4 / 26.3 / 1.21.4 / 1.20.4 / 1.16.5) at Bedrock (26.7 / 26.6 / 1.21.5 / 1.20.8 / 1.16.2) resource packs nang direkta sa browser.',
         h1: 'Resource Pack Converter ayon sa Bersyon',
         lead: 'Pumili ng pares ng bersyon sa ibaba upang buksan ang pre-configured converter nang direkta sa iyong browser.',
         breadcrumbHome: 'Home',
@@ -546,7 +546,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     case 'es':
       return {
         title: 'Convertidor de Resource Packs de Minecraft por Versión | PackBridge',
-        metaDescription: 'Directorio de conversión de paquetes de recursos entre Minecraft Java (26.3 / 1.21.4 / 1.20.4 / 1.16.5) y Bedrock (26.6 / 1.21.5 / 1.20.8 / 1.16.2).',
+        metaDescription: 'Directorio de conversión de paquetes de recursos entre Minecraft Java (26.4 / 26.3 / 1.21.4 / 1.20.4 / 1.16.5) y Bedrock (26.7 / 26.6 / 1.21.5 / 1.20.8 / 1.16.2).',
         h1: 'Conversión de Resource Packs por Versión',
         lead: 'Selecciona un par de versiones para abrir el convertidor preconfigurado directamente en tu navegador.',
         breadcrumbHome: 'Inicio',
@@ -565,7 +565,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     case 'fr':
       return {
         title: 'Convertisseur de Resource Packs Minecraft par Version | PackBridge',
-        metaDescription: 'Liste des convertisseurs de packs de ressources par version entre Minecraft Java (26.3 / 1.21.4 / 1.20.4 / 1.16.5) et Bedrock (26.6 / 1.21.5 / 1.20.8 / 1.16.2).',
+        metaDescription: 'Liste des convertisseurs de packs de ressources par version entre Minecraft Java (26.4 / 26.3 / 1.21.4 / 1.20.4 / 1.16.5) et Bedrock (26.7 / 26.6 / 1.21.5 / 1.20.8 / 1.16.2).',
         h1: 'Conversion de Resource Packs par Version',
         lead: 'Choisissez une paire de versions ci-dessous pour ouvrir le convertisseur préconfiguré directement dans votre navigateur.',
         breadcrumbHome: 'Accueil',
@@ -584,7 +584,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     case 'de':
       return {
         title: 'Minecraft Resource Pack Konverter nach Version | PackBridge',
-        metaDescription: 'Übersicht aller versionsspezifischen Resource-Pack-Konverter zwischen Minecraft Java (26.3 / 1.21.4 / 1.20.4 / 1.16.5) und Bedrock (26.6 / 1.21.5 / 1.20.8 / 1.16.2).',
+        metaDescription: 'Übersicht aller versionsspezifischen Resource-Pack-Konverter zwischen Minecraft Java (26.4 / 26.3 / 1.21.4 / 1.20.4 / 1.16.5) und Bedrock (26.7 / 26.6 / 1.21.5 / 1.20.8 / 1.16.2).',
         h1: 'Resource Packs nach Version umwandeln',
         lead: 'Wähle ein Versionspaar aus, um den voreingestellten Konverter direkt lokal im Browser zu öffnen.',
         breadcrumbHome: 'Startseite',
@@ -604,7 +604,7 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
     default:
       return {
         title: 'Minecraft Resource Pack Converter by Version | PackBridge',
-        metaDescription: 'Browse version-specific Minecraft resource pack and texture pack converters between Java Edition (26.3, 1.21.4, 1.20.4, 1.16.5) and Bedrock Edition (26.6, 1.21.5, 1.20.8, 1.16.2).',
+        metaDescription: 'Browse version-specific Minecraft resource pack and texture pack converters between Java Edition (26.4, 26.3, 1.21.4, 1.20.4, 1.16.5) and Bedrock Edition (26.7, 26.6, 1.21.5, 1.20.8, 1.16.2).',
         h1: 'Convert Minecraft Resource Packs by Version',
         lead: 'Select a Minecraft version pair below to open a pre-configured converter with verified texture, sound, and language mappings.',
         breadcrumbHome: 'Home',
