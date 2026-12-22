@@ -235,7 +235,7 @@ export function getRelatedVersionPages(spec: VersionPageSpec): {
       && p.slugFrom === spec.slugTo && p.slugTo === spec.slugFrom
   );
   const sameDirectionPairs = VERSION_PAGES.filter(
-    p => p.direction === spec.direction && p.basePairKey !== spec.basePairKey
+    p => p.direction === spec.direction && p.pairSlug !== spec.pairSlug
   );
   return { reversePair, sameDirectionPairs };
 }

@@ -28,8 +28,6 @@ export interface ConvertHubLocalizedCopy {
   j2bSub: string;
   b2jHeading: string;
   b2jSub: string;
-  updateHeading: '最新版への更新（Java → Java / 統合版 → 統合版）',
-  updateSub: '旧バージョンのパックを最新版（Java 26.4 / 統合版 26.7）へ更新',
   updateHeading: string;
   updateSub: string;
   backToGenericTitle: string;
@@ -113,12 +111,12 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
   },
   zh: {
     'java-update_to_26.4.0': [
-      'Update an older Java resource pack to the latest 26.4 (pack_format 104).',
-      'Follows GUI sprite renames and removals in 26.4 and writes pack.mcmeta in the latest format.',
+      '将旧版 Java 资源包更新至最新版 26.4（pack_format 104）。',
+      '跟随 26.4 中 GUI 精灵图的重命名与移除，并以最新格式生成 pack.mcmeta。',
     ],
     'bedrock-update_to_1.26.70': [
-      'Update an older Bedrock resource pack to the latest 26.7 (min_engine_version [1, 26, 70]).',
-      'Bedrock has no fallback for old packs, so manifest.json and texture names are regenerated for the latest version.',
+      '将旧版基岩版资源包更新至最新版 26.7（min_engine_version [1, 26, 70]）。',
+      '基岩版对旧包没有回退机制，因此会按最新版重新生成 manifest.json 与材质名称。',
     ],
     '26.4.0_to_1.26.70': [
       '最新版本组合：Java 版 26.4（pack_format 104）与基岩版 26.7（内部 min_engine_version [1, 26, 70]）互转。',
@@ -148,12 +146,12 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
   },
   ko: {
     'java-update_to_26.4.0': [
-      'Update an older Java resource pack to the latest 26.4 (pack_format 104).',
-      'Follows GUI sprite renames and removals in 26.4 and writes pack.mcmeta in the latest format.',
+      '구버전 Java 리소스팩을 최신 26.4(pack_format 104)로 업데이트합니다.',
+      '26.4의 GUI 스프라이트 이름 변경·삭제를 따르고 최신 형식으로 pack.mcmeta를 생성합니다.',
     ],
     'bedrock-update_to_1.26.70': [
-      'Update an older Bedrock resource pack to the latest 26.7 (min_engine_version [1, 26, 70]).',
-      'Bedrock has no fallback for old packs, so manifest.json and texture names are regenerated for the latest version.',
+      '구버전 베드락 리소스팩을 최신 26.7(min_engine_version [1, 26, 70])로 업데이트합니다.',
+      '베드락은 구버전 팩에 대한 폴백이 없어 manifest.json과 텍스처 이름을 최신 버전에 맞게 다시 생성합니다.',
     ],
     '26.4.0_to_1.26.70': [
       '최신 페어인 Java Edition 26.4(pack_format 104)와 Bedrock Edition 26.7(min_engine_version [1, 26, 70]) 간의 변환을 지원합니다.',
@@ -183,12 +181,12 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
   },
   tl: {
     'java-update_to_26.4.0': [
-      'Update an older Java resource pack to the latest 26.4 (pack_format 104).',
-      'Follows GUI sprite renames and removals in 26.4 and writes pack.mcmeta in the latest format.',
+      'I-update ang lumang Java resource pack sa pinakabagong 26.4 (pack_format 104).',
+      'Sinusunod ang mga pinalitan at inalis na GUI sprite sa 26.4 at gumagawa ng pack.mcmeta sa pinakabagong format.',
     ],
     'bedrock-update_to_1.26.70': [
-      'Update an older Bedrock resource pack to the latest 26.7 (min_engine_version [1, 26, 70]).',
-      'Bedrock has no fallback for old packs, so manifest.json and texture names are regenerated for the latest version.',
+      'I-update ang lumang Bedrock resource pack sa pinakabagong 26.7 (min_engine_version [1, 26, 70]).',
+      'Walang fallback ang Bedrock para sa lumang pack, kaya muling ginagawa ang manifest.json at mga pangalan ng texture para sa pinakabagong bersyon.',
     ],
     '26.4.0_to_1.26.70': [
       'Ang pinakabagong pares: Java Edition 26.4 (pack_format 104) at Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
@@ -218,12 +216,12 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
   },
   es: {
     'java-update_to_26.4.0': [
-      'Update an older Java resource pack to the latest 26.4 (pack_format 104).',
-      'Follows GUI sprite renames and removals in 26.4 and writes pack.mcmeta in the latest format.',
+      'Actualiza un paquete Java antiguo a la última versión 26.4 (pack_format 104).',
+      'Sigue los sprites GUI renombrados o eliminados en 26.4 y genera pack.mcmeta en el formato más reciente.',
     ],
     'bedrock-update_to_1.26.70': [
-      'Update an older Bedrock resource pack to the latest 26.7 (min_engine_version [1, 26, 70]).',
-      'Bedrock has no fallback for old packs, so manifest.json and texture names are regenerated for the latest version.',
+      'Actualiza un paquete Bedrock antiguo a la última versión 26.7 (min_engine_version [1, 26, 70]).',
+      'Bedrock no tiene compatibilidad inversa para paquetes antiguos, por lo que manifest.json y los nombres de texturas se regeneran para la última versión.',
     ],
     '26.4.0_to_1.26.70': [
       'El par más reciente: Java Edition 26.4 (pack_format 104) y Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
@@ -253,12 +251,12 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
   },
   fr: {
     'java-update_to_26.4.0': [
-      'Update an older Java resource pack to the latest 26.4 (pack_format 104).',
-      'Follows GUI sprite renames and removals in 26.4 and writes pack.mcmeta in the latest format.',
+      'Mettez à jour un ancien pack Java vers la dernière version 26.4 (pack_format 104).',
+      'Suit les sprites GUI renommés ou supprimés en 26.4 et génère pack.mcmeta au dernier format.',
     ],
     'bedrock-update_to_1.26.70': [
-      'Update an older Bedrock resource pack to the latest 26.7 (min_engine_version [1, 26, 70]).',
-      'Bedrock has no fallback for old packs, so manifest.json and texture names are regenerated for the latest version.',
+      'Mettez à jour un ancien pack Bedrock vers la dernière version 26.7 (min_engine_version [1, 26, 70]).',
+      'Bedrock n’a pas de repli pour les anciens packs : manifest.json et les noms de textures sont régénérés pour la dernière version.',
     ],
     '26.4.0_to_1.26.70': [
       'Le dernier duo : Java Edition 26.4 (pack_format 104) et Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
@@ -288,12 +286,12 @@ const PAIR_NOTES: Record<Language, Record<BasePairKey, string[]>> = {
   },
   de: {
     'java-update_to_26.4.0': [
-      'Update an older Java resource pack to the latest 26.4 (pack_format 104).',
-      'Follows GUI sprite renames and removals in 26.4 and writes pack.mcmeta in the latest format.',
+      'Aktualisiere ein älteres Java-Resource-Pack auf die neueste Version 26.4 (pack_format 104).',
+      'Folgt den in 26.4 umbenannten oder entfernten GUI-Sprites und schreibt pack.mcmeta im neuesten Format.',
     ],
     'bedrock-update_to_1.26.70': [
-      'Update an older Bedrock resource pack to the latest 26.7 (min_engine_version [1, 26, 70]).',
-      'Bedrock has no fallback for old packs, so manifest.json and texture names are regenerated for the latest version.',
+      'Aktualisiere ein älteres Bedrock-Resource-Pack auf die neueste Version 26.7 (min_engine_version [1, 26, 70]).',
+      'Bedrock hat keinen Fallback für alte Packs, daher werden manifest.json und Texturnamen für die neueste Version neu erzeugt.',
     ],
     '26.4.0_to_1.26.70': [
       'Das neueste Paar: Java Edition 26.4 (pack_format 104) und Bedrock Edition 26.7 (min_engine_version [1, 26, 70]).',
@@ -339,29 +337,31 @@ export function getVersionPageCopy(
 
   if (spec.direction === 'java-to-java' || spec.direction === 'bedrock-to-bedrock') {
     const edition = spec.direction === 'java-to-java' ? 'Java' : 'Bedrock';
-    const ja = lang === 'ja';
+    const L: Record<Language, {title:string;meta:string;lead:string;home:string;convert:string;notesHeading:string;related:string;other:string;all:string}> = {
+      ja: { title: `${edition} ${fromVer} リソースパックを ${edition} ${toVer} に更新 | PackBridge`, meta: `${edition} ${fromVer} のマイクラ リソースパック・テクスチャパックを ${edition} ${toVer} へブラウザ内で更新。アップロード不要。`, lead: `${edition} ${fromVer} から ${edition} ${toVer} への更新設定がプリセットされています。ファイル（.zip / .mcpack）をドロップするだけで、ブラウザ内で安全に変換を開始できます。`, home: 'ホーム', convert: 'バージョン別変換', notesHeading: `${fromVer} から ${toVer} への更新のポイント`, related: '関連するバージョン変換ペア', other: '同じ方向の他バージョン', all: 'すべてのバージョン別変換一覧を見る' },
+      en: { title: `Update ${edition} ${fromVer} Resource Pack to ${edition} ${toVer} | PackBridge`, meta: `Update Minecraft ${edition} ${fromVer} resource packs to ${edition} ${toVer} directly in your browser. No server upload required.`, lead: `Preset to update from ${edition} ${fromVer} to ${edition} ${toVer}. Drop your .zip or .mcpack file below to start converting locally in your browser.`, home: 'Home', convert: 'Convert by Version', notesHeading: `Updating from ${fromVer} to ${toVer}`, related: 'Related Version Conversions', other: 'Other Version Pairs', all: 'View all version-specific converters' },
+      zh: { title: `将 ${edition} ${fromVer} 材质包更新至 ${edition} ${toVer} | PackBridge`, meta: `在浏览器内将 Minecraft ${edition} ${fromVer} 资源包更新至 ${edition} ${toVer}。无需上传服务器。`, lead: `已预设从 ${edition} ${fromVer} 更新至 ${edition} ${toVer}。拖入 .zip 或 .mcpack 文件即可在浏览器本地转换。`, home: '首页', convert: '按版本转换', notesHeading: `从 ${fromVer} 更新至 ${toVer} 的要点`, related: '相关版本转换入口', other: '同方向其他版本', all: '查看所有版本转换列表' },
+      ko: { title: `${edition} ${fromVer} 리소스팩을 ${edition} ${toVer}로 업데이트 | PackBridge`, meta: `마인크래프트 ${edition} ${fromVer} 리소스팩을 ${edition} ${toVer}로 브라우저에서 업데이트하세요. 서버 업로드 없음.`, lead: `${edition} ${fromVer}에서 ${edition} ${toVer}로 업데이트하도록 미리 설정되어 있습니다. .zip 또는 .mcpack 파일을 드롭하면 브라우저에서 바로 변환됩니다.`, home: '홈', convert: '버전별 변환', notesHeading: `${fromVer}에서 ${toVer}로 업데이트 요점`, related: '관련 버전 변환 페어', other: '같은 방향의 다른 버전', all: '모든 버전별 변환 목록 보기' },
+      tl: { title: `I-update ang ${edition} ${fromVer} Resource Pack sa ${edition} ${toVer} | PackBridge`, meta: `I-update ang Minecraft ${edition} ${fromVer} resource pack sa ${edition} ${toVer} direkta sa browser. Walang upload sa server.`, lead: `Naka-preset na i-update mula ${edition} ${fromVer} papuntang ${edition} ${toVer}. I-drop ang .zip o .mcpack file upang magsimula sa browser.`, home: 'Home', convert: 'Convert by Version', notesHeading: `Pag-update mula ${fromVer} papuntang ${toVer}`, related: 'Mga Kaugnay na Version Conversion', other: 'Ibang Bersyon', all: 'Tingnan ang lahat ng version conversions' },
+      es: { title: `Actualizar Resource Pack de ${edition} ${fromVer} a ${edition} ${toVer} | PackBridge`, meta: `Actualiza paquetes de recursos de Minecraft ${edition} ${fromVer} a ${edition} ${toVer} en tu navegador. Sin subir archivos.`, lead: `Preconfigurado para actualizar de ${edition} ${fromVer} a ${edition} ${toVer}. Arrastra tu archivo .zip o .mcpack para convertir localmente.`, home: 'Inicio', convert: 'Convertir por versión', notesHeading: `Actualizar de ${fromVer} a ${toVer}`, related: 'Conversiones relacionadas', other: 'Otras versiones', all: 'Ver todas las conversiones por versión' },
+      fr: { title: `Mettre à jour un pack ${edition} ${fromVer} vers ${edition} ${toVer} | PackBridge`, meta: `Mettez à jour vos packs Minecraft ${edition} ${fromVer} vers ${edition} ${toVer} dans le navigateur. Sans envoi sur serveur.`, lead: `Préréglé pour passer de ${edition} ${fromVer} à ${edition} ${toVer}. Déposez votre fichier .zip ou .mcpack pour convertir localement.`, home: 'Accueil', convert: 'Convertir par version', notesHeading: `Mise à jour de ${fromVer} vers ${toVer}`, related: 'Conversions associées', other: 'Autres versions', all: 'Voir toutes les conversions par version' },
+      de: { title: `${edition} ${fromVer} Resource-Pack auf ${edition} ${toVer} aktualisieren | PackBridge`, meta: `Aktualisiere Minecraft ${edition} ${fromVer} Resource-Packs auf ${edition} ${toVer} direkt im Browser. Kein Server-Upload.`, lead: `Voreingestellt für das Update von ${edition} ${fromVer} auf ${edition} ${toVer}. .zip- oder .mcpack-Datei ablegen und lokal konvertieren.`, home: 'Start', convert: 'Nach Version konvertieren', notesHeading: `Update von ${fromVer} auf ${toVer}`, related: 'Verwandte Konvertierungen', other: 'Andere Versionen', all: 'Alle versionsbezogenen Konverter ansehen' },
+    };
+    const c = L[lang] ?? L.en;
     return {
-      title: ja
-        ? `${edition} ${fromVer} リソースパックを ${edition} ${toVer} に更新 | PackBridge`
-        : `Update ${edition} ${fromVer} Resource Pack to ${edition} ${toVer} | PackBridge`,
-      metaDescription: ja
-        ? `${edition} ${fromVer} のマイクラ リソースパック・テクスチャパックを最新版 ${edition} ${toVer} へブラウザ内で更新。アップロード不要。`
-        : `Update Minecraft ${edition} ${fromVer} resource packs to the latest ${edition} ${toVer} directly in your browser. No server upload required.`,
-      h1: ja
-        ? `${edition} ${fromVer} リソースパックを ${edition} ${toVer} に更新`
-        : `Update ${edition} ${fromVer} Resource Pack to ${edition} ${toVer}`,
-      lead: ja
-        ? `${edition} ${fromVer} から ${edition} ${toVer} への更新設定がプリセットされています。ファイル（.zip / .mcpack）をドロップするだけで、ブラウザ内で安全に変換を開始できます。`
-        : `Preset to update from ${edition} ${fromVer} to ${edition} ${toVer}. Drop your .zip or .mcpack file below to start converting locally in your browser.`,
-      breadcrumbHome: ja ? 'ホーム' : 'Home',
-      breadcrumbConvert: ja ? 'バージョン別変換' : 'Convert by Version',
+      title: c.title,
+      metaDescription: c.meta,
+      h1: c.title.replace(' | PackBridge', ''),
+      lead: c.lead,
+      breadcrumbHome: c.home,
+      breadcrumbConvert: c.convert,
       breadcrumbCurrent: `${edition} ${fromVer} → ${edition} ${toVer}`,
-      notesHeading: ja ? `${fromVer} から ${toVer} への更新のポイント` : `Updating from ${fromVer} to ${toVer}`,
+      notesHeading: c.notesHeading,
       notes,
-      relatedHeading: ja ? '関連するバージョン変換ペア' : 'Related Version Conversions',
-      reverseLinkLabel: ja ? 'すべてのバージョン別変換一覧を見る' : 'View all version-specific converters',
-      otherVersionsHeading: ja ? '同じ方向の他バージョン' : 'Other Version Pairs',
-      allVersionsHubLink: ja ? 'すべてのバージョン別変換一覧を見る' : 'View all version-specific converters',
+      relatedHeading: c.related,
+      reverseLinkLabel: c.all,
+      otherVersionsHeading: c.other,
+      allVersionsHubLink: c.all,
     };
   }
 
@@ -575,8 +575,8 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Java版のリソースパック (.zip) を指定バージョンの統合版 (.mcpack) に変換',
         b2jHeading: '統合版 (Bedrock Edition) → Java Edition',
         b2jSub: '統合版のリソースパック (.mcpack / .zip) を指定バージョンの Java版 (.zip) に変換',
-        updateHeading: 'Update to Latest (Java → Java / Bedrock → Bedrock)',
-        updateSub: 'Update older packs to the latest Java 26.4 / Bedrock 26.7',
+        updateHeading: '最新版への更新（Java → Java / 統合版 → 統合版）',
+        updateSub: '旧バージョンのパックを最新版（Java 26.4 / 統合版 26.7）へ更新',
         backToGenericTitle: '他のバージョン（1.8〜26.3）を変換したい場合',
         backToGenericDesc: 'トップページの汎用コンバーターでは、Java版 30 バージョン・統合版 13 バージョンおよび同エディション内のバージョン更新に対応しています。',
         backToGenericCta: '汎用コンバーターを開く',
@@ -596,8 +596,8 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: '将 Java 版材质包 (.zip) 转换为指定版本的基岩版 (.mcpack)',
         b2jHeading: '基岩版 (Bedrock Edition) → Java 版',
         b2jSub: '将基岩版材质包 (.mcpack / .zip) 转换为指定版本的 Java 版 (.zip)',
-        updateHeading: 'Update to Latest (Java → Java / Bedrock → Bedrock)',
-        updateSub: 'Update older packs to the latest Java 26.4 / Bedrock 26.7',
+        updateHeading: '更新至最新版（Java → Java / 基岩版 → 基岩版）',
+        updateSub: '将旧版本材质包更新至最新版（Java 26.4 / 基岩版 26.7）',
         backToGenericTitle: '需要转换其他版本（1.8 ~ 26.3）？',
         backToGenericDesc: '首页通用转换器支持全部 30 个 Java 版本、13 个基岩版本以及同版本跨代升级。',
         backToGenericCta: '返回通用转换器',
@@ -617,8 +617,8 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Java 리소스팩(.zip)을 지정한 베드락 버전(.mcpack)으로 변환',
         b2jHeading: 'Bedrock Edition (베드락) → Java Edition',
         b2jSub: '베드락 리소스팩(.mcpack / .zip)을 지정한 Java 버전(.zip)으로 변환',
-        updateHeading: 'Update to Latest (Java → Java / Bedrock → Bedrock)',
-        updateSub: 'Update older packs to the latest Java 26.4 / Bedrock 26.7',
+        updateHeading: '최신 버전으로 업데이트 (Java → Java / 베드락 → 베드락)',
+        updateSub: '구버전 팩을 최신 버전(Java 26.4 / 베드락 26.7)으로 업데이트',
         backToGenericTitle: '다른 버전(1.8~26.3)을 변환하고 싶으신가요?',
         backToGenericDesc: '메인 페이지 변환기에서는 Java 30개 버전, 베드락 13개 버전 및 동일 에디션 버전 업데이트를 모두 지원합니다.',
         backToGenericCta: '전체 버전 변환기 열기',
@@ -638,8 +638,8 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'I-convert ang Java resource packs (.zip) sa Bedrock (.mcpack)',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'I-convert ang Bedrock packs (.mcpack / .zip) sa Java (.zip)',
-        updateHeading: 'Update to Latest (Java → Java / Bedrock → Bedrock)',
-        updateSub: 'Update older packs to the latest Java 26.4 / Bedrock 26.7',
+        updateHeading: 'I-update sa Pinakabago (Java → Java / Bedrock → Bedrock)',
+        updateSub: 'I-update ang lumang pack sa pinakabagong Java 26.4 / Bedrock 26.7',
         backToGenericTitle: 'Naghahanap ng ibang bersyon (1.8–26.3)?',
         backToGenericDesc: 'Sinusuportahan ng pangunahing converter ang lahat ng 30 Java versions at 13 Bedrock versions.',
         backToGenericCta: 'Buksan ang Main Converter',
@@ -659,8 +659,8 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Convierte paquetes de Java (.zip) a Bedrock (.mcpack)',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'Convierte paquetes de Bedrock (.mcpack / .zip) a Java (.zip)',
-        updateHeading: 'Update to Latest (Java → Java / Bedrock → Bedrock)',
-        updateSub: 'Update older packs to the latest Java 26.4 / Bedrock 26.7',
+        updateHeading: 'Actualizar a la última versión (Java → Java / Bedrock → Bedrock)',
+        updateSub: 'Actualiza paquetes antiguos a Java 26.4 / Bedrock 26.7',
         backToGenericTitle: '¿Buscas otra versión (1.8–26.3)?',
         backToGenericDesc: 'El convertidor principal admite las 30 versiones de Java, 13 de Bedrock y actualizaciones dentro de la misma edición.',
         backToGenericCta: 'Ir al convertidor principal',
@@ -680,8 +680,8 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Convertir des packs Java (.zip) vers Bedrock (.mcpack)',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'Convertir des packs Bedrock (.mcpack / .zip) vers Java (.zip)',
-        updateHeading: 'Update to Latest (Java → Java / Bedrock → Bedrock)',
-        updateSub: 'Update older packs to the latest Java 26.4 / Bedrock 26.7',
+        updateHeading: 'Mettre à jour vers la dernière version (Java → Java / Bedrock → Bedrock)',
+        updateSub: 'Mettez à jour vos anciens packs vers Java 26.4 / Bedrock 26.7',
         backToGenericTitle: 'Vous cherchez une autre version (1.8–26.3) ?',
         backToGenericDesc: 'Le convertisseur principal prend en charge 30 versions Java, 13 versions Bedrock et la mise à jour de version.',
         backToGenericCta: 'Ouvrir le convertisseur principal',
@@ -701,8 +701,8 @@ export function getConvertHubCopy(lang: Language): ConvertHubLocalizedCopy {
         j2bSub: 'Java Resource Packs (.zip) in Bedrock (.mcpack) umwandeln',
         b2jHeading: 'Bedrock Edition → Java Edition',
         b2jSub: 'Bedrock Resource Packs (.mcpack / .zip) in Java (.zip) umwandeln',
-        updateHeading: 'Update to Latest (Java → Java / Bedrock → Bedrock)',
-        updateSub: 'Update older packs to the latest Java 26.4 / Bedrock 26.7',
+        updateHeading: 'Auf neueste Version aktualisieren (Java → Java / Bedrock → Bedrock)',
+        updateSub: 'Alte Packs auf Java 26.4 / Bedrock 26.7 aktualisieren',
         backToGenericTitle: 'Andere Version (1.8–26.3) gesucht?',
         backToGenericDesc: 'Der Hauptkonverter unterstützt alle 30 Java- und 13 Bedrock-Versionen sowie Versions-Updates.',
         backToGenericCta: 'Zum Hauptkonverter',

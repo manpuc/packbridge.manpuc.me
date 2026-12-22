@@ -143,8 +143,8 @@ export default function Converter({
       setReport(null);
       setDownloadUrl(null);
       setError(null);
-      setSourceJavaVersion(initialJavaVersion);
-      setSourceBedrockVersion(initialBedrockVersion);
+      setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
+      setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
       setIsAutoDetected(false);
 
       if (selectedFile.size > LARGE_FILE_WARN_THRESHOLD_BYTES) {
@@ -480,8 +480,8 @@ export default function Converter({
         direction,
         javaVersionId: selectedJavaVersion,
         bedrockVersionId: selectedBedrockVersion,
-        sourceJavaVersionId: isAutoDetected && direction.startsWith('java') ? sourceJavaVersion : undefined,
-        sourceBedrockVersionId: isAutoDetected && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
+        sourceJavaVersionId: (isAutoDetected || initialSourceJavaVersion) && direction.startsWith('java') ? sourceJavaVersion : undefined,
+        sourceBedrockVersionId: (isAutoDetected || initialSourceBedrockVersion) && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
         enableGuiConversion,
         enableAudioReencode,
         enablePbrConversion,
@@ -664,8 +664,8 @@ export default function Converter({
     setDownloadUrl(null);
     setError(null);
     setWarning(null);
-    setSourceJavaVersion(initialJavaVersion);
-    setSourceBedrockVersion(initialBedrockVersion);
+    setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
+    setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
     setIsAutoDetected(false);
   };
 
