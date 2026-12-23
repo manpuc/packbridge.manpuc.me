@@ -992,7 +992,7 @@ export async function convertBuffer(
 
     const foxAsset = crossEdition && isFoxTexturePath(relativePath, toBedrock);
     if (crossEdition && !options.enableModelConversion && isAdultDrownedTexturePath(relativePath, toBedrock)) {
-      recordClassifiedSkip(path, '3D Model conversion is disabled (Beta); adult drowned texture was skipped', 'UNSUPPORTED_TARGET', true);
+      recordTrackedSkip(path, '3D Model conversion is disabled (Beta); adult drowned texture was skipped', 'UNSUPPORTED_TARGET', true);
       continue;
     }
     if (skipModelAsset?.(relativePath) || (foxAsset && !options.enableModelConversion)) {
@@ -1009,7 +1009,7 @@ export async function convertBuffer(
           continue;
         }
         if (hasBedrockDrownedTga && relativePath.toLowerCase() === 'textures/entity/zombie/drowned.png') {
-          recordClassifiedSkip(path, 'Preferred Bedrock drowned.tga is present', 'UNSUPPORTED_TARGET');
+          recordTrackedSkip(path, 'Preferred Bedrock drowned.tga is present', 'UNSUPPORTED_TARGET');
           continue;
         }
         if (toBedrock && relativePath === JAVA_DONKEY_SADDLE && sourceFiles[packRoot + JAVA_DONKEY_BODY]) {
@@ -1061,7 +1061,9 @@ export async function convertBuffer(
               filename: path, status: 'converted', outputPath,
               ...(special.warning ? { warning: true, reason: special.warning } : {}),
             };
-            report.details.push(detail);
+            // A Bedrock drowned atlas may also be claimed by a PBR texture set.
+            if (drowned && !toBedrock) recordTrackedConverted(detail);
+            else report.details.push(detail);
             targetFileDetails.set(outputPath, detail);
           }
           for (const peer of special.merged ?? []) {

@@ -268,6 +268,45 @@ it('prefers Bedrock drowned.tga over coexisting drowned.png without demotion dou
   }));
 });
 
+it.each([false, true])('reports a shared drowned PNG once when the model is disabled or uses the TGA (reverse=%s)', async (reverse) => {
+  const png = be + 'drowned.png';
+  const tga = be + 'drowned.tga';
+  const pair = {
+    [png]: atlas(1, [[[9, 9], [10, 20, 30, 255]]]),
+    [tga]: atlas(1, [[[9, 9], [200, 210, 220, 255]]], true),
+  };
+  const run = (entries: Record<string, Uint8Array>, enableModelConversion: boolean) =>
+    convert('bedrock-to-java', reverse ? Object.fromEntries(Object.entries(entries).reverse()) : entries, { enableModelConversion });
+
+  for (const enabled of [false, true]) {
+    const sign = await run({
+      ...(enabled ? pair : { [png]: pair[png] }),
+      'textures/entity/sign.texture_set.json': json({
+        'minecraft:texture_set': { color: 'textures/entity/zombie/drowned' },
+      }),
+    }, enabled);
+    const oak = 'assets/minecraft/textures/entity/signs/oak.png';
+    expect(sign.files[oak]).toEqual(pair[png]);
+    expect(Boolean(sign.files[je + 'drowned.png'])).toBe(enabled);
+    expect(sign.report).toMatchObject({ convertedCount: enabled ? 4 : 2, skippedCount: 0, errorCount: 0 });
+    expect(sign.report.details.filter(d => d.filename === png)).toEqual([
+      expect.objectContaining({ status: 'converted', outputPath: oak }),
+    ]);
+  }
+
+  const saddle = await run({
+    ...pair,
+    'textures/entity/saddle.texture_set.json': json({
+      'minecraft:texture_set': { color: 'saddle', normal: 'textures/entity/zombie/drowned' },
+    }),
+  }, true);
+  expect(saddle.report).toMatchObject({ convertedCount: 3, skippedCount: 2, errorCount: 0 });
+  expect(saddle.report.details.filter(d => d.filename === png)).toEqual([
+    expect.objectContaining({ status: 'skipped', warning: true }),
+  ]);
+  expect(saddle.report.details.filter(d => d.filename === tga).map(d => d.status)).toEqual(['converted', 'converted']);
+});
+
 it('rejects coexisting drowned.png when Bedrock drowned.tga has non-binary alpha regardless of ZIP order', async () => {
   const png = atlas(1, [[[9, 9], [10, 20, 30, 255]]], false);
   const tga = atlas(1, [[[9, 9], [200, 210, 220, 191]]], true);
