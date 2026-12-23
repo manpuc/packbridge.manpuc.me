@@ -345,4 +345,78 @@ it('classifies saddle PNG/TGA conflicts and dedicated color aliases consistently
   }
 });
 
+it('R2: skips saddle custom_color alias even when PBR conversion is OFF', async () => {
+  const beMeta = { 'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: [1, 26, 70] } }) };
+  const input = {
+    ...beMeta,
+    [beEntity + 'saddle.texture_set.json']: toJson({
+      'minecraft:texture_set': { color: 'saddle_custom_color', normal: 'saddle_normal_custom' },
+    }),
+    [beEntity + 'saddle_custom_color.png']: texture(16, 16, 1, [[1, 1, rgba(120, 80, 40)]]),
+    [beEntity + 'saddle_normal_custom.tga']: texture(16, 16, 1, [[1, 1, rgba(128, 128, 255)]], true),
+  };
+  const res = await convertBuffer(zipSync(input).slice().buffer, 'r2.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  expect(res.report.convertedCount).toBe(0);
+  expect(res.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+  expect(Object.keys(unzipSync(res.buffer))).toEqual([]);
+  expect(res.report.details.find(d => d.filename === beEntity + 'saddle_custom_color.png')).toMatchObject({
+    status: 'skipped',
+    warning: true,
+    reason: 'Legacy Bedrock shared saddle texture does not map to a single Java entity saddle',
+  });
+});
 
+it('R3: counts 3 skips (not 4) when legacy saddle body is also referenced as heightmap', async () => {
+  const beMeta = { 'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: [1, 26, 70] } }) };
+  const input = {
+    ...beMeta,
+    [beEntity + 'saddle.png']: texture(16, 16, 1, [[1, 1, rgba(120, 80, 40)]]),
+    [beEntity + 'saddle.texture_set.json']: toJson({
+      'minecraft:texture_set': { color: 'saddle', heightmap: 'saddle' },
+    }),
+  };
+  const res = await convertBuffer(zipSync(input).slice().buffer, 'r3.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: true,
+  });
+  expect(res.report.totalFiles).toBe(3);
+  expect(res.report.convertedCount).toBe(0);
+  expect(res.report.skippedCount).toBe(3);
+  expect(res.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+  expect(Object.keys(unzipSync(res.buffer))).toEqual([]);
+  expect(res.report.details.filter(d => d.filename === beEntity + 'saddle.png')).toHaveLength(1);
+});
+
+it.each(['saddle-first', 'sign-first'] as const)(
+  'R4: ensures conversion wins over skip for shared_normal in both ZIP orders (%s)',
+  async (order) => {
+    const beMeta = { 'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: [1, 26, 70] } }) };
+    const sharedNormal = beEntity + 'shared_normal.tga';
+    const saddlePart: Array<[string, Uint8Array]> = [
+      [beEntity + 'saddle.texture_set.json', toJson({
+        'minecraft:texture_set': { color: 'saddle', normal: 'shared_normal' },
+      })],
+    ];
+    const signPart: Array<[string, Uint8Array]> = [
+      [beEntity + 'sign.png', texture(16, 16, 1, [[1, 1, rgba(160, 120, 80)]])],
+      [beEntity + 'sign.texture_set.json', toJson({
+        'minecraft:texture_set': { color: 'sign', normal: 'shared_normal' },
+      })],
+      [sharedNormal, texture(16, 16, 1, [[1, 1, rgba(128, 128, 255)]], true)],
+    ];
+    const ordered = order === 'saddle-first' ? [...saddlePart, ...signPart] : [...signPart, ...saddlePart];
+    const res = await convertBuffer(zipSync({ ...beMeta, ...Object.fromEntries(ordered) }).slice().buffer, 'r4.zip', {
+      direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+      enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: true,
+    });
+    const files = unzipSync(res.buffer);
+    expect(files[`${jeEntity}signs/oak.png`]).toBeDefined();
+    expect(files[`${jeEntity}signs/oak_n.png`]).toBeDefined();
+    expect(res.report.details.filter(d => d.filename === sharedNormal && d.status === 'converted')).toHaveLength(1);
+    expect(res.report.details.filter(d => d.filename === sharedNormal && d.status === 'skipped')).toEqual([]);
+    expect(res.report.skippedCount).toBe(1);
+  }
+);

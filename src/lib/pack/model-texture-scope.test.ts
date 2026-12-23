@@ -161,4 +161,52 @@ describe('3D Model conversion gate', () => {
       expect(out.report.details).toContainEqual({ filename, status: 'skipped', reason: '3D Model conversion is disabled (Beta)' });
     }
   });
+
+  for (const saddleName of ['saddle', 'saddle_v2'] as const) {
+    for (const enablePbrConversion of [true, false] as const) {
+      for (const order of ['saddle-first', 'sign-first'] as const) {
+        it(`R1: does not leak ${saddleName} via non-model color ref when model beta is OFF (PBR=${enablePbrConversion}, ${order})`, async () => {
+          const saddlePart: Array<[string, Uint8Array]> = [
+            [`textures/entity/${saddleName}.png`, png],
+          ];
+          const signPart: Array<[string, Uint8Array]> = [
+            ['textures/entity/sign.png', png],
+            ['textures/entity/sign.texture_set.json', json({
+              'minecraft:texture_set': { color: saddleName },
+            })],
+          ];
+          const ordered = order === 'saddle-first' ? [...saddlePart, ...signPart] : [...signPart, ...saddlePart];
+          const input = zipSync({ ...bedrockMeta, ...Object.fromEntries(ordered) });
+          const out = await convertBuffer(input.slice().buffer, 'r1.zip', {
+            direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+            enableModelConversion: false, enableGuiConversion: false, enableAudioReencode: false, enablePbrConversion,
+          });
+          const files = unzipSync(out.buffer);
+          expect(Object.keys(files).filter(f => f.includes('saddle'))).toEqual([]);
+          expect(files['assets/minecraft/textures/entity/signs/oak.png']).toBeDefined();
+          expect(out.report.details.find(d => d.filename === `textures/entity/${saddleName}.png`)).toMatchObject({
+            status: 'skipped',
+            reason: '3D Model conversion is disabled (Beta)',
+          });
+        });
+      }
+    }
+  }
+
+  it('allows non-model oak sign texture_set to read model-gated color source without leaking the saddle asset directly', async () => {
+    const input = zipSync({
+      ...bedrockMeta,
+      'textures/entity/saddle.png': png,
+      'textures/entity/sign.texture_set.json': json({
+        'minecraft:texture_set': { color: 'saddle' },
+      }),
+    });
+    const out = await convertBuffer(input.slice().buffer, 'r1-read.zip', {
+      direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+      enableModelConversion: false, enableGuiConversion: false, enableAudioReencode: false, enablePbrConversion: true,
+    });
+    const files = unzipSync(out.buffer);
+    expect(files['assets/minecraft/textures/entity/signs/oak.png']).toBeDefined();
+    expect(Object.keys(files).filter(f => f.includes('saddle'))).toEqual([]);
+  });
 });

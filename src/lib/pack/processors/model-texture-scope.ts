@@ -128,8 +128,12 @@ export function createModelAssetFilter(
     const set = parseTextureSetJson(strFromU8(bytes));
     if (!set) continue;
     const dir = lower.slice(0, lower.lastIndexOf('/') + 1);
-    const targetRefs = isModelTexture(lower) ? modelTextureSetRefs : nonModelTextureSetRefs;
-    for (const ref of [set.color, set.normal, set.mer, set.heightmap]) {
+    const isModelSet = isModelTexture(lower);
+    const refs = isModelSet
+      ? [set.color, set.normal, set.mer, set.heightmap]
+      : [set.normal, set.mer, set.heightmap];
+    const targetRefs = isModelSet ? modelTextureSetRefs : nonModelTextureSetRefs;
+    for (const ref of refs) {
       if (!ref) continue;
       const candidate = normalizeTextureSetRef(dir, ref);
       if (candidate) targetRefs.add(candidate);
@@ -140,8 +144,9 @@ export function createModelAssetFilter(
     if (isOrdinaryTexture(lower)) return false;
     const noExt = texturePathNoExt(lower);
     const isTextureSetJson = /\.texture_set\.json(?:\.json)?$/.test(lower);
+    if (isModelTexture(lower)) return true;
     if (!isTextureSetJson && nonModelTextureSetRefs.has(noExt)) return false;
-    if (isModelTexture(lower) || (!isTextureSetJson && modelTextureSetRefs.has(noExt))) return true;
+    if (!isTextureSetJson && modelTextureSetRefs.has(noExt)) return true;
     if (bedrock) {
       return isBedrockModelPath(lower) ||
         /^(?:entity|attachables|animations|animation_controllers|render_controllers)\/.+\.json$/.test(lower);
