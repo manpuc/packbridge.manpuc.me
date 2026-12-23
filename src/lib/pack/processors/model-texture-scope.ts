@@ -15,7 +15,7 @@ const mobFamilies = new Set((
   'skeleton slime sniffer snow_golem spider squid strider sulfur_cube tadpole turtle vex villager villager2 ' +
   'wandering_trader warden witch wither wither_boss wolf zoglin zombie zombie_villager zombie_villager2'
 ).split(' '));
-const bedrockMobFiles = new Set('saddle agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
+const bedrockMobFiles = new Set('saddle saddle_v2 agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
 
 function textureStem(path: string): string {
   return path.replace(/\.texture_set\.json(?:\.json)?$|\.(?:png|tga)(?:\.mcmeta)?$/i, '')

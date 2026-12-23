@@ -18,6 +18,12 @@ const javaModel = {
   'assets/minecraft/textures/model_art/main.png': png,
 };
 const bedrockModel = {
+  'textures/entity/saddle_v2.png': png,
+  'textures/entity/saddle_v2.tga': tga,
+  'textures/entity/saddle_v2_mers.tga': tga,
+  'textures/entity/saddle_v2.texture_set.json': json({
+    'minecraft:texture_set': { color: 'saddle_v2', metalness_emissive_roughness_subsurface: 'saddle_v2_mers' },
+  }),
   'textures/entity/zombie/zombie.tga': tga,
   'textures/entity/zombie/zombie_mers.tga': tga,
   'textures/entity/zombie/zombie.texture_set.json': json({
