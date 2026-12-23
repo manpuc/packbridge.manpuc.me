@@ -96,4 +96,69 @@ describe('3D Model conversion gate', () => {
     expect((await run('java-to-bedrock', { ...javaMeta, [java]: a }, true)).files[bedrock]).toBeDefined();
     expect((await run('bedrock-to-java', { ...bedrockMeta, [bedrock]: b }, true)).files[java]).toBeDefined();
   });
+
+  it.each(['saddle-first', 'sign-first'] as const)(
+    'keeps oak sign and its shared normal map when saddle/saddle_v2 are gated off (%s)',
+    async (order) => {
+      const saddleEntries: Array<[string, Uint8Array]> = [
+        ['textures/entity/saddle.texture_set.json', json({
+          'minecraft:texture_set': { color: 'saddle', normal: 'shared_normal' },
+        })],
+        ['textures/entity/saddle_v2.texture_set.json', json({
+          'minecraft:texture_set': { color: 'saddle_v2', normal: 'saddle_normal' },
+        })],
+        ['textures/entity/saddle.png', png],
+        ['textures/entity/saddle_v2.png', png],
+      ];
+      const signEntries: Array<[string, Uint8Array]> = [
+        ['textures/entity/sign.png', png],
+        ['textures/entity/sign.texture_set.json', json({
+          'minecraft:texture_set': { color: 'sign', normal: 'shared_normal' },
+        })],
+        ['textures/entity/sign_spruce.png', png],
+        ['textures/entity/sign_spruce.texture_set.json', json({
+          'minecraft:texture_set': { color: 'sign_spruce', normal: 'saddle_normal' },
+        })],
+        ['textures/entity/shared_normal.tga', tga],
+        ['textures/entity/saddle_normal.tga', tga],
+      ];
+      const ordered = order === 'saddle-first'
+        ? [...saddleEntries, ...signEntries]
+        : [...signEntries, ...saddleEntries];
+      const out = await run('bedrock-to-java', { ...bedrockMeta, ...Object.fromEntries(ordered) }, false);
+      expect(out.files['assets/minecraft/textures/entity/signs/oak.png']).toBeDefined();
+      expect(out.files['assets/minecraft/textures/entity/signs/oak_n.png']).toBeDefined();
+      expect(out.files['assets/minecraft/textures/entity/signs/spruce.png']).toBeDefined();
+      expect(out.files['assets/minecraft/textures/entity/signs/spruce_n.png']).toBeDefined();
+      expect(out.files['assets/minecraft/textures/entity/equipment/camel_husk_saddle/saddle.png']).toBeUndefined();
+      expect(out.files['assets/minecraft/textures/entity/saddle_v2.png']).toBeUndefined();
+      expect(out.report.details.filter(d => d.filename === 'textures/entity/shared_normal.tga' && d.status === 'skipped')).toEqual([]);
+      expect(out.report.details.filter(d => d.filename === 'textures/entity/saddle_normal.tga' && d.status === 'skipped')).toEqual([]);
+    }
+  );
+
+  it.each([
+    { bedrockVersionId: '1.26.60', minEngine: [1, 26, 60], javaVersionId: '26.3.0', packFormat: 103 },
+    { bedrockVersionId: '1.26.70', minEngine: [1, 26, 70], javaVersionId: '26.4.0', packFormat: 104 },
+    { bedrockVersionId: '1.26.71', minEngine: [1, 26, 71], javaVersionId: '26.4.0', packFormat: 104 },
+  ])('consistently gates saddle_v2 behind model beta for Bedrock $bedrockVersionId', async ({ bedrockVersionId, minEngine, javaVersionId }) => {
+    const meta = { 'manifest.json': json({ header: { name: 'Synthetic', min_engine_version: minEngine } }) };
+    const assets = {
+      'textures/entity/saddle_v2.png': png,
+      'textures/entity/saddle_v2_mers.tga': tga,
+      'textures/entity/saddle_v2.texture_set.json': json({
+        'minecraft:texture_set': { color: 'saddle_v2', metalness_emissive_roughness_subsurface: 'saddle_v2_mers' },
+      }),
+    };
+    const input = zipSync({ ...meta, ...assets });
+    const out = await convertBuffer(input.slice().buffer, 'synthetic.zip', {
+      direction: 'bedrock-to-java', javaVersionId, bedrockVersionId,
+      enableModelConversion: false, enableGuiConversion: false, enableAudioReencode: false, enablePbrConversion: true,
+    });
+    expect(out.report.convertedCount).toBe(0);
+    expect(Object.keys(unzipSync(out.buffer))).toEqual([]);
+    for (const filename of Object.keys(assets)) {
+      expect(out.report.details).toContainEqual({ filename, status: 'skipped', reason: '3D Model conversion is disabled (Beta)' });
+    }
+  });
 });

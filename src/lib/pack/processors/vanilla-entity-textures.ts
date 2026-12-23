@@ -69,15 +69,15 @@ export function convertVanillaEntityTexture(
   readPeer: (path: string) => Uint8Array | undefined,
   usesCustomModel: (entity: string, texture: string) => boolean,
 ): TextureConversion | undefined {
+  if (isUnsupportedSaddlePath(path, toBedrock)) {
+    return unsupported(toBedrock ? UNSUPPORTED_JAVA_SADDLE_WARNING : LEGACY_BEDROCK_SADDLE_WARNING);
+  }
   const root = toBedrock ? java : bedrock;
   if (!path.startsWith(root)) return;
   const name = path.slice(root.length).replace(/\.(?:png|tga)$/i, '');
   if (name === path.slice(root.length)) return;
   const zombie = /^zombie\/(zombie|husk)$/.exec(name);
   const donkey = /^(horse2?)\/(donkey(?:_baby)?)$/.exec(name);
-  if (isUnsupportedSaddlePath(path, toBedrock)) {
-    return unsupported(toBedrock ? UNSUPPORTED_JAVA_SADDLE_WARNING : LEGACY_BEDROCK_SADDLE_WARNING);
-  }
   if (toBedrock && path === JAVA_DONKEY_SADDLE) {
     return unsupported('Donkey saddle requires the matching Java donkey texture');
   }
