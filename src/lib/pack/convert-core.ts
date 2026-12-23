@@ -62,7 +62,14 @@ import {
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
 import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } from './processors/model-texture-scope';
-import { convertVanillaEntityTexture, JAVA_DONKEY_BODY, JAVA_DONKEY_SADDLE } from './processors/vanilla-entity-textures';
+import {
+  convertVanillaEntityTexture,
+  isUnsupportedSaddlePath,
+  JAVA_DONKEY_BODY,
+  JAVA_DONKEY_SADDLE,
+  LEGACY_BEDROCK_SADDLE_WARNING,
+  UNSUPPORTED_JAVA_SADDLE_WARNING,
+} from './processors/vanilla-entity-textures';
 import { convertLeatherTexture } from './processors/leather-textures';
 import { createFoxTextureConverter, hasBedrockFoxModel, isFoxTexturePath } from './processors/fox-textures';
 import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
@@ -196,6 +203,63 @@ export async function convertBuffer(
     report.skippedCount++;
     report.details.push(detail);
     zeroConversionEvidence.set(detail, evidence);
+  };
+  // Scoped accounting ledger for saddle, drowned, and shared PBR source paths:
+  // deduplicates skip accounting per source path and ensures conversion success
+  // always wins over skip conflicts without changing output-based convertedCount.
+  const trackedSkipDetails = new Map<string, ConversionResult>();
+  const trackedConvertedSources = new Set<string>();
+  const pendingTrackedSkips = new Map<string, {
+    filename: string;
+    reason: string;
+    evidence?: ZeroConversionEvidence;
+    warning?: boolean;
+  }>();
+  const recordTrackedSkip = (
+    filename: string,
+    reason: string,
+    evidence?: ZeroConversionEvidence,
+    warning = false,
+  ) => {
+    if (trackedConvertedSources.has(filename)) return;
+    const existing = trackedSkipDetails.get(filename);
+    if (existing) {
+      if (warning && !existing.warning) {
+        existing.warning = true;
+        existing.reason = reason;
+        if (evidence) zeroConversionEvidence.set(existing, evidence);
+      }
+      return;
+    }
+    const detail: ConversionResult = { filename, status: 'skipped', reason, ...(warning ? { warning } : {}) };
+    report.skippedCount++;
+    report.details.push(detail);
+    if (evidence) zeroConversionEvidence.set(detail, evidence);
+    trackedSkipDetails.set(filename, detail);
+  };
+  const deferTrackedSkip = (
+    filename: string,
+    reason: string,
+    evidence?: ZeroConversionEvidence,
+    warning = false,
+  ) => {
+    if (trackedConvertedSources.has(filename)) return;
+    const prev = pendingTrackedSkips.get(filename);
+    if (!prev || (warning && !prev.warning)) {
+      pendingTrackedSkips.set(filename, { filename, reason, evidence, warning });
+    }
+  };
+  const recordTrackedConverted = (detail: ConversionResult) => {
+    trackedConvertedSources.add(detail.filename);
+    pendingTrackedSkips.delete(detail.filename);
+    const prevSkip = trackedSkipDetails.get(detail.filename);
+    if (prevSkip) {
+      const idx = report.details.indexOf(prevSkip);
+      if (idx !== -1) report.details.splice(idx, 1);
+      report.skippedCount--;
+      trackedSkipDetails.delete(detail.filename);
+    }
+    report.details.push(detail);
   };
 
   // Filter out directories from file count so totalFiles accurately reflects actual files.
@@ -416,6 +480,7 @@ export async function convertBuffer(
     merUniform?: { values: [number, number, number, number]; hasSubsurface: boolean };
     normalFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number };
     heightmapFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number };
+    extraUnsupportedFiles?: string[];
   }
   const activeFiles = function* (): IterableIterator<[string, Uint8Array]> {
     for (const path of filePaths) {
@@ -458,11 +523,33 @@ export async function convertBuffer(
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
 
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
-  const claimedBedrockPbrFiles = new Set<string>();
-  const claimedBedrockColorAliases = new Set<string>();
+  interface ClaimedPbrEntry {
+    unsupportedReason?: string;
+    unsupportedEvidence?: ZeroConversionEvidence;
+    unsupportedWarning?: boolean;
+  }
+  const claimedBedrockPbrFiles = new Map<string, ClaimedPbrEntry>();
+  const claimedBedrockColorAliases = new Map<string, ClaimedPbrEntry>();
+  const markPbrClaim = (
+    claims: Map<string, ClaimedPbrEntry>,
+    lowerRel: string,
+    isUnsupportedSaddle: boolean,
+  ) => {
+    const prev = claims.get(lowerRel);
+    if (isUnsupportedSaddle) {
+      claims.set(lowerRel, {
+        unsupportedReason: LEGACY_BEDROCK_SADDLE_WARNING,
+        unsupportedEvidence: 'UNSUPPORTED_TARGET',
+        unsupportedWarning: true,
+      });
+    } else if (!prev) {
+      claims.set(lowerRel, {});
+    }
+  };
 
   if (direction === 'bedrock-to-java') {
     const bedrockActiveFiles = new Map<string, { sourcePath: string; relPath: string; bytes: Uint8Array }>();
+    const bedrockReadableFiles = new Map<string, { sourcePath: string; relPath: string; bytes: Uint8Array }>();
     for (const p of filePaths) {
       if (!isSafePath(p) || p.includes('__MACOSX') || p.split('/').pop()?.startsWith('.') || !p.startsWith(packRoot)) continue;
       let rel = p.substring(packRoot.length);
@@ -473,8 +560,10 @@ export async function convertBuffer(
       } else if (activeSubpackPaths.has(rel.toLowerCase())) {
         continue;
       }
+      const lowerRel = rel.toLowerCase();
+      bedrockReadableFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
       if (skipModelAsset?.(rel) || isFoxTexturePath(rel, false)) continue;
-      bedrockActiveFiles.set(rel.toLowerCase(), { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
+      bedrockActiveFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
     }
 
     const resolveBedrockTextureRef = (tsDir: string, ref: string) => {
@@ -483,11 +572,37 @@ export async function convertBuffer(
       const candidate = clean.startsWith('textures/') ? clean : `${tsDir}${clean}`;
       if (!isSafePath(`${candidate}.png`)) return null;
       const lowerCand = candidate.toLowerCase();
-      const pngHit = bedrockActiveFiles.get(`${lowerCand}.png`);
+      const pngHit = bedrockReadableFiles.get(`${lowerCand}.png`);
       if (pngHit) return { ...pngHit, isTga: false };
-      const tgaHit = bedrockActiveFiles.get(`${lowerCand}.tga`);
+      const tgaHit = bedrockReadableFiles.get(`${lowerCand}.tga`);
       if (tgaHit) return { ...tgaHit, isTga: true };
       return null;
+    };
+
+    const findAllBedrockTextureRefs = (tsDir: string, ref: string) => {
+      const clean = ref.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\.(png|tga)$/i, '');
+      if (!clean) return [];
+      const candidate = clean.startsWith('textures/') ? clean : `${tsDir}${clean}`;
+      if (!isSafePath(`${candidate}.png`)) return [];
+      const lowerCand = candidate.toLowerCase();
+      return [
+        bedrockReadableFiles.get(`${lowerCand}.png`),
+        bedrockReadableFiles.get(`${lowerCand}.tga`),
+      ].filter((hit): hit is { sourcePath: string; relPath: string; bytes: Uint8Array } => Boolean(hit));
+    };
+
+    const isOwnedBedrockColorAlias = (relPath: string) => {
+      if (skipModelAsset?.(relPath)) return false;
+      const activeB2J = getActiveMappings().bedrock_to_java;
+      const fallbackB2J = getFallbackMappings().bedrock_to_java;
+      const colorNormPng = relPath.replace(/\.tga$/i, '.png').toLowerCase();
+      const colorStem = colorNormPng.replace(/\.png$/i, '');
+      return !(
+        Object.hasOwn(activeB2J, colorNormPng) ||
+        Object.hasOwn(fallbackB2J, colorNormPng) ||
+        bedrockActiveFiles.has(`${colorStem}.texture_set.json`) ||
+        bedrockActiveFiles.has(`${colorStem}.texture_set.json.json`)
+      );
     };
 
     for (const [lowerRel, entry] of bedrockActiveFiles.entries()) {
@@ -498,6 +613,13 @@ export async function convertBuffer(
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
       const group: PendingBedrockPbrGroup = pendingBedrockPbrGroups.get(groupKey) || { baseBedrockTexturePath };
+      const isUnsupportedSaddleGroup = vanillaPair && options.enableModelConversion === true && isUnsupportedSaddlePath(baseBedrockTexturePath, false);
+      const recordExtraUnsupported = (sourcePath: string) => {
+        if (!group.extraUnsupportedFiles) group.extraUnsupportedFiles = [];
+        if (!group.extraUnsupportedFiles.includes(sourcePath)) {
+          group.extraUnsupportedFiles.push(sourcePath);
+        }
+      };
       group.textureSetSourcePath = entry.sourcePath;
       if (parsedTs) {
         group.parsedTs = parsedTs;
@@ -507,18 +629,19 @@ export async function convertBuffer(
           const colorHit = resolveBedrockTextureRef(tsDir, parsedTs.color);
           if (colorHit && !hasDirectColor && colorHit.relPath.replace(/\.(png|tga)$/i, '').toLowerCase() !== baseStem) {
             group.colorAliasFile = { sourcePath: colorHit.sourcePath, relPath: colorHit.relPath, bytes: colorHit.bytes };
-            const activeB2J = getActiveMappings().bedrock_to_java;
-            const fallbackB2J = getFallbackMappings().bedrock_to_java;
-            const colorNormPng = colorHit.relPath.replace(/\.tga$/i, '.png').toLowerCase();
-            const colorStem = colorNormPng.replace(/\.png$/i, '');
-            const isVanillaOrOwnSet =
-              Object.hasOwn(activeB2J, colorNormPng) ||
-              Object.hasOwn(fallbackB2J, colorNormPng) ||
-              bedrockActiveFiles.has(`${colorStem}.texture_set.json`) ||
-              bedrockActiveFiles.has(`${colorStem}.texture_set.json.json`);
-            if (!isVanillaOrOwnSet) {
+            if (isOwnedBedrockColorAlias(colorHit.relPath)) {
               group.colorAliasOwned = true;
-              claimedBedrockColorAliases.add(colorHit.relPath.toLowerCase());
+              markPbrClaim(claimedBedrockColorAliases, colorHit.relPath.toLowerCase(), isUnsupportedSaddleGroup);
+            }
+          }
+          if (isUnsupportedSaddleGroup) {
+            for (const aliasHit of findAllBedrockTextureRefs(tsDir, parsedTs.color)) {
+              if (aliasHit.relPath.replace(/\.(png|tga)$/i, '').toLowerCase() === baseStem) continue;
+              if (!isOwnedBedrockColorAlias(aliasHit.relPath)) continue;
+              markPbrClaim(claimedBedrockColorAliases, aliasHit.relPath.toLowerCase(), true);
+              if (aliasHit.sourcePath !== group.colorAliasFile?.sourcePath || !group.colorAliasOwned) {
+                recordExtraUnsupported(aliasHit.sourcePath);
+              }
             }
           }
         } else if (parsedTs.colorUniform) {
@@ -535,7 +658,21 @@ export async function convertBuffer(
               priority: 2,
               hasSubsurface: Boolean(parsedTs.hasSubsurface)
             };
-            claimedBedrockPbrFiles.add(merHit.relPath.toLowerCase());
+            const merLower = merHit.relPath.toLowerCase();
+            if (bedrockActiveFiles.has(merLower)) {
+              markPbrClaim(claimedBedrockPbrFiles, merLower, isUnsupportedSaddleGroup);
+            }
+          }
+          if (isUnsupportedSaddleGroup) {
+            for (const extraHit of findAllBedrockTextureRefs(tsDir, parsedTs.mer)) {
+              const extraLower = extraHit.relPath.toLowerCase();
+              if (bedrockActiveFiles.has(extraLower)) {
+                markPbrClaim(claimedBedrockPbrFiles, extraLower, true);
+              }
+              if (extraHit.sourcePath !== merHit?.sourcePath) {
+                recordExtraUnsupported(extraHit.sourcePath);
+              }
+            }
           }
         } else if (parsedTs.merUniform) {
           group.merUniform = { values: parsedTs.merUniform, hasSubsurface: Boolean(parsedTs.hasSubsurface) };
@@ -545,14 +682,42 @@ export async function convertBuffer(
           const normHit = resolveBedrockTextureRef(tsDir, parsedTs.normal);
           if (normHit) {
             group.normalFile = { sourcePath: normHit.sourcePath, bytes: normHit.bytes, isTga: normHit.isTga, priority: 2 };
-            claimedBedrockPbrFiles.add(normHit.relPath.toLowerCase());
+            const normLower = normHit.relPath.toLowerCase();
+            if (bedrockActiveFiles.has(normLower)) {
+              markPbrClaim(claimedBedrockPbrFiles, normLower, isUnsupportedSaddleGroup);
+            }
+          }
+          if (isUnsupportedSaddleGroup) {
+            for (const extraHit of findAllBedrockTextureRefs(tsDir, parsedTs.normal)) {
+              const extraLower = extraHit.relPath.toLowerCase();
+              if (bedrockActiveFiles.has(extraLower)) {
+                markPbrClaim(claimedBedrockPbrFiles, extraLower, true);
+              }
+              if (extraHit.sourcePath !== normHit?.sourcePath) {
+                recordExtraUnsupported(extraHit.sourcePath);
+              }
+            }
           }
         }
         if (parsedTs.heightmap) {
           const hHit = resolveBedrockTextureRef(tsDir, parsedTs.heightmap);
           if (hHit) {
             group.heightmapFile = { sourcePath: hHit.sourcePath, bytes: hHit.bytes, isTga: hHit.isTga, priority: 2 };
-            claimedBedrockPbrFiles.add(hHit.relPath.toLowerCase());
+            const hLower = hHit.relPath.toLowerCase();
+            if (bedrockActiveFiles.has(hLower)) {
+              markPbrClaim(claimedBedrockPbrFiles, hLower, isUnsupportedSaddleGroup);
+            }
+          }
+          if (isUnsupportedSaddleGroup) {
+            for (const extraHit of findAllBedrockTextureRefs(tsDir, parsedTs.heightmap)) {
+              const extraLower = extraHit.relPath.toLowerCase();
+              if (bedrockActiveFiles.has(extraLower)) {
+                markPbrClaim(claimedBedrockPbrFiles, extraLower, true);
+              }
+              if (extraHit.sourcePath !== hHit?.sourcePath) {
+                recordExtraUnsupported(extraHit.sourcePath);
+              }
+            }
           }
         }
       }
@@ -812,7 +977,7 @@ export async function convertBuffer(
 
     const foxAsset = crossEdition && isFoxTexturePath(relativePath, toBedrock);
     if (skipModelAsset?.(relativePath) || (foxAsset && !options.enableModelConversion)) {
-      recordClassifiedSkip(path, '3D Model conversion is disabled (Beta)', 'UNSUPPORTED_TARGET');
+      recordTrackedSkip(path, '3D Model conversion is disabled (Beta)', 'UNSUPPORTED_TARGET');
       continue;
     }
 
@@ -842,7 +1007,7 @@ export async function convertBuffer(
           vanillaTextureWarning = special.warning;
         } else if (special) {
           if (special.files.length === 0) {
-            recordClassifiedSkip(path, special.warning ?? 'Unsupported vanilla texture layout', 'UNSUPPORTED_TARGET', true);
+            recordTrackedSkip(path, special.warning ?? 'Unsupported vanilla texture layout', 'UNSUPPORTED_TARGET', true);
             continue;
           }
           const tgaReplacesPng = /\.tga$/i.test(path) && special.files.every(({ path: outputPath }) =>
@@ -883,18 +1048,34 @@ export async function convertBuffer(
       // 1. Handle PBR / Shader Companion Files (Bedrock RTX/Deferred <-> Java LabPBR)
       if (direction === 'bedrock-to-java') {
         const lowerRel = relativePath.toLowerCase();
-        if (claimedBedrockPbrFiles.has(lowerRel)) {
+        const pbrClaim = claimedBedrockPbrFiles.get(lowerRel);
+        if (pbrClaim) {
           if (!options.enablePbrConversion) {
-            report.skippedCount++;
-            report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
+            if (pbrClaim.unsupportedReason) {
+              recordTrackedSkip(path, pbrClaim.unsupportedReason, pbrClaim.unsupportedEvidence, pbrClaim.unsupportedWarning);
+            } else {
+              report.skippedCount++;
+              report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
+            }
           }
           continue;
         }
-        if (options.enablePbrConversion && claimedBedrockColorAliases.has(lowerRel)) {
-          continue;
+        const colorClaim = claimedBedrockColorAliases.get(lowerRel);
+        if (colorClaim) {
+          if (colorClaim.unsupportedReason) {
+            recordTrackedSkip(path, colorClaim.unsupportedReason, colorClaim.unsupportedEvidence, colorClaim.unsupportedWarning);
+            continue;
+          }
+          if (options.enablePbrConversion) {
+            continue;
+          }
         }
         const pbrInfo = classifyBedrockPbrPath(relativePath);
         if (pbrInfo) {
+          if (vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(pbrInfo.baseBedrockTexturePath, false)) {
+            recordTrackedSkip(path, LEGACY_BEDROCK_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
+            continue;
+          }
           if (!options.enablePbrConversion) {
             report.skippedCount++;
             report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
@@ -919,42 +1100,36 @@ export async function convertBuffer(
               (existing.priority === 1 && ((isMers && !existing.hasSubsurface) || (isMers === existing.hasSubsurface && existing.isTga && !isTga)));
             if (shouldReplace) {
               if (existing) {
-                report.skippedCount++;
-                report.details.push({ filename: existing.sourcePath, status: 'skipped', reason: 'Superseded by primary PBR map' });
+                recordTrackedSkip(existing.sourcePath, 'Superseded by primary PBR map');
               }
               group.merFile = { sourcePath: path, bytes: content, isTga, priority: 1, hasSubsurface: isMers };
               pendingBedrockPbrGroups.set(groupKey, group);
             } else {
-              report.skippedCount++;
-              report.details.push({ filename: path, status: 'skipped', reason: 'Superseded by primary PBR map' });
+              recordTrackedSkip(path, 'Superseded by primary PBR map');
             }
           } else if (pbrInfo.type === 'normal') {
             const existing = group.normalFile;
             const shouldReplace = !existing || 1 > existing.priority || (existing.priority === 1 && existing.isTga && !isTga);
             if (shouldReplace) {
               if (existing) {
-                report.skippedCount++;
-                report.details.push({ filename: existing.sourcePath, status: 'skipped', reason: 'Superseded by primary PBR map' });
+                recordTrackedSkip(existing.sourcePath, 'Superseded by primary PBR map');
               }
               group.normalFile = { sourcePath: path, bytes: content, isTga, priority: 1 };
               pendingBedrockPbrGroups.set(groupKey, group);
             } else {
-              report.skippedCount++;
-              report.details.push({ filename: path, status: 'skipped', reason: 'Superseded by primary PBR map' });
+              recordTrackedSkip(path, 'Superseded by primary PBR map');
             }
           } else if (pbrInfo.type === 'heightmap') {
             const existing = group.heightmapFile;
             const shouldReplace = !existing || 1 > existing.priority || (existing.priority === 1 && existing.isTga && !isTga);
             if (shouldReplace) {
               if (existing) {
-                report.skippedCount++;
-                report.details.push({ filename: existing.sourcePath, status: 'skipped', reason: 'Superseded by primary PBR map' });
+                recordTrackedSkip(existing.sourcePath, 'Superseded by primary PBR map');
               }
               group.heightmapFile = { sourcePath: path, bytes: content, isTga, priority: 1 };
               pendingBedrockPbrGroups.set(groupKey, group);
             } else {
-              report.skippedCount++;
-              report.details.push({ filename: path, status: 'skipped', reason: 'Superseded by primary PBR map' });
+              recordTrackedSkip(path, 'Superseded by primary PBR map');
             }
           }
           continue;
@@ -965,6 +1140,10 @@ export async function convertBuffer(
           if (!options.enablePbrConversion) {
             report.skippedCount++;
             report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
+            continue;
+          }
+          if (vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(labPbrInfo.baseJavaTexturePath, true)) {
+            recordTrackedSkip(path, UNSUPPORTED_JAVA_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
             continue;
           }
           const baseBedrock = getTargetContext(labPbrInfo.baseJavaTexturePath, 'java-to-bedrock');
@@ -2767,12 +2946,31 @@ export async function convertBuffer(
         group.heightmapFile?.sourcePath ||
         group.baseBedrockTexturePath;
       try {
+        if (vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(group.baseBedrockTexturePath, false)) {
+          if (group.textureSetSourcePath) {
+            recordTrackedSkip(group.textureSetSourcePath, LEGACY_BEDROCK_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
+          }
+          for (const src of [
+            group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined,
+            group.merFile?.sourcePath,
+            group.normalFile?.sourcePath,
+            group.heightmapFile?.sourcePath,
+            ...(group.extraUnsupportedFiles ?? []),
+          ]) {
+            if (src) {
+              deferTrackedSkip(src, LEGACY_BEDROCK_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
+            }
+          }
+          continue;
+        }
         const baseJava = getTargetContext(group.baseBedrockTexturePath, 'bedrock-to-java');
         if (!baseJava) {
-          for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
+          if (group.textureSetSourcePath) {
+            recordTrackedSkip(group.textureSetSourcePath, 'Base texture for PBR map is unmapped');
+          }
+          for (const src of [group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
             if (src) {
-              report.skippedCount++;
-              report.details.push({ filename: src, status: 'skipped', reason: 'Base texture for PBR map is unmapped' });
+              deferTrackedSkip(src, 'Base texture for PBR map is unmapped');
             }
           }
           continue;
@@ -2791,11 +2989,10 @@ export async function convertBuffer(
               const dims = getPngDimensions(colorPng);
               if (dims) javaOutputPngDims.set(formattedBase, dims);
               report.convertedCount++;
-              report.details.push({ filename: group.colorAliasFile.sourcePath, status: 'converted', outputPath: formattedBase });
+              recordTrackedConverted({ filename: group.colorAliasFile.sourcePath, status: 'converted', outputPath: formattedBase });
               producedAny = true;
             } else if (group.colorAliasOwned) {
-              report.skippedCount++;
-              report.details.push({ filename: group.colorAliasFile.sourcePath, status: 'skipped', reason: 'Failed to decode Bedrock PBR color texture' });
+              deferTrackedSkip(group.colorAliasFile.sourcePath, 'Failed to decode Bedrock PBR color texture');
             }
           } else if (group.colorUniform) {
             const colorPng = synthesizeUniformColorPng(16, 16, group.colorUniform);
@@ -2804,17 +3001,12 @@ export async function convertBuffer(
               allTargetTextures.add(formattedBase);
               javaOutputPngDims.set(formattedBase, { width: 16, height: 16 });
               report.convertedCount++;
-              report.details.push({ filename: group.textureSetSourcePath || formattedBase, status: 'converted', outputPath: formattedBase });
+              recordTrackedConverted({ filename: group.textureSetSourcePath || formattedBase, status: 'converted', outputPath: formattedBase });
               producedAny = true;
             }
           }
         } else if (group.colorAliasOwned && group.colorAliasFile) {
-          report.skippedCount++;
-          report.details.push({
-            filename: group.colorAliasFile.sourcePath,
-            status: 'skipped',
-            reason: 'Target base texture already present',
-          });
+          deferTrackedSkip(group.colorAliasFile.sourcePath, 'Target base texture already present');
         }
 
         const specPath = formattedBase.replace(/\.png$/i, '_s.png');
@@ -2833,11 +3025,10 @@ export async function convertBuffer(
             const dims = getPngDimensions(specPng);
             if (dims) javaOutputPngDims.set(specPath, dims);
             if (!alreadyWritten) report.convertedCount++;
-            report.details.push({ filename: group.merFile.sourcePath, status: 'converted', outputPath: specPath });
+            recordTrackedConverted({ filename: group.merFile.sourcePath, status: 'converted', outputPath: specPath });
             producedAny = true;
           } else {
-            report.skippedCount++;
-            report.details.push({ filename: group.merFile.sourcePath, status: 'skipped', reason: 'Failed to decode Bedrock MER map' });
+            deferTrackedSkip(group.merFile.sourcePath, 'Failed to decode Bedrock MER map');
           }
         } else if (group.merUniform) {
           const targetDims = javaOutputPngDims.get(formattedBase) ?? { width: 16, height: 16 };
@@ -2850,7 +3041,7 @@ export async function convertBuffer(
             const dims = getPngDimensions(specPng);
             if (dims) javaOutputPngDims.set(specPath, dims);
             if (!alreadyWritten) report.convertedCount++;
-            report.details.push({ filename: group.textureSetSourcePath || specPath, status: 'converted', outputPath: specPath });
+            recordTrackedConverted({ filename: group.textureSetSourcePath || specPath, status: 'converted', outputPath: specPath });
             producedAny = true;
           }
         }
@@ -2865,8 +3056,7 @@ export async function convertBuffer(
             rawNormBytes = await convertBedrockHeightmapToLabPbr(group.heightmapFile.bytes);
             if (rawNormBytes) {
               usedFallbackHeight = true;
-              report.skippedCount++;
-              report.details.push({ filename: group.normalFile.sourcePath, status: 'skipped', reason: 'Failed to decode Bedrock normal map' });
+              deferTrackedSkip(group.normalFile.sourcePath, 'Failed to decode Bedrock normal map');
             }
           }
           const normBytes = rawNormBytes ? normalizeJavaBlockAtlasPng(normPath, rawNormBytes) : null;
@@ -2878,37 +3068,30 @@ export async function convertBuffer(
             const dims = getPngDimensions(normBytes);
             if (dims) javaOutputPngDims.set(normPath, dims);
             if (!alreadyWritten) report.convertedCount++;
-            report.details.push({ filename: primaryNormSrc, status: 'converted', outputPath: normPath });
+            recordTrackedConverted({ filename: primaryNormSrc, status: 'converted', outputPath: normPath });
             if (group.normalFile && group.heightmapFile && !usedFallbackHeight) {
-              report.details.push({ filename: group.heightmapFile.sourcePath, status: 'converted', outputPath: normPath });
+              recordTrackedConverted({ filename: group.heightmapFile.sourcePath, status: 'converted', outputPath: normPath });
             }
             producedAny = true;
           } else {
             if (group.normalFile && !usedFallbackHeight) {
-              report.skippedCount++;
-              report.details.push({ filename: group.normalFile.sourcePath, status: 'skipped', reason: 'Failed to decode Bedrock normal/height map' });
+              deferTrackedSkip(group.normalFile.sourcePath, 'Failed to decode Bedrock normal/height map');
             }
             if (group.heightmapFile) {
-              report.skippedCount++;
-              report.details.push({ filename: group.heightmapFile.sourcePath, status: 'skipped', reason: 'Failed to decode Bedrock normal/height map' });
+              deferTrackedSkip(group.heightmapFile.sourcePath, 'Failed to decode Bedrock normal/height map');
             }
           }
         }
 
         if (group.textureSetSourcePath) {
           if (group.parsedTs && producedAny) {
-            report.details.push({
+            recordTrackedConverted({
               filename: group.textureSetSourcePath,
               status: 'converted',
               reason: 'PBR texture_set metadata applied to _s/_n maps',
             });
           } else {
-            report.skippedCount++;
-            report.details.push({
-              filename: group.textureSetSourcePath,
-              status: 'skipped',
-              reason: 'Unmapped PBR texture_set reference',
-            });
+            recordTrackedSkip(group.textureSetSourcePath, 'Unmapped PBR texture_set reference');
           }
         }
       } catch (e) {
@@ -2917,6 +3100,10 @@ export async function convertBuffer(
         report.details.push({ filename: primaryGroupSrc, status: 'error', reason: 'PBR texture processing failed' });
       }
     }
+    for (const skip of pendingTrackedSkips.values()) {
+      recordTrackedSkip(skip.filename, skip.reason, skip.evidence, skip.warning);
+    }
+    pendingTrackedSkips.clear();
   }
 
   // 3D Custom Model & Entity Geometry Conversion Phase (Deferred for cross-file parent/.jpm/:parent inheritance)
