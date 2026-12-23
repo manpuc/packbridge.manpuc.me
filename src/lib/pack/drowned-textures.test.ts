@@ -22,35 +22,42 @@ type Point = readonly [number, number];
 type Pixel = readonly [number, number, number, number];
 type Marker = readonly [Point, Pixel];
 
-// One distinct opaque marker on every face of all 12 disjoint boxes (6 inner + 6 outer).
-function boxFaceCenters([u, v]: Point, w: number, h: number, d: number): Point[] {
-  return [
-    [u + d + 1, v + 1],               // top
-    [u + d + w + 1, v + 1],           // bottom
-    [u + 1, v + d + 1],               // right side
-    [u + d + 1, v + d + 1],           // front
-    [u + d + w + 1, v + d + 1],       // left side
-    [u + 2 * d + w + 1, v + d + 1],   // back
-  ];
+type BoxSpec = readonly [jeOrigin: Point, beOrigin: Point, w: number, h: number, d: number, mirror?: boolean];
+
+// Asymmetric marker inside each face (offset from center where possible) so X-mirror flips are detected.
+function boxFaceMarkers([u, v]: Point, w: number, h: number, d: number, mirror = false): Point[] {
+  const fx = (ox: number, fw: number, lx: number) => ox + (mirror ? fw - 1 - lx : lx);
+  // [top, bottom, right, front, left, back]
+  const top: Point = [fx(u + d, w, 0), v];
+  const bottom: Point = [fx(u + d + w, w, 1), v + 1];
+  const front: Point = [fx(u + d, w, 0), v + d + 2];
+  const back: Point = [fx(u + 2 * d + w, w, 1), v + d + 3];
+  const rightLocal: Point = [fx(u, d, 0), v + d + 4];
+  const leftLocal: Point = [fx(u + d + w, d, 1), v + d + 5];
+  if (!mirror) return [top, bottom, rightLocal, front, leftLocal, back];
+  // Mirrored box swaps right <-> left faces while flipping each horizontally.
+  const swappedRight: Point = [fx(u + d + w, d, 0), v + d + 4];
+  const swappedLeft: Point = [fx(u, d, 1), v + d + 5];
+  return [top, bottom, swappedRight, front, swappedLeft, back];
 }
 
-const innerBoxes: Array<[Point, number, number, number]> = [
-  [[0, 0], 8, 8, 8],     // head
-  [[16, 16], 8, 12, 4],  // body
-  [[0, 16], 4, 12, 4],   // rightArm
-  [[40, 16], 4, 12, 4],  // leftArm
-  [[16, 48], 4, 12, 4],  // rightLeg
-  [[32, 48], 4, 12, 4],  // leftLeg
+// Bone-by-bone Java DrownedModel <-> Bedrock geometry.zombie.drowned.v1.16.
+const innerBoxes: readonly BoxSpec[] = [
+  [[0, 0], [0, 0], 8, 8, 8],              // head
+  [[16, 16], [16, 16], 8, 12, 4],         // body
+  [[40, 16], [0, 16], 4, 12, 4],          // rightArm
+  [[32, 48], [40, 16], 4, 12, 4, true],   // leftArm (mirrored on Bedrock)
+  [[0, 16], [16, 48], 4, 12, 4],          // rightLeg
+  [[16, 48], [32, 48], 4, 12, 4, true],   // leftLeg (mirrored on Bedrock)
 ];
 
-// [jeOrigin, beOrigin, w, h, d] — rightSleeve and leftPants are swapped.
-const outerBoxes: Array<[Point, Point, number, number, number]> = [
-  [[0, 0], [32, 0], 8, 8, 8],     // hat
-  [[16, 16], [16, 32], 8, 12, 4], // jacket
-  [[32, 48], [48, 48], 4, 12, 4], // rightSleeve
-  [[40, 16], [40, 32], 4, 12, 4], // leftSleeve
-  [[16, 48], [0, 48], 4, 12, 4],  // rightPants
-  [[0, 16], [0, 32], 4, 12, 4],   // leftPants
+const outerBoxes: readonly BoxSpec[] = [
+  [[0, 0], [32, 0], 8, 8, 8],             // hat
+  [[16, 16], [16, 32], 8, 12, 4],         // jacket
+  [[40, 16], [48, 48], 4, 12, 4],         // rightSleeve
+  [[32, 48], [40, 32], 4, 12, 4, true],   // leftSleeve (mirrored on Bedrock)
+  [[0, 16], [0, 48], 4, 12, 4],           // rightPants
+  [[16, 48], [0, 32], 4, 12, 4, true],    // leftPants (mirrored on Bedrock)
 ];
 
 function colorFor(id: number, alpha = 255): Pixel {
@@ -93,22 +100,24 @@ function assertSortedUniqueTexturesList(files: Record<string, Uint8Array>) {
   return actual;
 }
 
-it.each([1, 2])('round-trips all 12 adult drowned boxes with swapped rightSleeve/leftPants at %sx', async (scale) => {
+it.each([1, 2])('round-trips all 12 adult drowned bones with exact assignment and left-limb mirroring at %sx', async (scale) => {
   const innerMarkers: Marker[] = [];
   const outerMarkers: Marker[] = [];
   const bedrockMarkers: Marker[] = [];
 
   let id = 1;
-  for (const [origin, w, h, d] of innerBoxes) {
-    for (const pt of boxFaceCenters(origin, w, h, d)) {
+  for (const [jeOrigin, beOrigin, w, h, d, mirror] of innerBoxes) {
+    const jePts = boxFaceMarkers(jeOrigin, w, h, d, false);
+    const bePts = boxFaceMarkers(beOrigin, w, h, d, mirror);
+    for (let i = 0; i < jePts.length; i++) {
       const c = colorFor(id++);
-      innerMarkers.push([pt, c]);
-      bedrockMarkers.push([pt, c]);
+      innerMarkers.push([jePts[i], c]);
+      bedrockMarkers.push([bePts[i], c]);
     }
   }
-  for (const [jeOrigin, beOrigin, w, h, d] of outerBoxes) {
-    const jePts = boxFaceCenters(jeOrigin, w, h, d);
-    const bePts = boxFaceCenters(beOrigin, w, h, d);
+  for (const [jeOrigin, beOrigin, w, h, d, mirror] of outerBoxes) {
+    const jePts = boxFaceMarkers(jeOrigin, w, h, d, false);
+    const bePts = boxFaceMarkers(beOrigin, w, h, d, mirror);
     for (let i = 0; i < jePts.length; i++) {
       const c = colorFor(id++);
       outerMarkers.push([jePts[i], c]);
@@ -241,7 +250,7 @@ it('warns when artwork falls outside verified adult drowned UVs while preserving
   }));
 });
 
-it('prefers Bedrock drowned.tga over coexisting drowned.png', async () => {
+it('prefers Bedrock drowned.tga over coexisting drowned.png without demotion double-counting', async () => {
   const png = atlas(1, [[[9, 9], [10, 20, 30, 255]]], false);
   const tga = atlas(1, [[[9, 9], [200, 210, 220, 255]]], true);
   const out = await convert('bedrock-to-java', {
@@ -251,18 +260,139 @@ it('prefers Bedrock drowned.tga over coexisting drowned.png', async () => {
   const decoded = decodePngToRgbaSync(out.files[je + 'drowned.png'])!;
   const offset = (9 * 64 + 9) * 4;
   expect(Array.from(decoded.rgba.subarray(offset, offset + 4))).toEqual([200, 210, 220, 255]);
+  expect(out.report).toMatchObject({ convertedCount: 3, skippedCount: 1, errorCount: 0 });
+  expect(out.report.details).toContainEqual(expect.objectContaining({
+    filename: be + 'drowned.png',
+    status: 'skipped',
+    reason: expect.stringMatching(/Preferred Bedrock drowned\.tga/),
+  }));
 });
 
-it('keeps Beta off by default and does not intercept baby drowned or same-edition packs', async () => {
+it('rejects coexisting drowned.png when Bedrock drowned.tga has non-binary alpha regardless of ZIP order', async () => {
+  const png = atlas(1, [[[9, 9], [10, 20, 30, 255]]], false);
+  const tga = atlas(1, [[[9, 9], [200, 210, 220, 191]]], true);
+  for (const entries of [
+    { [be + 'drowned.png']: png, [be + 'drowned.tga']: tga },
+    { [be + 'drowned.tga']: tga, [be + 'drowned.png']: png },
+  ]) {
+    const out = await convert('bedrock-to-java', entries);
+    expect(out.files[je + 'drowned.png']).toBeUndefined();
+    expect(out.files[je + 'drowned_outer_layer.png']).toBeUndefined();
+    expect(out.report.details.filter((d) => d.filename === be + 'drowned.png' && d.status === 'converted')).toEqual([]);
+    expect(out.report.details).toContainEqual(expect.objectContaining({
+      filename: be + 'drowned.tga',
+      status: 'skipped',
+      warning: true,
+      reason: expect.stringMatching(/non-binary alpha/),
+    }));
+    expect(out.report).toMatchObject({ convertedCount: 0, skippedCount: 3, errorCount: 0 });
+  }
+});
+
+it('blocks Bedrock PBR texture_set/MERS bypass for adult drowned', async () => {
+  const raw = atlas(1, [[[9, 9], [50, 120, 100, 255]]], false);
+  const mer = encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(128));
+
+  // Case 1: color alias + MERS
+  const aliasOut = await convert('bedrock-to-java', {
+    [be + 'drowned.texture_set.json']: json({
+      format_version: '1.16.100',
+      'minecraft:texture_set': { color: 'drowned_alt', metalness_emissive_roughness_subsurface: 'drowned_mers' },
+    }),
+    [be + 'drowned_alt.png']: raw,
+    [be + 'drowned_mers.png']: mer,
+  });
+  expect(aliasOut.files[je + 'drowned.png']).toBeUndefined();
+  expect(aliasOut.files[je + 'drowned_s.png']).toBeUndefined();
+  expect(aliasOut.report.details).toContainEqual(expect.objectContaining({
+    filename: be + 'drowned.texture_set.json',
+    status: 'skipped',
+    warning: true,
+  }));
+
+  // Case 2: uniform color + MER without drowned.tga
+  const uniformOut = await convert('bedrock-to-java', {
+    [be + 'drowned.texture_set.json']: json({
+      format_version: '1.16.100',
+      'minecraft:texture_set': { color: [100, 150, 120, 255], metalness_emissive_roughness: 'drowned_mer' },
+    }),
+    [be + 'drowned_mer.png']: mer,
+  });
+  expect(uniformOut.files[je + 'drowned.png']).toBeUndefined();
+  expect(uniformOut.files[je + 'drowned_s.png']).toBeUndefined();
+  expect(uniformOut.report.details).toContainEqual(expect.objectContaining({
+    filename: be + 'drowned_mer.png',
+    status: 'skipped',
+    warning: true,
+  }));
+});
+
+it('scopes CEM and Bedrock model/render_controller overrides to adult drowned', async () => {
+  const valid = atlas(1, [[[9, 9], [20, 180, 140, 255]]]);
+  const validTga = atlas(1, [[[9, 9], [20, 180, 140, 255]]], true);
+
+  // Java drowned_baby.jem must not suppress adult drowned conversion.
+  const jeBaby = await convert('java-to-bedrock', {
+    [je + 'drowned.png']: valid,
+    [je + 'drowned_outer_layer.png']: atlas(1, []),
+    'assets/minecraft/optifine/cem/drowned_baby.jem': json({ models: [] }),
+  });
+  expect(jeBaby.files[be + 'drowned.tga']).toBeDefined();
+
+  // Bedrock models/entity/drowned.geo.json containing only baby geometry must not suppress adult drowned.
+  const beBaby = await convert('bedrock-to-java', {
+    [be + 'drowned.tga']: validTga,
+    'models/entity/drowned.geo.json': json({
+      'minecraft:geometry': [{ description: { identifier: 'geometry.zombie.drowned.baby' }, bones: [] }],
+    }),
+  });
+  expect(beBaby.files[je + 'drowned.png']).toBeDefined();
+
+  // Bedrock render controller referencing adult drowned in an unrelated filename must suppress conversion.
+  const beRc = await convert('bedrock-to-java', {
+    [be + 'drowned.tga']: validTga,
+    'render_controllers/custom_mobs.render_controllers.json': json({
+      format_version: '1.8.0',
+      render_controllers: { 'controller.render.drowned': {} },
+    }),
+  });
+  expect(beRc.files[je + 'drowned.png']).toBeUndefined();
+  expect(beRc.report.details).toContainEqual(expect.objectContaining({
+    filename: be + 'drowned.tga',
+    status: 'skipped',
+    warning: true,
+    reason: expect.stringMatching(/Custom drowned model/),
+  }));
+});
+
+it('reports drowned_outer_layer.png as merged when OptiFine sky properties are bundled', async () => {
+  const inner = atlas(1, [[[9, 9], [20, 180, 140, 255]]]);
+  const outer = atlas(1, []);
+  const out = await convert('java-to-bedrock', {
+    [je + 'drowned.png']: inner,
+    [je + 'drowned_outer_layer.png']: outer,
+    'assets/minecraft/optifine/sky/world0/sky1.properties': strToU8('startFadeIn=06:00\n'),
+  });
+  expect(out.files[be + 'drowned.tga']).toBeDefined();
+  expect(out.report.details).toContainEqual(expect.objectContaining({
+    filename: je + 'drowned_outer_layer.png',
+    status: 'converted',
+    outputPath: be + 'drowned.tga',
+    reason: 'Merged with the matching texture',
+  }));
+});
+
+it.each([undefined, false])('warns explicitly when model conversion is %s for adult drowned and leaves same-edition packs alone', async (flag) => {
   const inner = atlas(1, [[[9, 9], [50, 100, 150, 255]]]);
   const stone = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
   const betaOff = await convert('java-to-bedrock', {
     [je + 'drowned.png']: inner,
     'assets/minecraft/textures/block/stone.png': stone,
-  }, { enableModelConversion: undefined });
+  }, { enableModelConversion: flag });
   expect(assertSortedUniqueTexturesList(betaOff.files)).toEqual(['textures/blocks/stone.png']);
   expect(betaOff.report.details.find((d) => d.filename === je + 'drowned.png')).toMatchObject({
     status: 'skipped',
+    warning: true,
     reason: expect.stringContaining('disabled'),
   });
 

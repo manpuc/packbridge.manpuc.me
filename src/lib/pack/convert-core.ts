@@ -66,8 +66,10 @@ import { convertVanillaEntityTexture, JAVA_DONKEY_BODY, JAVA_DONKEY_SADDLE } fro
 import { convertLeatherTexture } from './processors/leather-textures';
 import { createFoxTextureConverter, hasBedrockFoxModel, isFoxTexturePath } from './processors/fox-textures';
 import {
+  BEDROCK_DROWNED_TGA,
   convertAdultDrownedTexture,
   hasBedrockDrownedModel,
+  isAdultDrownedTexturePath,
   JAVA_DROWNED_BODY,
   JAVA_DROWNED_OUTER,
 } from './processors/drowned-textures';
@@ -464,8 +466,11 @@ export async function convertBuffer(
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
   let pendingDrownedOuter: { path: string; bytes: Uint8Array } | undefined;
   const drownedModelOverride = vanillaPair && options.enableModelConversion && (toBedrock
-    ? [...(modelBindings?.identifiers ?? [])].some(name => /^drowned(?:$|_|[0-9])/.test(name))
-    : !!modelBindings?.identifiers.has('minecraft:drowned') || hasBedrockDrownedModel(activeFiles()));
+    ? [...(modelBindings?.identifiers ?? [])].some(name => !/baby/.test(name) && /^drowned(?:$|_|[0-9])/.test(name))
+    : [...(modelBindings?.identifiers ?? [])].some(name => name === 'minecraft:drowned' || name === 'drowned') ||
+      hasBedrockDrownedModel(activeFiles()));
+  const hasBedrockDrownedTga = vanillaPair && !toBedrock && options.enableModelConversion &&
+    [...activeFiles()].some(([rel]) => rel.toLowerCase() === BEDROCK_DROWNED_TGA);
 
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   const claimedBedrockPbrFiles = new Set<string>();
@@ -821,6 +826,10 @@ export async function convertBuffer(
     }
 
     const foxAsset = crossEdition && isFoxTexturePath(relativePath, toBedrock);
+    if (crossEdition && !options.enableModelConversion && isAdultDrownedTexturePath(relativePath, toBedrock)) {
+      recordClassifiedSkip(path, '3D Model conversion is disabled (Beta); adult drowned texture was skipped', 'UNSUPPORTED_TARGET', true);
+      continue;
+    }
     if (skipModelAsset?.(relativePath) || (foxAsset && !options.enableModelConversion)) {
       recordClassifiedSkip(path, '3D Model conversion is disabled (Beta)', 'UNSUPPORTED_TARGET');
       continue;
@@ -829,17 +838,21 @@ export async function convertBuffer(
     try {
       let vanillaTextureWarning: string | undefined;
       if (vanillaPair || foxAsset) {
+        const merged = mergedVanillaTextures.get(relativePath);
+        if (merged) {
+          report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
+          continue;
+        }
+        if (hasBedrockDrownedTga && relativePath.toLowerCase() === 'textures/entity/zombie/drowned.png') {
+          recordClassifiedSkip(path, 'Preferred Bedrock drowned.tga is present', 'UNSUPPORTED_TARGET');
+          continue;
+        }
         if (toBedrock && relativePath === JAVA_DONKEY_SADDLE && sourceFiles[packRoot + JAVA_DONKEY_BODY]) {
           pendingDonkeySaddle = { path, bytes: content };
           continue;
         }
         if (toBedrock && relativePath === JAVA_DROWNED_OUTER && sourceFiles[packRoot + JAVA_DROWNED_BODY]) {
           pendingDrownedOuter = { path, bytes: content };
-          continue;
-        }
-        const merged = mergedVanillaTextures.get(relativePath);
-        if (merged) {
-          report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
           continue;
         }
         const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
@@ -2796,6 +2809,14 @@ export async function convertBuffer(
         group.heightmapFile?.sourcePath ||
         group.baseBedrockTexturePath;
       try {
+        if (isAdultDrownedTexturePath(group.baseBedrockTexturePath, false)) {
+          for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
+            if (src) {
+              recordClassifiedSkip(src, 'Adult drowned PBR/texture_set conversion is unsupported because Bedrock and Java drowned atlases differ', 'UNSUPPORTED_TARGET', true);
+            }
+          }
+          continue;
+        }
         const baseJava = getTargetContext(group.baseBedrockTexturePath, 'bedrock-to-java');
         if (!baseJava) {
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {

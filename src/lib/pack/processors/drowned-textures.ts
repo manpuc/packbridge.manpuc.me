@@ -22,29 +22,30 @@ type BoxMapping = {
   w: number;
   h: number;
   d: number;
+  mirror?: boolean;
 };
 
-// Verified against Mojang/bedrock-samples@8f675ac (geometry.zombie.drowned.v1.16)
-// and misode/mcmeta@b0868e0 (Java 26.4 drowned.png + drowned_outer_layer.png).
-// Exact visible RGB equality confirmed across all 12 disjoint 64×64 box nets.
-// Both editions mirror leftArm, leftLeg, leftSleeve, and leftPants identically.
+// Bone-by-bone UV mapping between Java DrownedModel (26.4) and Bedrock
+// geometry.zombie.drowned.v1.16 (Mojang/bedrock-samples@8f675ac).
+// All 12 boxes (6 inner + 6 outer) are disjoint on 64×64 atlases.
+// Bedrock mirrors leftArm, leftLeg, leftSleeve, and leftPants; Java DrownedModel
+// gives those limbs dedicated unmirrored UV boxes.
 const INNER_BOXES: readonly BoxMapping[] = [
-  { je: [0, 0], be: [0, 0], w: 8, h: 8, d: 8 },       // head
-  { je: [16, 16], be: [16, 16], w: 8, h: 12, d: 4 },  // body
-  { je: [0, 16], be: [0, 16], w: 4, h: 12, d: 4 },    // rightArm
-  { je: [40, 16], be: [40, 16], w: 4, h: 12, d: 4 },  // leftArm
-  { je: [16, 48], be: [16, 48], w: 4, h: 12, d: 4 },  // rightLeg
-  { je: [32, 48], be: [32, 48], w: 4, h: 12, d: 4 },  // leftLeg
+  { je: [0, 0], be: [0, 0], w: 8, h: 8, d: 8 },                      // head
+  { je: [16, 16], be: [16, 16], w: 8, h: 12, d: 4 },                 // body
+  { je: [40, 16], be: [0, 16], w: 4, h: 12, d: 4 },                  // rightArm
+  { je: [32, 48], be: [40, 16], w: 4, h: 12, d: 4, mirror: true },   // leftArm
+  { je: [0, 16], be: [16, 48], w: 4, h: 12, d: 4 },                  // rightLeg
+  { je: [16, 48], be: [32, 48], w: 4, h: 12, d: 4, mirror: true },   // leftLeg
 ];
 
-// Note: rightSleeve (JE 32,48 <-> BE 48,48) and leftPants (JE 0,16 <-> BE 0,32) are swapped.
 const OUTER_BOXES: readonly BoxMapping[] = [
-  { je: [0, 0], be: [32, 0], w: 8, h: 8, d: 8 },      // hat
-  { je: [16, 16], be: [16, 32], w: 8, h: 12, d: 4 },  // jacket
-  { je: [32, 48], be: [48, 48], w: 4, h: 12, d: 4 },  // rightSleeve
-  { je: [40, 16], be: [40, 32], w: 4, h: 12, d: 4 },  // leftSleeve
-  { je: [16, 48], be: [0, 48], w: 4, h: 12, d: 4 },   // rightPants
-  { je: [0, 16], be: [0, 32], w: 4, h: 12, d: 4 },    // leftPants
+  { je: [0, 0], be: [32, 0], w: 8, h: 8, d: 8 },                     // hat
+  { je: [16, 16], be: [16, 32], w: 8, h: 12, d: 4 },                 // jacket
+  { je: [40, 16], be: [48, 48], w: 4, h: 12, d: 4 },                 // rightSleeve
+  { je: [32, 48], be: [40, 32], w: 4, h: 12, d: 4, mirror: true },   // leftSleeve
+  { je: [0, 16], be: [0, 48], w: 4, h: 12, d: 4 },                   // rightPants
+  { je: [16, 48], be: [0, 32], w: 4, h: 12, d: 4, mirror: true },    // leftPants
 ];
 
 const ATLAS_SIZE = 64;
@@ -98,6 +99,35 @@ function hasVisibleOutside(image: Image, boxes: readonly BoxMapping[], side: 'je
   return false;
 }
 
+function copyRect(
+  source: Image,
+  target: Uint8Array,
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  rw: number,
+  rh: number,
+  scale: number,
+  flipX: boolean,
+): void {
+  const widthPx = rw * scale;
+  const rowBytes = widthPx * 4;
+  for (let row = 0; row < rh * scale; row++) {
+    const fromRow = ((sy * scale + row) * source.width + sx * scale) * 4;
+    const toRow = ((ty * scale + row) * source.width + tx * scale) * 4;
+    if (!flipX) {
+      target.set(source.rgba.subarray(fromRow, fromRow + rowBytes), toRow);
+    } else {
+      for (let col = 0; col < widthPx; col++) {
+        const from = fromRow + (widthPx - 1 - col) * 4;
+        const to = toRow + col * 4;
+        target.set(source.rgba.subarray(from, from + 4), to);
+      }
+    }
+  }
+}
+
 function copyBox(
   source: Image,
   target: Uint8Array,
@@ -107,19 +137,28 @@ function copyBox(
   h: number,
   d: number,
   scale: number,
+  mirror = false,
 ): void {
-  const fromRects = boxFaceRects(fromOrigin, w, h, d);
-  const toRects = boxFaceRects(toOrigin, w, h, d);
-  for (let i = 0; i < fromRects.length; i++) {
-    const [sx, sy, rw, rh] = fromRects[i];
-    const [tx, ty] = toRects[i];
-    const rowBytes = rw * scale * 4;
-    for (let row = 0; row < rh * scale; row++) {
-      const from = ((sy * scale + row) * source.width + sx * scale) * 4;
-      const to = ((ty * scale + row) * source.width + tx * scale) * 4;
-      target.set(source.rgba.subarray(from, from + rowBytes), to);
+  const [su, sv] = fromOrigin;
+  const [tu, tv] = toOrigin;
+  if (!mirror) {
+    const fromRects = boxFaceRects(fromOrigin, w, h, d);
+    const toRects = boxFaceRects(toOrigin, w, h, d);
+    for (let i = 0; i < fromRects.length; i++) {
+      const [sx, sy, rw, rh] = fromRects[i];
+      const [tx, ty] = toRects[i];
+      copyRect(source, target, sx, sy, tx, ty, rw, rh, scale, false);
     }
+    return;
   }
+  // Self-inverse cube-net X-mirror: flip top/bottom/front/back horizontally,
+  // and swap left <-> right while flipping each horizontally.
+  copyRect(source, target, su + d, sv, tu + d, tv, w, d, scale, true);                         // top
+  copyRect(source, target, su + d + w, sv, tu + d + w, tv, w, d, scale, true);                 // bottom
+  copyRect(source, target, su + d + w, sv + d, tu, tv + d, d, h, scale, true);                 // left -> right
+  copyRect(source, target, su + d, sv + d, tu + d, tv + d, w, h, scale, true);                 // front
+  copyRect(source, target, su, sv + d, tu + d + w, tv + d, d, h, scale, true);                 // right -> left
+  copyRect(source, target, su + 2 * d + w, sv + d, tu + 2 * d + w, tv + d, w, h, scale, true); // back
 }
 
 function skipped(warning: string): TextureConversion {
@@ -140,20 +179,37 @@ export function isAdultDrownedTexturePath(path: string, toBedrock: boolean): boo
 }
 
 export function hasBedrockDrownedModel(entries: Iterable<[string, Uint8Array]>): boolean {
-  const isDrownedId = (id: string) => id.split(':').some(name => /^geometry\.(?:zombie\.)?drowned(?:\.|$)/i.test(name));
+  const isAdultDrownedName = (name: string) => !/baby/i.test(name);
+  const isDrownedId = (id: string) =>
+    id.split(':').some(name => /^geometry\.(?:zombie\.)?drowned(?:\.|$)/i.test(name) && isAdultDrownedName(name));
+  const isDrownedControllerKey = (key: string) =>
+    /^controller\.render\.drowned(?:\.|$)/i.test(key) && isAdultDrownedName(key);
+  const isDrownedFilename = (path: string) =>
+    /(?:^|[\/_.-])drowned(?:[\/_.-]|$)/i.test(path) && isAdultDrownedName(path);
+
   for (const [path, bytes] of entries) {
-    if (!/^(?:models|render_controllers)\/.+\.json$/i.test(path)) continue;
-    if (/(?:^|[\/_.-])drowned(?:[\/_.-]|$)/i.test(path) && !/baby/i.test(path)) return true;
-    if (!path.toLowerCase().startsWith('models/')) continue;
+    const lower = path.toLowerCase();
+    if (!/^(?:models|render_controllers)\/.+\.json$/i.test(lower)) continue;
     try {
       const data = parseJsonc(strFromU8(bytes)) as Record<string, unknown> | null;
-      if (!data) continue;
-      if (Object.keys(data).some(isDrownedId)) return true;
-      const modern = data['minecraft:geometry'];
-      if (Array.isArray(modern) && modern.some(model =>
-        typeof model?.description?.identifier === 'string' && isDrownedId(model.description.identifier))) return true;
+      if (!data) {
+        if (isDrownedFilename(lower)) return true;
+        continue;
+      }
+      if (lower.startsWith('models/')) {
+        if (Object.keys(data).some(isDrownedId)) return true;
+        const modern = data['minecraft:geometry'];
+        if (Array.isArray(modern) && modern.some(model =>
+          typeof model?.description?.identifier === 'string' && isDrownedId(model.description.identifier))) return true;
+      } else {
+        const controllers = data['render_controllers'];
+        if (controllers && typeof controllers === 'object' && Object.keys(controllers as Record<string, unknown>).some(isDrownedControllerKey)) {
+          return true;
+        }
+        if (isDrownedFilename(lower)) return true;
+      }
     } catch {
-      // Malformed unrelated model files do not establish a drowned override.
+      if (isDrownedFilename(lower)) return true;
     }
   }
   return false;
@@ -198,8 +254,8 @@ export function convertAdultDrownedTexture(
       return skipped('Drowned texture contains non-binary alpha; Bedrock drowned material semantics are unverified and conversion was skipped');
     }
     const out = new Uint8Array(inner.rgba.length);
-    for (const box of INNER_BOXES) copyBox(inner, out, box.je, box.be, box.w, box.h, box.d, scale);
-    for (const box of OUTER_BOXES) copyBox(outer, out, box.je, box.be, box.w, box.h, box.d, scale);
+    for (const box of INNER_BOXES) copyBox(inner, out, box.je, box.be, box.w, box.h, box.d, scale, box.mirror);
+    for (const box of OUTER_BOXES) copyBox(outer, out, box.je, box.be, box.w, box.h, box.d, scale, box.mirror);
     const cropped = hasVisibleOutside(inner, INNER_BOXES, 'je', scale) ||
       hasVisibleOutside(outer, OUTER_BOXES, 'je', scale);
     return {
@@ -222,8 +278,8 @@ export function convertAdultDrownedTexture(
   }
   const innerOut = new Uint8Array(image.rgba.length);
   const outerOut = new Uint8Array(image.rgba.length);
-  for (const box of INNER_BOXES) copyBox(image, innerOut, box.be, box.je, box.w, box.h, box.d, scale);
-  for (const box of OUTER_BOXES) copyBox(image, outerOut, box.be, box.je, box.w, box.h, box.d, scale);
+  for (const box of INNER_BOXES) copyBox(image, innerOut, box.be, box.je, box.w, box.h, box.d, scale, box.mirror);
+  for (const box of OUTER_BOXES) copyBox(image, outerOut, box.be, box.je, box.w, box.h, box.d, scale, box.mirror);
   const cropped = hasVisibleOutside(image, allBoxes, 'be', scale);
   return {
     files: [
