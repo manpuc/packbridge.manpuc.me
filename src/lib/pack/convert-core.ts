@@ -613,7 +613,7 @@ export async function convertBuffer(
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
       const group: PendingBedrockPbrGroup = pendingBedrockPbrGroups.get(groupKey) || { baseBedrockTexturePath };
-      const isUnsupportedSaddleGroup = vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(baseBedrockTexturePath, false);
+      const isUnsupportedSaddleGroup = vanillaPair && options.enableModelConversion === true && isUnsupportedSaddlePath(baseBedrockTexturePath, false);
       const recordExtraUnsupported = (sourcePath: string) => {
         if (!group.extraUnsupportedFiles) group.extraUnsupportedFiles = [];
         if (!group.extraUnsupportedFiles.includes(sourcePath)) {
