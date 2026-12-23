@@ -3012,7 +3012,7 @@ export async function convertBuffer(
         if (vanillaPair && isAdultDrownedTexturePath(group.baseBedrockTexturePath, false)) {
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
             if (src) {
-              recordClassifiedSkip(src, 'Adult drowned PBR/texture_set conversion is unsupported because Bedrock and Java drowned atlases differ', 'UNSUPPORTED_TARGET', true);
+              recordTrackedSkip(src, 'Adult drowned PBR/texture_set conversion is unsupported because Bedrock and Java drowned atlases differ', 'UNSUPPORTED_TARGET', true);
             }
           }
           continue;

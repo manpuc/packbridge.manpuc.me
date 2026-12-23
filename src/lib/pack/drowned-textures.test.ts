@@ -327,6 +327,45 @@ it('blocks Bedrock PBR texture_set/MERS bypass for adult drowned', async () => {
   }));
 });
 
+it.each([false, true])('R4: accounts once for a normal shared by saddle, drowned and optionally a sign (reverse=%s)', async (reverse) => {
+  const shared = 'textures/entity/shared.png';
+  const normal = encodeRgbaToPngSync(64, 32, new Uint8Array(64 * 32 * 4).fill(128));
+  const textureSet = (color: string, normalPath: string) => json({
+    format_version: '1.21.30',
+    'minecraft:texture_set': { color, normal: normalPath },
+  });
+  const unsupported = {
+    'textures/entity/saddle.texture_set.json': textureSet('saddle', 'shared'),
+    [be + 'drowned.texture_set.json']: textureSet('drowned', 'textures/entity/shared'),
+    [shared]: normal,
+  };
+  const run = (entries: Record<string, Uint8Array>) => convert('bedrock-to-java',
+    reverse ? Object.fromEntries(Object.entries(entries).reverse()) : entries);
+  const skipped = await run(unsupported);
+  expect(skipped.report).toMatchObject({
+    totalFiles: 4, convertedCount: 0, skippedCount: 4, errorCount: 0, zeroConversionReason: 'UNSUPPORTED_TARGET',
+  });
+  expect(skipped.report.details.filter(d => d.filename === shared)).toEqual([
+    expect.objectContaining({ status: 'skipped', warning: true }),
+  ]);
+
+  const sign = {
+    'textures/entity/sign.png': encodeRgbaToPngSync(64, 32, new Uint8Array(64 * 32 * 4).fill(255)),
+    'textures/entity/sign.texture_set.json': textureSet('sign', 'shared'),
+  };
+  const control = await run({ ...sign, [shared]: normal });
+  const mixed = await run({ ...unsupported, ...sign });
+  const oak = 'assets/minecraft/textures/entity/signs/oak';
+  expect(mixed.report).toMatchObject({ totalFiles: 6, convertedCount: 3, skippedCount: 2, errorCount: 0 });
+  expect(mixed.report.details.filter(d => d.filename === shared)).toEqual([
+    expect.objectContaining({ status: 'converted', outputPath: oak + '_n.png' }),
+  ]);
+  for (const path of [oak + '.png', oak + '_n.png']) {
+    expect(control.files[path]).toBeDefined();
+    expect(mixed.files[path]).toEqual(control.files[path]);
+  }
+});
+
 it('scopes CEM and Bedrock model/render_controller overrides to adult drowned', async () => {
   const valid = atlas(1, [[[9, 9], [20, 180, 140, 255]]]);
   const validTga = atlas(1, [[[9, 9], [20, 180, 140, 255]]], true);
