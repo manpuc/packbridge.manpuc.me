@@ -183,7 +183,9 @@ export function hasBedrockDrownedModel(entries: Iterable<[string, Uint8Array]>):
   const isDrownedId = (id: string) =>
     id.split(':').some(name => /^geometry\.(?:zombie\.)?drowned(?:\.|$)/i.test(name) && isAdultDrownedName(name));
   const isDrownedControllerKey = (key: string) =>
-    /^controller\.render\.drowned(?:\.|$)/i.test(key) && isAdultDrownedName(key);
+    (/^controller\.render\.drowned(?:\.|$)/i.test(key) ||
+      /^controller\.render\.zombie\.v2$/i.test(key)) &&
+    isAdultDrownedName(key);
   const isDrownedFilename = (path: string) =>
     /(?:^|[\/_.-])drowned(?:[\/_.-]|$)/i.test(path) && isAdultDrownedName(path);
 
@@ -230,7 +232,9 @@ export function convertAdultDrownedTexture(
   if (!isAdultDrownedTexturePath(path, toBedrock)) return;
   const lower = path.toLowerCase();
 
-  if (usesCustomModel(path)) {
+  if (toBedrock
+    ? usesCustomModel(JAVA_DROWNED_BODY) || usesCustomModel(JAVA_DROWNED_OUTER)
+    : usesCustomModel(path)) {
     return skipped('Custom drowned model uses this texture; vanilla UV conversion was skipped');
   }
 

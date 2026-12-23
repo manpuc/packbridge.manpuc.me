@@ -402,3 +402,106 @@ it.each([undefined, false])('warns explicitly when model conversion is %s for ad
   }, { enableModelConversion: false });
   expect(sameEdition.files[je + 'drowned.png']).toEqual(inner);
 });
+
+it('R1: blocks JE->BE LabPBR companion maps for adult drowned without emitting orphan MER/texture_set', async () => {
+  const lab = encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(128));
+  const out = await convert('java-to-bedrock', {
+    [je + 'drowned_s.png']: lab,
+    [je + 'drowned_n.png']: lab,
+    [je + 'drowned_outer_layer_s.png']: lab,
+    [je + 'drowned_outer_layer_n.png']: lab,
+  });
+
+  const producedPbr = Object.keys(out.files).filter((path) =>
+    /drowned.*(?:_mer|_normal|_heightmap|\.texture_set)/i.test(path),
+  );
+  expect(producedPbr).toEqual([]);
+  for (const filename of [
+    je + 'drowned_s.png',
+    je + 'drowned_n.png',
+    je + 'drowned_outer_layer_s.png',
+    je + 'drowned_outer_layer_n.png',
+  ]) {
+    expect(out.report.details).toContainEqual(expect.objectContaining({
+      filename,
+      status: 'skipped',
+      warning: true,
+      reason: expect.stringMatching(/Adult drowned PBR\/texture_set conversion is unsupported/),
+    }));
+  }
+});
+
+it('R2a: skips adult drowned conversion when an unrelated CEM file references only drowned_outer_layer.png', async () => {
+  const inner = atlas(1, [[[9, 9], [20, 180, 140, 255]]]);
+  const outer = atlas(1, []);
+  const out = await convert('java-to-bedrock', {
+    [je + 'drowned.png']: inner,
+    [je + 'drowned_outer_layer.png']: outer,
+    'assets/minecraft/optifine/cem/custom_overlay.jem': json({
+      texture: 'textures/entity/zombie/drowned_outer_layer.png',
+      models: [],
+    }),
+  });
+  expect(out.files[be + 'drowned.tga']).toBeUndefined();
+  expect(out.report.details).toContainEqual(expect.objectContaining({
+    filename: je + 'drowned.png',
+    status: 'skipped',
+    warning: true,
+    reason: expect.stringMatching(/Custom drowned model/),
+  }));
+});
+
+it('R2b: skips adult drowned conversion when Bedrock defines controller.render.zombie.v2 in an unrelated file', async () => {
+  const validTga = atlas(1, [[[9, 9], [20, 180, 140, 255]]], true);
+  const out = await convert('bedrock-to-java', {
+    [be + 'drowned.tga']: validTga,
+    'render_controllers/custom_mobs.render_controllers.json': json({
+      format_version: '1.8.0',
+      render_controllers: { 'controller.render.zombie.v2': {} },
+    }),
+  });
+  expect(out.files[je + 'drowned.png']).toBeUndefined();
+  expect(out.files[je + 'drowned_outer_layer.png']).toBeUndefined();
+  expect(out.report.details).toContainEqual(expect.objectContaining({
+    filename: be + 'drowned.tga',
+    status: 'skipped',
+    warning: true,
+    reason: expect.stringMatching(/Custom drowned model/),
+  }));
+});
+
+it('R3: gates both adult drowned PBR guards on vanillaPair so BE 1.26.60 <-> JE 26.3 preserves PBR output', async () => {
+  const raw = atlas(1, [[[9, 9], [50, 120, 100, 255]]], false);
+  const mer = encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(128));
+  const beLegacyInput = zipSync({
+    'manifest.json': json({ header: { name: 'Legacy drowned PBR', min_engine_version: [1, 26, 60] } }),
+    [be + 'drowned.texture_set.json']: json({
+      format_version: '1.16.100',
+      'minecraft:texture_set': { color: 'drowned', metalness_emissive_roughness: 'drowned_mer' },
+    }),
+    [be + 'drowned.png']: raw,
+    [be + 'drowned_mer.png']: mer,
+  });
+  const beToJe = await convertBuffer(beLegacyInput.slice().buffer, 'legacy-drowned-pbr.zip', {
+    ...defaults,
+    direction: 'bedrock-to-java',
+    javaVersionId: '26.3.0',
+    bedrockVersionId: '1.26.60',
+  });
+  const beToJeFiles = unzipSync(beToJe.buffer);
+  expect(beToJeFiles[je + 'drowned_s.png']).toBeDefined();
+
+  const jeLegacyInput = zipSync({
+    'pack.mcmeta': json({ pack: { pack_format: 97, description: 'Legacy drowned LabPBR' } }),
+    [je + 'drowned.png']: raw,
+    [je + 'drowned_s.png']: mer,
+  });
+  const jeToBe = await convertBuffer(jeLegacyInput.slice().buffer, 'legacy-drowned-labpbr.zip', {
+    ...defaults,
+    direction: 'java-to-bedrock',
+    javaVersionId: '26.3.0',
+    bedrockVersionId: '1.26.60',
+  });
+  const jeToBeFiles = unzipSync(jeToBe.buffer);
+  expect(jeToBeFiles[be + 'drowned_mer.png']).toBeDefined();
+});

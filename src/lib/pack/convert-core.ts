@@ -1006,6 +1006,10 @@ export async function convertBuffer(
             report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
             continue;
           }
+          if (vanillaPair && isAdultDrownedTexturePath(labPbrInfo.baseJavaTexturePath, true)) {
+            recordClassifiedSkip(path, 'Adult drowned PBR/texture_set conversion is unsupported because Java and Bedrock drowned atlases differ', 'UNSUPPORTED_TARGET', true);
+            continue;
+          }
           const baseBedrock = getTargetContext(labPbrInfo.baseJavaTexturePath, 'java-to-bedrock');
           if (!baseBedrock) {
             report.skippedCount++;
@@ -2809,7 +2813,7 @@ export async function convertBuffer(
         group.heightmapFile?.sourcePath ||
         group.baseBedrockTexturePath;
       try {
-        if (isAdultDrownedTexturePath(group.baseBedrockTexturePath, false)) {
+        if (vanillaPair && isAdultDrownedTexturePath(group.baseBedrockTexturePath, false)) {
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
             if (src) {
               recordClassifiedSkip(src, 'Adult drowned PBR/texture_set conversion is unsupported because Bedrock and Java drowned atlases differ', 'UNSUPPORTED_TARGET', true);
