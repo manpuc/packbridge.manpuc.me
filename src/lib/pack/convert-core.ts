@@ -3267,7 +3267,7 @@ export async function convertBuffer(
         if (/^textures\/.*\.(png|tga)$/i.test(filePath)) allTargetTextures.add(filePath);
       }
       if (allTargetTextures.size > 0) {
-        targetFiles['textures/textures_list.json'] = [strToU8(JSON.stringify(Array.from(allTargetTextures), null, 2)), { level: 1 }];
+        targetFiles['textures/textures_list.json'] = [strToU8(JSON.stringify(Array.from(allTargetTextures).sort(), null, 2)), { level: 1 }];
         report.convertedCount++;
       }
     } else if (direction === 'bedrock-to-java' || direction === 'java-to-java') {
