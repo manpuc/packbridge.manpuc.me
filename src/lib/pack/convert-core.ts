@@ -62,7 +62,14 @@ import {
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
 import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } from './processors/model-texture-scope';
-import { convertVanillaEntityTexture, JAVA_DONKEY_BODY, JAVA_DONKEY_SADDLE } from './processors/vanilla-entity-textures';
+import {
+  convertVanillaEntityTexture,
+  isUnsupportedSaddlePath,
+  JAVA_DONKEY_BODY,
+  JAVA_DONKEY_SADDLE,
+  LEGACY_BEDROCK_SADDLE_WARNING,
+  UNSUPPORTED_JAVA_SADDLE_WARNING,
+} from './processors/vanilla-entity-textures';
 import { convertLeatherTexture } from './processors/leather-textures';
 import { createFoxTextureConverter, hasBedrockFoxModel, isFoxTexturePath } from './processors/fox-textures';
 import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
@@ -965,6 +972,10 @@ export async function convertBuffer(
           if (!options.enablePbrConversion) {
             report.skippedCount++;
             report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
+            continue;
+          }
+          if (vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(labPbrInfo.baseJavaTexturePath, true)) {
+            recordClassifiedSkip(path, UNSUPPORTED_JAVA_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
             continue;
           }
           const baseBedrock = getTargetContext(labPbrInfo.baseJavaTexturePath, 'java-to-bedrock');
@@ -2767,6 +2778,14 @@ export async function convertBuffer(
         group.heightmapFile?.sourcePath ||
         group.baseBedrockTexturePath;
       try {
+        if (vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(group.baseBedrockTexturePath, false)) {
+          for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
+            if (src) {
+              recordClassifiedSkip(src, LEGACY_BEDROCK_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
+            }
+          }
+          continue;
+        }
         const baseJava = getTargetContext(group.baseBedrockTexturePath, 'bedrock-to-java');
         if (!baseJava) {
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {

@@ -185,3 +185,76 @@ it('prefers the tga leather texture over a coexisting png and counts only the wi
   expect(details.some((d) => d.status === 'skipped' && d.warning)).toBe(true);
   expect(out.files[java + 'item/leather_chestplate_overlay.png']).toBeDefined();
 });
+
+it('skips legacy Bedrock saddle png/tga/PBR with warnings instead of mapping to camel_husk_saddle', async () => {
+  const input = {
+    [beEntity + 'saddle.png']: texture(16, 16, 1, [[1, 1, rgba(120, 80, 40)]]),
+    [beEntity + 'saddle.tga']: texture(16, 16, 1, [[1, 1, rgba(120, 80, 40)]], true),
+    [beEntity + 'saddle_mers.tga']: texture(16, 16, 1, [[1, 1, rgba(0, 0, 128)]], true),
+    [beEntity + 'saddle.texture_set.json']: toJson({
+      'minecraft:texture_set': { color: 'saddle', metalness_emissive_roughness_subsurface: 'saddle_mers' },
+    }),
+  };
+  const out = await convert('bedrock-to-java', input);
+  expect(out.report.convertedCount).toBe(0);
+  expect(out.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+  expect(Object.keys(out.files)).toEqual([]);
+  for (const filename of Object.keys(input)) {
+    expect(out.report.details.find(d => d.filename === filename)).toMatchObject({ status: 'skipped', warning: true });
+  }
+});
+
+it('skips legacy Bedrock saddle color alias and normal map PBR group without leaking to camel_husk_saddle', async () => {
+  const input = {
+    [beEntity + 'saddle.texture_set.json']: toJson({
+      'minecraft:texture_set': { color: 'saddle_custom_color', normal: 'saddle_normal_custom' },
+    }),
+    [beEntity + 'saddle_custom_color.png']: texture(16, 16, 1, [[1, 1, rgba(120, 80, 40)]]),
+    [beEntity + 'saddle_normal_custom.tga']: texture(16, 16, 1, [[1, 1, rgba(128, 128, 255)]], true),
+  };
+  const out = await convert('bedrock-to-java', input);
+  expect(out.report.convertedCount).toBe(0);
+  expect(out.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+  expect(Object.keys(out.files)).toEqual([]);
+  for (const filename of Object.keys(input)) {
+    expect(out.report.details.find(d => d.filename === filename)).toMatchObject({ status: 'skipped', warning: true });
+  }
+});
+
+it('skips the 9 unsupported Java per-entity saddles and their LabPBR maps instead of falling back to shared saddle.png', async () => {
+  const mobs = ['camel_husk', 'camel', 'horse', 'mule', 'nautilus', 'pig', 'skeleton_horse', 'strider', 'zombie_horse'];
+  const input: Record<string, Uint8Array> = {};
+  for (const mob of mobs) {
+    input[`${jeEntity}equipment/${mob}_saddle/saddle.png`] = texture(16, 16, 1, [[1, 1, rgba(100, 60, 30)]]);
+  }
+  input[`${jeEntity}equipment/pig_saddle/saddle_s.png`] = texture(16, 16, 1, [[1, 1, rgba(128, 0, 0)]]);
+  input[`${jeEntity}equipment/pig_saddle/saddle_n.png`] = texture(16, 16, 1, [[1, 1, rgba(128, 128, 255)]]);
+
+  const out = await convert('java-to-bedrock', input);
+  expect(out.report.convertedCount).toBe(0);
+  expect(out.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+  expect(Object.keys(out.files)).toEqual([]);
+  for (const filename of Object.keys(input)) {
+    expect(out.report.details.find(d => d.filename === filename)).toMatchObject({ status: 'skipped', warning: true });
+  }
+});
+
+it('scopes the C1-0 saddle guard strictly to Java 26.4 <-> Bedrock 1.26.70', async () => {
+  const oldJeMeta = { 'pack.mcmeta': toJson({ pack: { pack_format: 103, description: 'Synthetic' } }) };
+  const oldBeMeta = { 'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: [1, 26, 60] } }) };
+
+  const bePack = zipSync({ ...oldBeMeta, [beEntity + 'saddle.png']: texture(16, 16, 1, [[1, 1, rgba(120, 80, 40)]]) });
+  const beRes = await convertBuffer(bePack.slice().buffer, 'old-be.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '26.3.0', bedrockVersionId: '1.26.60',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: true,
+  });
+  expect(unzipSync(beRes.buffer)[`${jeEntity}equipment/camel_husk_saddle/saddle.png`]).toBeDefined();
+
+  const jePack = zipSync({ ...oldJeMeta, [`${jeEntity}equipment/pig_saddle/saddle.png`]: texture(16, 16, 1, [[1, 1, rgba(100, 60, 30)]]) });
+  const jeRes = await convertBuffer(jePack.slice().buffer, 'old-je.zip', {
+    direction: 'java-to-bedrock', javaVersionId: '26.3.0', bedrockVersionId: '1.26.60',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: true,
+  });
+  expect(unzipSync(jeRes.buffer)[beEntity + 'saddle.png']).toBeDefined();
+});
+

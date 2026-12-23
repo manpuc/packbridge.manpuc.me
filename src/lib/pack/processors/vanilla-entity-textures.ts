@@ -12,6 +12,18 @@ const bedrock = 'textures/entity/';
 const sheep = 'sheep/sheep';
 export const JAVA_DONKEY_SADDLE = java + 'equipment/donkey_saddle/saddle.png';
 export const JAVA_DONKEY_BODY = java + 'horse/donkey.png';
+export const LEGACY_BEDROCK_SADDLE_WARNING =
+  'Legacy Bedrock shared saddle texture does not map to a single Java entity saddle';
+export const UNSUPPORTED_JAVA_SADDLE_WARNING =
+  'Per-entity Java saddle conversion is not supported for Bedrock 1.26.70 yet';
+
+const UNSUPPORTED_JAVA_SADDLE_RE =
+  /^assets\/minecraft\/textures\/entity\/equipment\/(?:camel_husk|camel|horse|mule|nautilus|pig|skeleton_horse|strider|zombie_horse)_saddle\/saddle\.(?:png|tga)$/i;
+const LEGACY_BEDROCK_SADDLE_RE = /^textures\/entity\/saddle\.(?:png|tga)$/i;
+
+export function isUnsupportedSaddlePath(path: string, toBedrock: boolean): boolean {
+  return toBedrock ? UNSUPPORTED_JAVA_SADDLE_RE.test(path) : LEGACY_BEDROCK_SADDLE_RE.test(path);
+}
 
 // The 26.70 adult donkey uses the saddle, reins, bridle and bit boxes in
 // geometry.horse.v3. Those six box nets do not intersect the body's UV faces.
@@ -63,6 +75,9 @@ export function convertVanillaEntityTexture(
   if (name === path.slice(root.length)) return;
   const zombie = /^zombie\/(zombie|husk)$/.exec(name);
   const donkey = /^(horse2?)\/(donkey(?:_baby)?)$/.exec(name);
+  if (isUnsupportedSaddlePath(path, toBedrock)) {
+    return unsupported(toBedrock ? UNSUPPORTED_JAVA_SADDLE_WARNING : LEGACY_BEDROCK_SADDLE_WARNING);
+  }
   if (toBedrock && path === JAVA_DONKEY_SADDLE) {
     return unsupported('Donkey saddle requires the matching Java donkey texture');
   }
