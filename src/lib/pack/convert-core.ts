@@ -65,6 +65,12 @@ import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } f
 import { convertVanillaEntityTexture, JAVA_DONKEY_BODY, JAVA_DONKEY_SADDLE } from './processors/vanilla-entity-textures';
 import { convertLeatherTexture } from './processors/leather-textures';
 import { createFoxTextureConverter, hasBedrockFoxModel, isFoxTexturePath } from './processors/fox-textures';
+import {
+  convertAdultDrownedTexture,
+  hasBedrockDrownedModel,
+  JAVA_DROWNED_BODY,
+  JAVA_DROWNED_OUTER,
+} from './processors/drowned-textures';
 import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
@@ -456,6 +462,10 @@ export async function convertBuffer(
     foxModelOverride || !!modelBindings?.textures.has(path.toLowerCase().replace(/\.(?:png|tga)$/, '')));
   const mergedVanillaTextures = new Map<string, string>();
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
+  let pendingDrownedOuter: { path: string; bytes: Uint8Array } | undefined;
+  const drownedModelOverride = vanillaPair && options.enableModelConversion && (toBedrock
+    ? [...(modelBindings?.identifiers ?? [])].some(name => /^drowned(?:$|_|[0-9])/.test(name))
+    : !!modelBindings?.identifiers.has('minecraft:drowned') || hasBedrockDrownedModel(activeFiles()));
 
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   const claimedBedrockPbrFiles = new Set<string>();
@@ -823,15 +833,25 @@ export async function convertBuffer(
           pendingDonkeySaddle = { path, bytes: content };
           continue;
         }
+        if (toBedrock && relativePath === JAVA_DROWNED_OUTER && sourceFiles[packRoot + JAVA_DROWNED_BODY]) {
+          pendingDrownedOuter = { path, bytes: content };
+          continue;
+        }
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {
           report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
           continue;
         }
         const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
-          (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : undefined);
+          (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
         const leather = convertLeatherTexture(relativePath, content, toBedrock, readPeer);
-        const special = foxAsset ? convertFox(relativePath) : leather ?? (options.enableModelConversion ? convertVanillaEntityTexture(
+        const drowned = !foxAsset && options.enableModelConversion
+          ? convertAdultDrownedTexture(
+              relativePath, content, toBedrock, readPeer,
+              (texture) => drownedModelOverride || !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase()),
+            )
+          : undefined;
+        const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? (options.enableModelConversion ? convertVanillaEntityTexture(
           relativePath, content, toBedrock, readPeer,
           (entity, texture) => !!modelBindings?.identifiers.has(entity) ||
             !!modelBindings?.identifiers.has(entity + '_baby') || !!modelBindings?.identifiers.has(entity + '_wool') ||
@@ -873,6 +893,12 @@ export async function convertBuffer(
                 reason: 'Merged with the matching texture',
               });
               pendingDonkeySaddle = undefined;
+            } else if (peer === JAVA_DROWNED_OUTER && pendingDrownedOuter) {
+              report.details.push({
+                filename: pendingDrownedOuter.path, status: 'converted', outputPath: special.files[0].path,
+                reason: 'Merged with the matching texture',
+              });
+              pendingDrownedOuter = undefined;
             } else {
               mergedVanillaTextures.set(peer, special.files[0].path);
             }
@@ -2165,6 +2191,9 @@ export async function convertBuffer(
 
   if (pendingDonkeySaddle) {
     recordClassifiedSkip(pendingDonkeySaddle.path, 'Donkey saddle could not be merged with the matching body texture', 'UNSUPPORTED_TARGET', true);
+  }
+  if (pendingDrownedOuter) {
+    recordClassifiedSkip(pendingDrownedOuter.path, 'Drowned outer layer could not be merged with the matching body texture', 'UNSUPPORTED_TARGET', true);
   }
 
   // GUI Composition Phase (Bedrock hotbar -> Java 1.20.2+, or split sprites -> Legacy Java < 1.20.2 sheets)
