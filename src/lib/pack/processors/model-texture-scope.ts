@@ -15,7 +15,7 @@ const mobFamilies = new Set((
   'skeleton slime sniffer snow_golem spider squid strider sulfur_cube tadpole turtle vex villager villager2 ' +
   'wandering_trader warden witch wither wither_boss wolf zoglin zombie zombie_villager zombie_villager2'
 ).split(' '));
-const bedrockMobFiles = new Set('saddle agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
+const bedrockMobFiles = new Set('saddle saddle_v2 agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
 
 function textureStem(path: string): string {
   return path.replace(/\.texture_set\.json(?:\.json)?$|\.(?:png|tga)(?:\.mcmeta)?$/i, '')
@@ -100,6 +100,18 @@ export function getJavaCemBindings(entries: Iterable<[string, Uint8Array]>): {
   return { textures, identifiers };
 }
 
+function texturePathNoExt(path: string): string {
+  return path.replace(/\.texture_set\.json(?:\.json)?$|\.(?:png|tga)(?:\.mcmeta)?$/i, '');
+}
+
+function normalizeTextureSetRef(dir: string, ref: string): string | null {
+  const clean = ref.trim().toLowerCase().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\.(?:png|tga)$/i, '');
+  if (!clean) return null;
+  const candidate = clean.startsWith('textures/') ? clean : dir + clean;
+  if (!isSafePath(candidate) || isOrdinaryTexture(candidate)) return null;
+  return candidate;
+}
+
 export function createModelAssetFilter(
   direction: ConversionDirection,
   entries: Iterable<[string, Uint8Array]>
@@ -108,23 +120,33 @@ export function createModelAssetFilter(
   const modelEntries = bedrock ? Array.from(entries) : [];
   const bindings = bedrock ? getBedrockModelBindings(modelEntries).textures : getJavaCemBindings(entries).textures;
   const isModelTexture = (path: string) => isVanillaModelTexture(path) || bindings.has(textureStem(path));
+  const modelTextureSetRefs = new Set<string>();
+  const nonModelTextureSetRefs = new Set<string>();
   for (const [path, bytes] of modelEntries) {
     const lower = path.toLowerCase();
-    if (!/\.texture_set\.json(?:\.json)?$/.test(lower) || !isModelTexture(lower)) continue;
+    if (!/\.texture_set\.json(?:\.json)?$/.test(lower)) continue;
     const set = parseTextureSetJson(strFromU8(bytes));
     if (!set) continue;
     const dir = lower.slice(0, lower.lastIndexOf('/') + 1);
-    for (const ref of [set.color, set.normal, set.mer, set.heightmap]) {
+    const isModelSet = isModelTexture(lower);
+    const refs = isModelSet
+      ? [set.color, set.normal, set.mer, set.heightmap]
+      : [set.normal, set.mer, set.heightmap];
+    const targetRefs = isModelSet ? modelTextureSetRefs : nonModelTextureSetRefs;
+    for (const ref of refs) {
       if (!ref) continue;
-      const clean = ref.trim().toLowerCase().replace(/^\.\//, '');
-      const candidate = clean.startsWith('textures/') ? clean : dir + clean;
-      if (isSafePath(candidate) && !isOrdinaryTexture(candidate)) bindings.add(textureStem(candidate));
+      const candidate = normalizeTextureSetRef(dir, ref);
+      if (candidate) targetRefs.add(candidate);
     }
   }
   return (path) => {
     const lower = path.toLowerCase();
     if (isOrdinaryTexture(lower)) return false;
+    const noExt = texturePathNoExt(lower);
+    const isTextureSetJson = /\.texture_set\.json(?:\.json)?$/.test(lower);
     if (isModelTexture(lower)) return true;
+    if (!isTextureSetJson && nonModelTextureSetRefs.has(noExt)) return false;
+    if (!isTextureSetJson && modelTextureSetRefs.has(noExt)) return true;
     if (bedrock) {
       return isBedrockModelPath(lower) ||
         /^(?:entity|attachables|animations|animation_controllers|render_controllers)\/.+\.json$/.test(lower);
