@@ -516,7 +516,14 @@ export async function convertBuffer(
   const vanillaPair = crossEdition && (toBedrock
     ? knownJavaSourceFormat === 104 && targetBedrockVersion.id === '1.26.70'
     : targetJavaVersion.packFormat === 104 && knownBedrockSourceVersion?.join('.') === '1.26.70');
-  const modelBindings = vanillaPair && options.enableModelConversion
+  const isBedrock26ZombieSheepToJava264 = crossEdition && !toBedrock &&
+    targetJavaVersion.packFormat === 104 &&
+    knownBedrockSourceVersion !== undefined &&
+    knownBedrockSourceVersion[0] === 1 &&
+    knownBedrockSourceVersion[1] === 26 &&
+    knownBedrockSourceVersion[2] >= 60 &&
+    knownBedrockSourceVersion[2] <= 71;
+  const modelBindings = (vanillaPair || isBedrock26ZombieSheepToJava264) && options.enableModelConversion
     ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles()))
     : undefined;
   const foxPairs = crossEdition && options.enableModelConversion
@@ -1002,7 +1009,7 @@ export async function convertBuffer(
 
     try {
       let vanillaTextureWarning: string | undefined;
-      if (vanillaPair || foxAsset) {
+      if (vanillaPair || foxAsset || isBedrock26ZombieSheepToJava264) {
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {
           report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
@@ -1022,14 +1029,18 @@ export async function convertBuffer(
         }
         const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
           (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
-        const leather = convertLeatherTexture(relativePath, content, toBedrock, readPeer);
-        const drowned = !foxAsset && options.enableModelConversion
+        const leather = vanillaPair ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
+        const drowned = vanillaPair && !foxAsset && options.enableModelConversion
           ? convertAdultDrownedTexture(
               relativePath, content, toBedrock, readPeer,
               (texture) => drownedModelOverride || !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase()),
             )
           : undefined;
-        const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? (options.enableModelConversion ? convertVanillaEntityTexture(
+        const allowVanillaEntity = vanillaPair || (
+          isBedrock26ZombieSheepToJava264 &&
+          /^textures\/entity\/(?:zombie\/(?:zombie|husk)|sheep\/sheep(?:_wool(?:_undercoat)?|_baby)?)\.(?:png|tga)$/i.test(relativePath)
+        );
+        const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? (allowVanillaEntity && options.enableModelConversion ? convertVanillaEntityTexture(
           relativePath, content, toBedrock, readPeer,
           (entity, texture) => !!modelBindings?.identifiers.has(entity) ||
             !!modelBindings?.identifiers.has(entity + '_baby') || !!modelBindings?.identifiers.has(entity + '_wool') ||
@@ -1757,7 +1768,10 @@ export async function convertBuffer(
         continue;
       }
 
-      let isLowPriorityFallback = isLowPriorityBlockFallback || isLowPriorityGuiFallback;
+      const isLegacyZombieVillagerFallback =
+        direction === 'bedrock-to-java' &&
+        /^textures\/entity\/zombie_villager\/zombie_villager\.(?:png|tga)$/i.test(relativePath);
+      let isLowPriorityFallback = isLowPriorityBlockFallback || isLowPriorityGuiFallback || isLegacyZombieVillagerFallback;
       if (isLowPriorityFallback && targetPath && targetFiles[targetPath]) {
         report.skippedCount++;
         report.details.push({ filename: path, status: 'skipped', reason: 'Primary texture already present' });

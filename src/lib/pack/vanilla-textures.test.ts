@@ -420,3 +420,127 @@ it.each(['saddle-first', 'sign-first'] as const)(
     expect(res.report.skippedCount).toBe(1);
   }
 );
+
+it.each([
+  { id: '1.26.60', minEngine: [1, 26, 60] },
+  { id: '1.26.71', minEngine: [1, 26, 71] },
+])('converts BE $id zombie and sheep atlases to JE 26.4 dimensions', async ({ id, minEngine }) => {
+  const meta = { 'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: minEngine } }) };
+  const zombieBytes = texture(64, 32, 1, [[8, 8, rgba(40, 120, 40)]]);
+  const sheepRgba = new Uint8Array(64 * 64 * 4);
+  // body pixel marked alpha=3 (untinted in Bedrock)
+  const bodyIdx = (0 * 64 + 0) * 4;
+  sheepRgba.set(rgba(200, 180, 160, 3), bodyIdx);
+  // undercoat pixel marked alpha=255
+  const underIdx = (0 * 64 + 1) * 4;
+  sheepRgba.set(rgba(255, 255, 255, 255), underIdx);
+  // wool pixel in lower half
+  const woolIdx = (32 * 64 + 0) * 4;
+  sheepRgba.set(rgba(240, 240, 240, 255), woolIdx);
+  const sheepBytes = encodeRgbaToTgaSync(64, 64, sheepRgba);
+
+  const res = await convertBuffer(zipSync({
+    ...meta,
+    [beEntity + 'zombie/zombie.png']: zombieBytes,
+    [beEntity + 'sheep/sheep.tga']: sheepBytes,
+  }).slice().buffer, `be-${id}.zip`, {
+    direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: id,
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  const files = unzipSync(res.buffer);
+  const jeZombie = decodePngToRgbaSync(files[jeEntity + 'zombie/zombie.png'])!;
+  expect([jeZombie.width, jeZombie.height]).toEqual([64, 64]);
+  const jeSheep = decodePngToRgbaSync(files[jeEntity + 'sheep/sheep.png'])!;
+  const jeWool = decodePngToRgbaSync(files[jeEntity + 'sheep/sheep_wool.png'])!;
+  const jeUnder = decodePngToRgbaSync(files[jeEntity + 'sheep/sheep_wool_undercoat.png'])!;
+  expect([jeSheep.width, jeSheep.height]).toEqual([64, 32]);
+  expect([jeWool.width, jeWool.height]).toEqual([64, 32]);
+  expect([jeUnder.width, jeUnder.height]).toEqual([64, 32]);
+});
+
+it.each(['legacy-first', 'v2-first'] as const)(
+  'prefers Bedrock zombie_villager2/zombie-villager over legacy zombie_villager/zombie_villager (%s)',
+  async (order) => {
+    const legacyPath = beEntity + 'zombie_villager/zombie_villager.png';
+    const v2Path = beEntity + 'zombie_villager2/zombie-villager.png';
+    const legacyBytes = texture(16, 16, 1, [[0, 0, rgba(200, 0, 0)]]);
+    const v2Bytes = texture(16, 16, 1, [[0, 0, rgba(0, 200, 0)]]);
+    const entries: Array<[string, Uint8Array]> = order === 'legacy-first'
+      ? [[legacyPath, legacyBytes], [v2Path, v2Bytes]]
+      : [[v2Path, v2Bytes], [legacyPath, legacyBytes]];
+    const res = await convertBuffer(zipSync(Object.fromEntries(entries)).slice().buffer, 'zv.zip', {
+      direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+      enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+    });
+    const out = unzipSync(res.buffer)[jeEntity + 'zombie_villager/zombie_villager.png'];
+    expect(out).toBeDefined();
+    expect(Array.from(decodePngToRgbaSync(out)!.rgba.subarray(0, 4))).toEqual(rgba(0, 200, 0));
+  }
+);
+
+it('maps all 10 worn armor textures plus copper to modern JE equipment paths on pack_format >= 42 while preserving legacy targets', async () => {
+  const armorPairs: Array<[string, string]> = [
+    ['chain', 'chainmail'],
+    ['diamond', 'diamond'],
+    ['gold', 'gold'],
+    ['iron', 'iron'],
+    ['netherite', 'netherite'],
+    ['copper', 'copper'],
+  ];
+  const input: Record<string, Uint8Array> = {};
+  for (const [beName] of armorPairs) {
+    input[`textures/models/armor/${beName}_1.png`] = texture(64, 32, 1, [[0, 0, rgba(100, 100, 100)]]);
+    input[`textures/models/armor/${beName}_2.png`] = texture(64, 32, 1, [[0, 0, rgba(120, 120, 120)]]);
+  }
+  const modernRes = await convertBuffer(zipSync(input).slice().buffer, 'armor-modern.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  const modernFiles = unzipSync(modernRes.buffer);
+  for (const [, jeName] of armorPairs) {
+    expect(modernFiles[`${jeEntity}equipment/humanoid/${jeName}.png`]).toBeDefined();
+    expect(modernFiles[`${jeEntity}equipment/humanoid_leggings/${jeName}.png`]).toBeDefined();
+    expect(modernFiles[`assets/minecraft/textures/models/armor/${jeName}_layer_1.png`]).toBeUndefined();
+    expect(modernFiles[`assets/minecraft/textures/models/armor/${jeName}_layer_2.png`]).toBeUndefined();
+  }
+
+  const legacyRes = await convertBuffer(zipSync(input).slice().buffer, 'armor-legacy.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '1.20.3', bedrockVersionId: '1.20.80',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  const legacyFiles = unzipSync(legacyRes.buffer);
+  expect(legacyFiles['assets/minecraft/textures/models/armor/iron_layer_1.png']).toBeDefined();
+  expect(legacyFiles['assets/minecraft/textures/models/armor/iron_layer_2.png']).toBeDefined();
+});
+
+it('maps plain shield textures bidirectionally without mixing patterned shield_base or patterns', async () => {
+  const plainBytes = texture(64, 64, 1, [[0, 0, rgba(180, 120, 60)]]);
+  const patternBytes = texture(64, 64, 1, [[0, 0, rgba(20, 160, 20)]]);
+  const basePatternBytes = texture(64, 64, 1, [[0, 0, rgba(90, 90, 90)]]);
+
+  const j2b = await convertBuffer(zipSync({
+    [jeEntity + 'shield_base_nopattern.png']: plainBytes,
+    [jeEntity + 'shield_base.png']: basePatternBytes,
+    [jeEntity + 'shield/creeper.png']: patternBytes,
+  }).slice().buffer, 'shield-j2b.zip', {
+    direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  const j2bFiles = unzipSync(j2b.buffer);
+  expect(j2bFiles[beEntity + 'shield.png']).toBeDefined();
+  expect(Array.from(decodePngToRgbaSync(j2bFiles[beEntity + 'shield.png'])!.rgba.subarray(0, 4))).toEqual(rgba(180, 120, 60));
+  expect(j2bFiles[beEntity + 'shield_patterns/creeper.png']).toBeDefined();
+
+  const b2j = await convertBuffer(zipSync({
+    [beEntity + 'shield.png']: plainBytes,
+    [beEntity + 'shield_patterns/creeper.png']: patternBytes,
+  }).slice().buffer, 'shield-b2j.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  const b2jFiles = unzipSync(b2j.buffer);
+  expect(b2jFiles[jeEntity + 'shield_base_nopattern.png']).toBeDefined();
+  expect(b2jFiles[jeEntity + 'shield_base.png']).toBeUndefined();
+  expect(b2jFiles[jeEntity + 'shield/creeper.png']).toBeDefined();
+});
+

@@ -492,6 +492,17 @@ export function normalizeLegacyPath(path: string, packFormat: number, targetVers
     }
   }
 
+  // 3. Upgrade worn armor layer paths to entity/equipment/ for Java 1.21.2+ (packFormat >= 42)
+  if (packFormat >= 42) {
+    const armorMatch = normalized.match(
+      /^assets\/minecraft\/textures\/models\/armor\/(chainmail|diamond|gold|iron|netherite)_layer_([12])((?:_[sn])?\.png(?:\.mcmeta)?)$/
+    );
+    if (armorMatch) {
+      const slot = armorMatch[2] === '1' ? 'humanoid' : 'humanoid_leggings';
+      return `assets/minecraft/textures/entity/equipment/${slot}/${armorMatch[1]}${armorMatch[3]}`;
+    }
+  }
+
   return normalized;
 }
 
