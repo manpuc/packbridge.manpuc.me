@@ -230,3 +230,18 @@ describe('3D Model conversion gate', () => {
     expect(Object.keys(files).filter(f => f.includes('saddle'))).toEqual([]);
   });
 });
+
+it('converts the charged creeper layer in both directions only when model conversion is enabled', async () => {
+  const armor = encodeRgbaToPngSync(64, 32, new Uint8Array(64 * 32 * 4).fill(31));
+  const bedrock = 'textures/entity/creeper/creeper_armor.png';
+  const java = 'assets/minecraft/' + bedrock;
+  for (const enabled of [false, true]) {
+    const forward = await run('java-to-bedrock', { ...javaMeta, [java]: armor }, enabled);
+    expect(forward.files[bedrock]).toEqual(enabled ? armor : undefined);
+    expect(forward.files['textures/entity/creeper/creeper_charged.png']).toBeUndefined();
+    for (const source of [bedrock, 'textures/entity/creeper/creeper_charged.png']) {
+      const backward = await run('bedrock-to-java', { ...bedrockMeta, [source]: armor }, enabled);
+      expect(backward.files[java]).toEqual(enabled ? armor : undefined);
+    }
+  }
+});

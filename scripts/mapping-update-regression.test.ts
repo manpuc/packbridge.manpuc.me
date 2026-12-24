@@ -179,3 +179,16 @@ it('keeps cross-version targets on reviewed input pairs and still accepts new re
   expect(other.sounds_java_to_bedrock['block.tuff.break']).toBe('block.tuff.break');
   expect(upstream).toEqual(original);
 });
+
+it('uses the charged creeper texture from the Bedrock entity and keeps the previous export readable', async () => {
+  const { options } = await fixture();
+  await updateMappings(options);
+  const bedrock = 'textures/entity/creeper/creeper_armor.png';
+  for (const file of [options.baseMappingPath, path.join(options.mappingsDir, '1.21.4_to_1.21.50.json')]) {
+    const java = (file === options.baseMappingPath ? 'assets/' : 'assets/minecraft/') + bedrock;
+    const data = JSON.parse(await fs.readFile(file, 'utf8'));
+    expect(data.java_to_bedrock[java]).toBe(bedrock);
+    expect(data.bedrock_to_java[bedrock]).toBe(java);
+    expect(data.bedrock_to_java['textures/entity/creeper/creeper_charged.png']).toBe(java);
+  }
+});

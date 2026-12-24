@@ -941,7 +941,7 @@ const AUTHORITATIVE_TEXTURE_OVERRIDES: Record<string, string> = {
 
   // Entities & Armor & Environment
   "assets/minecraft/textures/entity/creeper/creeper.png": "textures/entity/creeper/creeper.png",
-  "assets/minecraft/textures/entity/creeper/creeper_armor.png": "textures/entity/creeper/creeper_charged.png",
+  "assets/minecraft/textures/entity/creeper/creeper_armor.png": "textures/entity/creeper/creeper_armor.png",
   "assets/minecraft/textures/entity/creaking/creaking.png": "textures/entity/creaking/creaking.png",
   "assets/minecraft/textures/entity/creaking/creaking_eyes.png": "textures/entity/creaking/creaking_eyes.png",
   "assets/minecraft/textures/entity/end_crystal/end_crystal.png": "textures/entity/endercrystal/endercrystal.png",
@@ -1070,6 +1070,7 @@ const AUTHORITATIVE_TEXTURE_OVERRIDES: Record<string, string> = {
 
 // Many-to-one Bedrock -> Java aliases (preserved across `pnpm run update-mappings` without clobbering java_to_bedrock)
 const AUTHORITATIVE_B2J_ONLY_OVERRIDES: Record<string, string> = {
+  "textures/entity/creeper/creeper_charged.png": "assets/minecraft/textures/entity/creeper/creeper_armor.png",
   "textures/blocks/leaves_oak_opaque.png": "assets/minecraft/textures/block/oak_leaves.png",
   "textures/blocks/leaves_spruce_opaque.png": "assets/minecraft/textures/block/spruce_leaves.png",
   "textures/blocks/leaves_birch_opaque.png": "assets/minecraft/textures/block/birch_leaves.png",
