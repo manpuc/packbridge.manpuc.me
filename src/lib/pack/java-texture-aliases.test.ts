@@ -24,6 +24,7 @@ async function convert(direction: ConversionDirection, source: string, target: s
 }
 
 it.each([
+  ['1.21.0', '1.21.2', 'entity/elytra', 'entity/equipment/wings/elytra'],
   ['1.21.0', '1.21.2', 'models/armor/chainmail_layer_1', 'entity/equipment/humanoid/chainmail'],
   ['1.21.0', '1.21.2', 'models/armor/iron_layer_2', 'entity/equipment/humanoid_leggings/iron'],
   ['1.21.2', '1.21.4', 'item/broken_elytra', 'item/elytra_broken'],

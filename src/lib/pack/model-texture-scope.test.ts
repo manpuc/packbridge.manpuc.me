@@ -11,6 +11,10 @@ const json = (value: unknown) => strToU8(JSON.stringify(value));
 const javaMeta = { 'pack.mcmeta': json({ pack: { pack_format: 104, description: 'Synthetic' } }) };
 const bedrockMeta = { 'manifest.json': json({ header: { name: 'Synthetic', min_engine_version: [1, 26, 70] } }) };
 const javaModel = {
+  'assets/minecraft/textures/entity/elytra.png': png,
+  'assets/minecraft/textures/entity/equipment/wings/elytra.png': png,
+  'assets/minecraft/textures/entity/equipment/nautilus_body/iron.png': png,
+  'assets/minecraft/textures/entity/equipment/nautilus_body/iron_s.png': png,
   'assets/minecraft/textures/entity/zombie/zombie.png': png,
   'assets/minecraft/textures/entity/zombie/zombie_n.png': png,
   'assets/minecraft/textures/entity/equipment/humanoid/leather.png': png,
@@ -50,6 +54,22 @@ async function run(direction: ConversionDirection, files: Record<string, Uint8Ar
 }
 
 describe('3D Model conversion gate', () => {
+  it('keeps the elytra icon separate from the worn wings across both model settings', async () => {
+    const wings = encodeRgbaToPngSync(64, 32, new Uint8Array(64 * 32 * 4).fill(55));
+    const java = 'assets/minecraft/textures/';
+    const worn = java + 'entity/equipment/wings/elytra.png';
+    const bedrock = 'textures/models/armor/elytra.png';
+    for (const enabled of [false, true]) {
+      const forward = await run('java-to-bedrock', { ...javaMeta, [java + 'item/elytra.png']: png, [worn]: wings }, enabled);
+      expect(forward.files['textures/items/elytra.png']).toEqual(png);
+      expect(forward.files[bedrock]).toEqual(enabled ? wings : undefined);
+      expect(forward.files['textures/entity/equipment/wings/elytra.png']).toBeUndefined();
+      const backward = await run('bedrock-to-java', { ...bedrockMeta, 'textures/items/elytra.png': png, [bedrock]: wings }, enabled);
+      expect(backward.files[java + 'item/elytra.png']).toEqual(png);
+      expect(backward.files[worn]).toEqual(enabled ? wings : undefined);
+    }
+  });
+
   it.each([undefined, false])('skips model-only resources in both directions when set to %s', async (flag) => {
     for (const [direction, meta, model] of [
       ['java-to-bedrock', javaMeta, javaModel],
