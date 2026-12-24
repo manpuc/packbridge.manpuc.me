@@ -12,7 +12,7 @@ const bedrockArmor = 'textures/models/armor/';
 const leatherItems = new Set([...ARMOR_SLOTS, 'horse_armor'].map(slot => 'leather_' + slot));
 
 export function isJavaLeatherIcon(path: string): boolean {
-  const match = /^assets\/minecraft\/textures\/item\/leather_([a-z]+)(?:_overlay)?\.png$/.exec(path);
+  const match = /^assets\/minecraft\/textures\/item\/leather_([a-z]+)(?:_overlay)?\.(?:png|tga)$/i.exec(path);
   return !!match && ARMOR_SLOTS.includes(match[1]);
 }
 
@@ -108,13 +108,21 @@ function mergeLeatherLayers(
   readPeer: (path: string) => Uint8Array | undefined,
 ): TextureConversion {
   const overlayPath = info.javaStem + '_overlay.png';
-  if (path === overlayPath) return { files: [], warning: 'Leather overlay requires the matching dyeable base texture' };
+  const icon = isJavaLeatherIcon(path);
+  if (path === overlayPath || (icon && path.startsWith(info.javaStem + '_overlay.'))) {
+    return { files: [], warning: 'Leather overlay requires the matching dyeable base texture' };
+  }
+  const basePath = info.javaStem + '.png';
+  if (icon && path !== basePath && (!/\.png$/i.test(path) || readPeer(basePath))) {
+    return { files: [], warning: 'Expected the Java leather icon at ' + basePath };
+  }
   const overlayBytes = readPeer(overlayPath);
   const target = info.bedrockStem;
   const pngOutput = { path: target + '.png', bytes };
+  const base = icon || overlayBytes ? decodePngToRgbaSync(bytes) : undefined;
+  if (icon && !base) return { files: [], warning: 'Invalid Java leather icon PNG' };
   if (!overlayBytes) return { files: [pngOutput] };
 
-  const base = decodePngToRgbaSync(bytes);
   const overlay = decodePngToRgbaSync(overlayBytes);
   if (!base || !overlay || base.width % info.width !== 0 || base.height !== base.width / info.width * info.height ||
       base.width !== overlay.width || base.height !== overlay.height) {
@@ -122,7 +130,6 @@ function mergeLeatherLayers(
   }
 
   const combined = base.rgba.slice();
-  const icon = isJavaLeatherIcon(path);
   let fixedPixels = false;
   let partial = false;
   for (let i = 0; i < combined.length; i += 4) {

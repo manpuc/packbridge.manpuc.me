@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { convertBuffer } from './convert-core';
-import { decodeTgaToRgba, encodeRgbaToPngSync } from './processors/image';
+import { decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './processors/image';
 import { generateItemTexture } from './processors/items';
 
 const slots = ['helmet', 'chestplate', 'leggings', 'boots'];
@@ -127,4 +127,18 @@ it('bounds optional icon metadata before overriding the sibling texture', async 
     const { files } = await convert({ ...input, [modelPath]: bytes.subarray(0, size) });
     expect(files[output + (size > limit ? '.tga' : '.png')]).toBeDefined();
   }
+});
+
+it.each(['1.26.60', '1.26.70'])('does not turn orphan overlays or malformed images into icons for %s', async version => {
+  const invalid = encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4));
+  for (const [suffix, bytes] of [
+    ['_overlay.PNG', layer()], ['_overlay.tga', invalid], ['.tga', invalid], ['.png', base.slice(0, 33)],
+  ] as const) {
+    const { files, report } = await convert({ [sprite + suffix]: bytes, [item + 'apple.png']: base }, version);
+    expect(files[output + '.png']).toBeUndefined();
+    expect(files[output + '.tga']).toBeUndefined();
+    expect(report.details.find(d => d.filename === sprite + suffix)).toMatchObject({ status: 'skipped', warning: true });
+  }
+  const pair = await convert({ [sprite + '.PNG']: layer(), [sprite + '.png']: base, [sprite + '.tga']: layer() }, version);
+  expect(pair.files[output + '.png']).toEqual(base);
 });
