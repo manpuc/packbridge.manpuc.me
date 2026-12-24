@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applySoundUpdate, buildSoundMappings, updateMappings } from './generate_mappings.ts';
+import { applySoundUpdate, buildSoundMappings, getPrismarineLanguageMappings, updateMappings } from './generate_mappings.ts';
 
 const dirs: string[] = [];
 
@@ -190,5 +190,15 @@ it('uses the charged creeper texture from the Bedrock entity and keeps the previ
     expect(data.java_to_bedrock[java]).toBe(bedrock);
     expect(data.bedrock_to_java[bedrock]).toBe(java);
     expect(data.bedrock_to_java['textures/entity/creeper/creeper_charged.png']).toBe(java);
+  }
+});
+
+it('distinguishes stair and snow translations without inventing the pre-1.14 stone stairs key', () => {
+  for (const [java, bedrock] of [['1.13.2', '1.13.0'], ['1.14.4', '1.14.0'], ['26.3.0', '1.26.60']]) {
+    const { java_to_bedrock: forward, bedrock_to_java: reverse } = getPrismarineLanguageMappings(java, bedrock);
+    expect(forward['block.minecraft.snow']).toBe('tile.snow_layer.name');
+    expect(reverse['tile.snow.name']).toBe('block.minecraft.snow_block');
+    expect(reverse['tile.stone_stairs.name']).toBe('block.minecraft.cobblestone_stairs');
+    expect(forward['block.minecraft.stone_stairs']).toBe(java === '1.13.2' ? undefined : 'tile.normal_stone_stairs.name');
   }
 });

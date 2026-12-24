@@ -535,11 +535,17 @@ export function getPrismarineLanguageMappings(
   }
 
   // Pass 2: Structural match for modern Java block/item/entity keys
+  // Bedrock's stone_stairs and snow keys name cobblestone stairs and the full snow block.
+  const blockNames = new Map([
+    ['stone_stairs', 'normal_stone_stairs'], ['cobblestone_stairs', 'stone_stairs'],
+    ['snow', 'snow_layer'], ['snow_block', 'snow'],
+  ]);
   for (const jk of Object.keys(javaLang)) {
     if (j2b[jk]) continue;
     let cand: string | null = null;
     if (jk.startsWith('block.minecraft.')) {
-      cand = `tile.${jk.slice('block.minecraft.'.length)}.name`;
+      const block = jk.slice('block.minecraft.'.length);
+      cand = `tile.${blockNames.get(block) ?? block}.name`;
     } else if (jk.startsWith('item.minecraft.')) {
       cand = `item.${jk.slice('item.minecraft.'.length)}.name`;
     } else if (jk.startsWith('entity.minecraft.')) {

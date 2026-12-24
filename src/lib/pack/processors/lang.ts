@@ -69,6 +69,7 @@ const LEGACY_JAVA_TO_MODERN_OVERRIDES: Record<string, string> = {
   'tile.wood.jungle.name': 'block.minecraft.jungle_planks',
   'tile.wood.acacia.name': 'block.minecraft.acacia_planks',
   'tile.grass.name': 'block.minecraft.grass_block',
+  'tile.snow.name': 'block.minecraft.snow',
 };
 
 const MODERN_TO_LEGACY_JAVA_OVERRIDES: Record<string, string> = {
@@ -78,6 +79,7 @@ const MODERN_TO_LEGACY_JAVA_OVERRIDES: Record<string, string> = {
   'block.minecraft.jungle_planks': 'tile.wood.jungle.name',
   'block.minecraft.acacia_planks': 'tile.wood.acacia.name',
   'block.minecraft.grass_block': 'tile.grass.name',
+  'block.minecraft.snow': 'tile.snow.name',
 };
 
 export function mapLangEntries(

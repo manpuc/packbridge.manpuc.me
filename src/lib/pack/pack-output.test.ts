@@ -1,8 +1,9 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { convertBuffer } from './convert-core';
+import { mapJavaLangEntries } from './processors/lang';
 import { encodeRgbaToPngSync } from './processors/image';
-import { getFallbackMappings, getTargetContext, loadMappings } from './rules';
+import { getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
 import type { ConversionDirection } from './types';
 
 const png = encodeRgbaToPngSync(16, 32, new Uint8Array(16 * 32 * 4).fill(255));
@@ -71,4 +72,34 @@ it('adds a resource manifest for Bedrock version updates only when resources wer
   expect(manifest.modules[0].uuid).not.toBe(manifest.header.uuid);
   expect(report.convertedCount).toBe(paths.length);
   expect((await convert('bedrock-to-bedrock', {})).paths).toHaveLength(0);
+});
+
+it('round-trips both stair and snow translations in either order', async () => {
+  const path = 'assets/minecraft/lang/en_us.json';
+  const words = {
+    'block.minecraft.cobblestone_stairs': 'COBBLE',
+    'block.minecraft.stone_stairs': 'STONE',
+    'block.minecraft.snow': 'LAYER',
+    'block.minecraft.snow_block': 'CUBE',
+  };
+  for (const input of [words, Object.fromEntries(Object.entries(words).reverse())]) {
+    const forward = await convert('java-to-bedrock', { 'pack.mcmeta': meta, [path]: strToU8(JSON.stringify(input)) });
+    const lang = forward.output['texts/en_US.lang'];
+    expect(strFromU8(lang).trim().split('\n').sort()).toEqual([
+      'tile.normal_stone_stairs.name=STONE',
+      'tile.snow.name=CUBE',
+      'tile.snow_layer.name=LAYER',
+      'tile.stone_stairs.name=COBBLE',
+    ]);
+    const backward = await convert('bedrock-to-java', { 'texts/en_US.lang': lang });
+    expect(JSON.parse(strFromU8(backward.output[path]))).toEqual(words);
+  }
+});
+
+it('preserves the existing single snow key across the Java 1.12 language boundary', async () => {
+  await loadLegacyJavaMappings();
+  const old = new Map([['tile.snow.name', 'snow']]);
+  const modern = new Map([['block.minecraft.snow', 'snow']]);
+  expect(mapJavaLangEntries(old, '1.12-to-1.13')).toEqual(modern);
+  expect(mapJavaLangEntries(modern, '1.13-to-1.12')).toEqual(old);
 });
