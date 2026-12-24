@@ -523,6 +523,8 @@ export async function convertBuffer(
     knownBedrockSourceVersion[1] === 26 &&
     knownBedrockSourceVersion[2] >= 60 &&
     knownBedrockSourceVersion[2] <= 71;
+  // Leather has the same 26.4 layout for every Bedrock 1.26.60..1.26.71 source; kept separate so vanillaPair is not widened.
+  const isBedrock26LeatherToJava264 = isBedrock26ZombieSheepToJava264;
   const modelBindings = (vanillaPair || isBedrock26ZombieSheepToJava264) && options.enableModelConversion
     ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles()))
     : undefined;
@@ -1009,7 +1011,7 @@ export async function convertBuffer(
 
     try {
       let vanillaTextureWarning: string | undefined;
-      if (vanillaPair || foxAsset || isBedrock26ZombieSheepToJava264) {
+      if (vanillaPair || foxAsset || isBedrock26ZombieSheepToJava264 || isBedrock26LeatherToJava264) {
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {
           report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
@@ -1029,7 +1031,7 @@ export async function convertBuffer(
         }
         const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
           (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
-        const leather = vanillaPair ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
+        const leather = vanillaPair || isBedrock26LeatherToJava264 ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
         const drowned = vanillaPair && !foxAsset && options.enableModelConversion
           ? convertAdultDrownedTexture(
               relativePath, content, toBedrock, readPeer,

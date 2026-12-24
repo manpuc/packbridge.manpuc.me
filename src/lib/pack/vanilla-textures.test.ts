@@ -566,3 +566,44 @@ it.each([false, true])('keeps plain shield paths official and warning-skips wron
   expect(Object.keys(bf).filter(k => /shield_base\.png$/.test(k) || k === jeEntity + 'shield_base_nopattern.png')).toEqual([]);
 });
 
+it.each([[1, 26, 60], [1, 26, 70], [1, 26, 71]])('splits leather equipment and icons for Bedrock %j -> Java 26.4 identically', async (...engine) => {
+  const dye = rgba(90, 90, 90);
+  const fixed = rgba(40, 80, 50);
+  const bedrockInput: Record<string, Uint8Array> = {
+    'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: engine } }),
+  };
+  const inputs: Array<[string, number, number, number]> = [
+    ['textures/models/armor/leather_1', 64, 32, 1], ['textures/models/armor/leather_2', 64, 32, 1],
+    ...['helmet', 'chestplate', 'leggings', 'boots', 'horse_armor'].map(p => ['textures/items/leather_' + p, 16, 16, 3] as [string, number, number, number]),
+  ];
+  for (const [path, w, h, marker] of inputs) {
+    bedrockInput[path + '.tga'] = texture(w, h, 1, [[1, 1, dye], [2, 3, [fixed[0], fixed[1], fixed[2], marker]]], true);
+  }
+  const out = await convertBuffer(zipSync(bedrockInput).slice().buffer, 'l.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  const files = unzipSync(out.buffer);
+  const expected = [
+    jeEntity + 'equipment/humanoid/leather', jeEntity + 'equipment/humanoid_leggings/leather',
+    ...['helmet', 'chestplate', 'leggings', 'boots', 'horse_armor'].map(p => java + 'item/leather_' + p),
+  ];
+  for (const base of expected) {
+    expect(files[base + '.png'], base).toBeDefined();
+    expect(files[base + '_overlay.png'], base + '_overlay').toBeDefined();
+  }
+  expect(files[java + 'models/armor/leather_layer_1.png']).toBeUndefined();
+  expect(files[java + 'models/armor/leather_layer_2.png']).toBeUndefined();
+});
+
+it('keeps legacy leather armor names for older Java targets', async () => {
+  const out = await convertBuffer(zipSync({
+    'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: [1, 26, 60] } }),
+    'textures/models/armor/leather_1.tga': texture(64, 32, 1, [[1, 1, rgba(9, 9, 9)]], true),
+  }).slice().buffer, 'l.zip', {
+    direction: 'bedrock-to-java', javaVersionId: '26.3.0', bedrockVersionId: '1.26.60',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
+  });
+  const files = unzipSync(out.buffer);
+  expect(files[java + 'entity/equipment/humanoid/leather.png']).toBeUndefined();
+});
