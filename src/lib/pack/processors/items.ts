@@ -167,6 +167,8 @@ export function sliceDialAtlas(
   return { frames, stripPng, iconPng: frames[iconIdx] };
 }
 
+export const ARMOR_SLOTS: readonly string[] = ['helmet', 'chestplate', 'leggings', 'boots'];
+
 const BEDROCK_ITEM_KEY_ALIASES: Record<string, string> = {
   music_disc_flurry: 'record_flurry',
 };
@@ -185,6 +187,13 @@ export function generateItemTexture(
     texture_data: Object.create(null)
   };
 
+  const addTexture = (key: string, textures: string) => {
+    if (!key || isUnsafeObjectKey(key)) return;
+    // A single path would replace Bedrock's ordered material or effect array.
+    if (ARMOR_SLOTS.includes(key) || key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) return;
+    itemTexture.texture_data[key] = { textures };
+  };
+
   for (const javaPath of convertedItems) {
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
     if (bedrockPath && bedrockPath.startsWith('textures/items/')) {
@@ -193,25 +202,13 @@ export function generateItemTexture(
       const shortName = Object.hasOwn(BEDROCK_ITEM_KEY_ALIASES, rawShortName)
         ? BEDROCK_ITEM_KEY_ALIASES[rawShortName]
         : rawShortName;
-      if (!shortName || isUnsafeObjectKey(shortName)) continue;
-      // Potion keys use ordered vanilla arrays per effect; a single-string
-      // entry would erase effect indices. Omit them so Bedrock inherits the
-      // vanilla atlas entries pointing at the generated same-name PNGs.
-      if (shortName.startsWith('potion_bottle_') || shortName.startsWith('tipped_arrow')) continue;
-
-      itemTexture.texture_data[shortName] = {
-        textures: texturePath
-      };
+      addTexture(shortName, texturePath);
     }
   }
 
   if (extraEntries) {
     for (const [key, texturePath] of Object.entries(extraEntries)) {
-      if (!key || isUnsafeObjectKey(key)) continue;
-      if (key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) continue;
-      itemTexture.texture_data[key] = {
-        textures: texturePath
-      };
+      addTexture(key, texturePath);
     }
   }
 
