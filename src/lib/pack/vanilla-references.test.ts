@@ -144,3 +144,55 @@ for (const toBedrock of [true, false]) {
     expect(bad.report.details.find(d => d.filename === src + '.png')?.warning).toBe(true);
   });
 }
+
+for (const toBedrock of [true, false]) {
+  it('routes worn metal horse armor independently of icons and the legacy horse sheet ' + (toBedrock ? 'to Bedrock' : 'to Java'), async () => {
+    const inputs: Record<string, Uint8Array> = {};
+    const outputs: Record<string, Uint8Array> = {};
+    for (const material of ['iron', 'copper', 'gold', 'diamond', 'netherite']) {
+      const je = java + 'entity/equipment/horse_body/' + material;
+      const be = 'textures/entity/horse2/armor/horse_armor_' + material;
+      const [src, dst] = toBedrock ? [je, be] : [be, je];
+      const color = image(64);
+      inputs[src + '.png'] = outputs[dst + '.png'] = color;
+      inputs[src + (toBedrock ? '_n.png' : '_normal.png')] = color;
+      if (toBedrock) {
+        inputs['assets/minecraft/equipment/' + material + '.json'] = json({ layers: { horse_body: [{ texture: 'minecraft:' + material }] } });
+      } else {
+        inputs[be.replace('/horse2/', '/horse/') + '.png'] = image(64, 2);
+      }
+      const icon = java + 'item/' + (material === 'gold' ? 'golden' : material) + '_horse_armor.png';
+      const inventory = 'textures/items/' + material + '_horse_armor.png';
+      inputs[toBedrock ? icon : inventory] = outputs[toBedrock ? inventory : icon] = image(64);
+    }
+    for (const files of [inputs, Object.fromEntries(Object.entries(inputs).reverse())]) {
+      const { out, report } = await run(toBedrock, files);
+      for (const [path, color] of Object.entries(outputs)) {
+        expect(out[path], path).toEqual(color);
+        if (path.includes('/entity/')) {
+          expect(out[path.slice(0, -4) + (toBedrock ? '_normal.png' : '_n.png')]).toBeDefined();
+          expect(report.details.filter(d => d.status === 'converted' && d.outputPath === path)).toHaveLength(1);
+        }
+      }
+    }
+    const off = await run(toBedrock, inputs, false);
+    for (const path of Object.keys(outputs)) {
+      if (path.includes('/entity/')) expect(off.out[path]).toBeUndefined();
+      else expect(off.out[path]).toEqual(outputs[path]);
+    }
+  });
+}
+
+it('keeps the previous route for custom horse geometry and equipment', async () => {
+  const je = java + 'entity/equipment/horse_body/iron.png';
+  const be = 'textures/entity/horse2/armor/horse_armor_iron.png';
+  const custom = await run(true, {
+    [je]: image(64),
+    'assets/minecraft/equipment/iron.json': json({ layers: { horse_body: [{ texture: 'custom:armor' }] } }),
+  });
+  expect(custom.out[be]).toBeUndefined();
+  expect(custom.report.details.find(d => d.filename === je)?.warning).toBe(true);
+  const geo = await run(false, { [be]: image(64), 'models/entity/alt.geo.json': json({ 'geometry.horse.v3': {} }) });
+  expect(geo.out[je]).toBeUndefined();
+  expect(geo.report.details.find(d => d.filename === be)?.warning).toBe(true);
+});
