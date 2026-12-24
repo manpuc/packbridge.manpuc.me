@@ -1,11 +1,68 @@
+import { strFromU8 } from 'fflate';
+import { parseJsonc } from '../metadata';
+import { isSafePath } from '../security';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './image';
+import { ARMOR_SLOTS } from './items';
+import { resolveJavaTextureVar } from './models';
 import type { TextureConversion } from './vanilla-entity-textures';
 
 const javaTextures = 'assets/minecraft/textures/';
 const bedrockItems = 'textures/items/';
 const bedrockArmor = 'textures/models/armor/';
-const leatherItems = /^leather_(helmet|chestplate|leggings|boots|horse_armor)$/;
-export const JAVA_LEATHER_ICON = /^assets\/minecraft\/textures\/item\/leather_(?:helmet|chestplate|leggings|boots)(?:_overlay)?\.png$/;
+const leatherItems = new Set([...ARMOR_SLOTS, 'horse_armor'].map(slot => 'leather_' + slot));
+
+export function isJavaLeatherIcon(path: string): boolean {
+  const match = /^assets\/minecraft\/textures\/item\/leather_([a-z]+)(?:_overlay)?\.png$/.exec(path);
+  return !!match && ARMOR_SLOTS.includes(match[1]);
+}
+
+function readIconJson(bytes: Uint8Array) {
+  // Match the pack metadata budget even when 3D model conversion is disabled.
+  if (bytes.length > 2 * 1024 * 1024) return;
+  try {
+    return parseJsonc(strFromU8(bytes)) as Record<string, any> | null;
+  } catch {
+    return;
+  }
+}
+
+// Retain explicitly bound layers before earlier ZIP entries are released.
+export function getJavaLeatherOverlays(read: (path: string) => Uint8Array | undefined) {
+  const overrides = new Map<string, Uint8Array | undefined>();
+  const parent = read('assets/minecraft/models/item/generated.json');
+  if (parent) {
+    const generated = readIconJson(parent);
+    if (generated?.parent !== 'builtin/generated' || generated.textures || generated.elements) return overrides;
+  }
+  for (const slot of ARMOR_SLOTS) {
+    const icon = 'item/leather_' + slot;
+    const bytes = read('assets/minecraft/models/' + icon + '.json');
+    if (!bytes || !read(javaTextures + icon + '.png')) continue;
+    const item = read('assets/minecraft/items/leather_' + slot + '.json');
+    if (item) {
+      const model = readIconJson(item)?.model;
+      const plain = model?.type === 'minecraft:select' && model.property === 'minecraft:trim_material'
+        ? model.fallback : model;
+      if (plain?.type !== 'minecraft:model' || plain.model !== 'minecraft:' + icon ||
+          !Array.isArray(plain.tints) || plain.tints.length !== 1 || plain.tints[0]?.type !== 'minecraft:dye') continue;
+    }
+    const model = readIconJson(bytes);
+    const layers = model?.textures;
+    if ((model?.parent !== 'minecraft:item/generated' && model?.parent !== 'item/generated') ||
+        model.elements || typeof layers?.layer0 !== 'string' || layers.layer2 !== undefined ||
+        resolveJavaTextureVar(layers.layer0, layers).replace(/^minecraft:/, '') !== icon) continue;
+    const sibling = javaTextures + icon + '_overlay.png';
+    if (layers.layer1 === undefined) {
+      overrides.set(sibling, undefined);
+    } else if (typeof layers.layer1 === 'string') {
+      const ref = resolveJavaTextureVar(layers.layer1, layers).replace(/^minecraft:/, '');
+      if (!/^item\/[a-z0-9_./-]+$/.test(ref) || !isSafePath(ref) || ref === icon + '_overlay') continue;
+      const overlay = read(javaTextures + ref + '.png');
+      if (overlay) overrides.set(sibling, overlay);
+    }
+  }
+  return overrides;
+}
 
 interface LeatherTexture {
   javaStem: string;
@@ -20,7 +77,7 @@ function leatherTexture(path: string, toBedrock: boolean): LeatherTexture | unde
   if (stem === path) return;
   const baseStem = toBedrock ? stem.replace(/_overlay$/, '') : stem;
   const item = baseStem.slice((toBedrock ? javaTextures + 'item/' : bedrockItems).length);
-  if (baseStem === (toBedrock ? javaTextures + 'item/' : bedrockItems) + item && leatherItems.test(item)) {
+  if (baseStem === (toBedrock ? javaTextures + 'item/' : bedrockItems) + item && leatherItems.has(item)) {
     return { javaStem: javaTextures + 'item/' + item, bedrockStem: bedrockItems + item, width: 16, height: 16, fixedColorAlpha: 3 };
   }
   for (const [i, slot] of ['humanoid', 'humanoid_leggings'].entries()) {
@@ -65,7 +122,7 @@ function mergeLeatherLayers(
   }
 
   const combined = base.rgba.slice();
-  const icon = JAVA_LEATHER_ICON.test(path);
+  const icon = isJavaLeatherIcon(path);
   let fixedPixels = false;
   let partial = false;
   for (let i = 0; i < combined.length; i += 4) {

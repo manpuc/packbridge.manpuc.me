@@ -167,6 +167,8 @@ export function sliceDialAtlas(
   return { frames, stripPng, iconPng: frames[iconIdx] };
 }
 
+export const ARMOR_SLOTS: readonly string[] = ['helmet', 'chestplate', 'leggings', 'boots'];
+
 const BEDROCK_ITEM_KEY_ALIASES: Record<string, string> = {
   music_disc_flurry: 'record_flurry',
 };
@@ -188,8 +190,7 @@ export function generateItemTexture(
   const addTexture = (key: string, textures: string) => {
     if (!key || isUnsafeObjectKey(key)) return;
     // A single path would replace Bedrock's ordered material or effect array.
-    if (/^(helmet|chestplate|leggings|boots)$/.test(key) ||
-        key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) return;
+    if (ARMOR_SLOTS.includes(key) || key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) return;
     itemTexture.texture_data[key] = { textures };
   };
 

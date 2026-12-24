@@ -76,7 +76,7 @@ import {
   LEGACY_BEDROCK_SADDLE_WARNING,
   UNSUPPORTED_JAVA_SADDLE_WARNING,
 } from './processors/vanilla-entity-textures';
-import { convertLeatherTexture, JAVA_LEATHER_ICON } from './processors/leather-textures';
+import { convertLeatherTexture, getJavaLeatherOverlays, isJavaLeatherIcon } from './processors/leather-textures';
 import { createFoxTextureConverter, hasBedrockFoxModel, isFoxTexturePath } from './processors/fox-textures';
 import {
   BEDROCK_DROWNED_TGA,
@@ -566,6 +566,8 @@ export async function convertBuffer(
   const convertFox = createFoxTextureConverter(foxPairs, toBedrock, vanillaPair, path =>
     foxModelOverride || !!modelBindings?.textures.has(path.toLowerCase().replace(/\.(?:png|tga)$/, '')));
   const mergedVanillaTextures = new Map<string, string>();
+  const leatherOverlays = toBedrock && (vanillaPair || referencePair)
+    ? getJavaLeatherOverlays(path => sourceFiles[packRoot + path]) : undefined;
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
   let pendingDrownedOuter: { path: string; bytes: Uint8Array } | undefined;
   const drownedModelOverride = vanillaPair && options.enableModelConversion && (toBedrock
@@ -1160,8 +1162,12 @@ export async function convertBuffer(
       let vanillaTextureWarning = fontAsset ? 'Font asset copied without glyph or layout conversion (Beta)' : undefined;
       // The four indexed armor icons also use the same dye mask in Bedrock 1.26.60.
       const convertLeather = vanillaPair || isBedrock26LeatherToJava264 ||
-        (referencePair && toBedrock && JAVA_LEATHER_ICON.test(relativePath));
+        (referencePair && toBedrock && isJavaLeatherIcon(relativePath));
       if (convertLeather || foxAsset || isBedrock26ZombieSheepToJava264) {
+        if (leatherOverlays?.has(relativePath)) {
+          recordTrackedSkip(path, 'Unused by the Java leather item model', 'UNSUPPORTED_TARGET');
+          continue;
+        }
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {
           report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
@@ -1179,8 +1185,11 @@ export async function convertBuffer(
           pendingDrownedOuter = { path, bytes: content };
           continue;
         }
-        const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
-          (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
+        const readPeer = (peer: string) => {
+          if (leatherOverlays?.has(peer)) return leatherOverlays.get(peer);
+          return sourceFiles[packRoot + peer] ??
+            (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
+        };
         const leather = convertLeather ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
         const drowned = vanillaPair && !foxAsset && options.enableModelConversion
           ? convertAdultDrownedTexture(

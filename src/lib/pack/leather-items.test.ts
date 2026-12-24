@@ -74,3 +74,57 @@ it('keeps fixed colors when the only translucent base texel is fully covered', a
   expect(partial.files[target + '.png']).toBeDefined();
   expect(partial.report.details.find(d => d.filename === path + '.png')?.warning).toBe(true);
 });
+
+const modelPath = 'assets/minecraft/models/item/leather_chestplate.json';
+const itemPath = 'assets/minecraft/items/leather_chestplate.json';
+const sprite = item + 'leather_chestplate';
+const output = 'textures/items/leather_chestplate';
+const model = (textures: Record<string, string>) => json({
+  parent: 'minecraft:item/generated', textures: { layer0: 'minecraft:item/leather_chestplate', ...textures },
+});
+
+it.each([false, true])('uses the generated icon model overlay and leaves shared textures available with models=%s', async enabled => {
+  const { files } = await convert({
+    [modelPath]: model({ layer1: '#trim', trim: 'minecraft:item/extra/details' }),
+    [itemPath]: json({ model: {
+      type: 'minecraft:select', property: 'minecraft:trim_material',
+      fallback: { type: 'minecraft:model', model: 'minecraft:item/leather_chestplate', tints: [{ type: 'minecraft:dye' }] },
+    } }),
+    [sprite + '.png']: base, [sprite + '_overlay.png']: base,
+    [item + 'extra/details.png']: layer(),
+  }, '1.26.70', enabled);
+  expect(decodeTgaToRgba(files[output + '.tga'])!.rgba.slice(0, 8))
+    .toEqual(new Uint8Array([255, 255, 255, 255, 91, 61, 31, 3]));
+  expect(files['textures/items/extra/details.png']).toEqual(layer());
+});
+
+it('ignores an unused overlay only for a verified single-layer leather icon', async () => {
+  const input = { [sprite + '.png']: base, [sprite + '_overlay.png']: layer(), [modelPath]: model({}) };
+  const icon = await convert(input);
+  expect(icon.files[output + '.png']).toEqual(base);
+  expect(icon.files[output + '.tga']).toBeUndefined();
+  expect(icon.report.details.find(d => d.filename === sprite + '_overlay.png')?.status).toBe('skipped');
+  const unsupported: Record<string, Uint8Array>[] = [
+    { [itemPath]: json({ model: { type: 'minecraft:model', model: 'minecraft:item/elsewhere' } }) },
+    { [modelPath]: model({ layer1: 'item/missing' }) },
+    { [modelPath]: model({ layer1: '#loop', loop: '#loop' }) },
+    { [modelPath]: model({ layer1: 'item/../elsewhere' }) },
+    { [modelPath]: strToU8('{') },
+    { 'assets/minecraft/models/item/generated.json': json({ parent: 'builtin/generated', textures: { layer1: 'item/leather_chestplate_overlay' } }) },
+  ];
+  for (const overrides of unsupported) {
+    const fallback = await convert({ ...input, ...overrides });
+    expect(fallback.files[output + '.tga']).toBeDefined();
+  }
+});
+
+it('bounds optional icon metadata before overriding the sibling texture', async () => {
+  const input = { [sprite + '.png']: base, [sprite + '_overlay.png']: layer() };
+  const limit = 2 * 1024 * 1024;
+  const bytes = new Uint8Array(limit + 1).fill(32);
+  bytes.set(model({}));
+  for (const size of [limit - 1, limit, limit + 1]) {
+    const { files } = await convert({ ...input, [modelPath]: bytes.subarray(0, size) });
+    expect(files[output + (size > limit ? '.tga' : '.png')]).toBeDefined();
+  }
+});
