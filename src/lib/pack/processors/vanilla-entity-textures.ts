@@ -1,10 +1,11 @@
-import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './image';
+import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_PIXELS } from './image';
 
 export interface TextureConversion {
   files: Array<{ path: string; bytes: Uint8Array }>;
   merged?: string[];
   warning?: string;
   preserve?: boolean;
+  zombieSourceHeight?: number;
 }
 
 const java = 'assets/minecraft/textures/entity/';
@@ -97,11 +98,14 @@ export function convertVanillaEntityTexture(
     if (!hasScale(image.width, image.height, zombieSize, inHeight)) {
       return unsupported('Zombie or husk texture does not match the verified vanilla atlas');
     }
-    const out = new Uint8Array(image.width * image.width * outHeight / zombieSize * 4);
+    const pixels = image.width * image.width * outHeight / zombieSize;
+    if (pixels > MAX_IMAGE_PIXELS) return unsupported('Converted zombie or husk atlas exceeds the image pixel limit');
+    const out = new Uint8Array(pixels * 4);
     out.set(image.rgba.subarray(0, out.length));
     const croppedArtwork = toBedrock && image.rgba.subarray(out.length).some((pixel, index) => index % 4 === 3 && pixel !== 0);
     return {
       files: [{ path: (toBedrock ? bedrock : java) + name + '.png', bytes: encodeRgbaToPngSync(image.width, out.length / (image.width * 4), out) }],
+      zombieSourceHeight: image.height,
       warning: croppedArtwork ? 'Artwork outside the vanilla zombie or husk UVs was omitted from the Bedrock atlas' : undefined,
     };
   }
