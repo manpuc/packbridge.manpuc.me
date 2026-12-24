@@ -573,6 +573,7 @@ export async function convertBuffer(
     [...activeFiles()].some(([rel]) => rel.toLowerCase() === BEDROCK_DROWNED_TGA);
 
   const supersededGuiTgas = new Set<string>();
+  const uiMaterialMaps = new Set<string>();
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   interface ClaimedPbrEntry {
     sharedColor?: boolean;
@@ -665,18 +666,32 @@ export async function convertBuffer(
         if (png && decodePngToRgbaSync(png.bytes)) supersededGuiTgas.add(lowerRel);
       }
       if (!/\.texture_set\.json(?:\.json)?$/i.test(lowerRel)) continue;
-      // UI sprites are sliced or renamed separately and have no LabPBR layer.
-      if (/^textures\/(?:ui|gui)\//.test(lowerRel)) {
-        if (options.enablePbrConversion) {
-          recordClassifiedSkip(entry.sourcePath, 'No LabPBR target for Bedrock UI materials', 'UNSUPPORTED_TARGET', true);
-        }
-        continue;
-      }
       const baseBedrockTexturePath = entry.relPath.replace(/\.texture_set\.json(?:\.json)?$/i, '.png');
       const groupKey = baseBedrockTexturePath.toLowerCase();
       const lastSlash = entry.relPath.lastIndexOf('/');
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
+      // UI sprites have no LabPBR target. A separately named map can still
+      // be a real diffuse or be consumed by a supported material later.
+      if (/^textures\/(?:ui|gui)\//.test(lowerRel)) {
+        if (options.enablePbrConversion) {
+          recordClassifiedSkip(entry.sourcePath, 'No LabPBR target for Bedrock UI materials', 'UNSUPPORTED_TARGET', true);
+        }
+        for (const ref of [parsedTs?.mer, parsedTs?.normal, parsedTs?.heightmap]) {
+          if (!ref || ref === parsedTs?.color) continue;
+          for (const hit of findAllBedrockTextureRefs(tsDir, ref)) {
+            const rel = hit.relPath.toLowerCase();
+            if (!isOwnedBedrockColorAlias(rel) || referenceFor?.(rel) ||
+                getBedrockToModernJavaGuiPath(rel, targetJavaVersion.packFormat) ||
+                getBedrockGuiSheetTarget(rel, targetJavaVersion.packFormat) ||
+                getBedrockContainerToModernJavaPaths(rel, targetJavaVersion.packFormat).length) continue;
+            const base = classifyBedrockPbrPath(rel)?.baseBedrockTexturePath;
+            if (base && (bedrockActiveFiles.has(base) || bedrockActiveFiles.has(base.slice(0, -4) + '.tga'))) continue;
+            uiMaterialMaps.add(rel);
+          }
+        }
+        continue;
+      }
       const group: PendingBedrockPbrGroup = pendingBedrockPbrGroups.get(groupKey) || { baseBedrockTexturePath };
       const isUnsupportedSaddleGroup = vanillaPair && options.enableModelConversion === true && isUnsupportedSaddlePath(baseBedrockTexturePath, false);
       const recordExtraUnsupported = (sourcePath: string) => {
@@ -1224,6 +1239,10 @@ export async function convertBuffer(
           if (options.enablePbrConversion) {
             continue;
           }
+        }
+        if (!pbrClaim && !colorClaim && uiMaterialMaps.has(lowerRel)) {
+          recordTrackedSkip(path, 'No LabPBR target for Bedrock UI materials', 'UNSUPPORTED_TARGET', true);
+          continue;
         }
         const pbrInfo = classifyBedrockPbrPath(relativePath);
         if (pbrInfo) {

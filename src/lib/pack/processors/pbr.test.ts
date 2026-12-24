@@ -509,3 +509,41 @@ it('does not emit a detached PBR layer for a Bedrock UI sprite', async () => {
   expect(out['assets/minecraft/textures/gui/heart_s.png']).toBeUndefined();
   expect(report.details.find(d => d.filename.endsWith('texture_set.json'))).toMatchObject({ status: 'skipped', warning: true });
 });
+
+it('skips only private auxiliary maps referenced by Bedrock UI materials', async () => {
+  const rock = 'textures/blocks/stone';
+  const heart = 'textures/ui/heart';
+  const privateMap = 'textures/blocks/custom_mask';
+  const sharedMap = 'textures/blocks/common';
+  const set = (fields: object) => strToU8(JSON.stringify({ 'minecraft:texture_set': fields }));
+  const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(215));
+  const entries = Object.entries({
+    [heart + '.png']: png,
+    [heart + '.texture_set.json']: set({
+      color: 'heart', metalness_emissive_roughness: privateMap, heightmap: sharedMap,
+    }),
+    'textures/ui/heart_half.texture_set.json': set({ color: 'heart_half', normal: rock }),
+    [privateMap + '.png']: png,
+    [privateMap + '.tga']: encodeRgbaToTgaSync(1, 1, new Uint8Array([80, 50, 30, 255])),
+    [sharedMap + '.png']: png,
+    [rock + '.png']: png,
+    [rock + '.texture_set.json']: set({ color: 'stone', heightmap: sharedMap }),
+  });
+  for (const enablePbrConversion of [true, false]) {
+    for (const input of [entries, [...entries].reverse()]) {
+      const { buffer, report } = await convertBuffer(toArrayBuffer(zipSync(Object.fromEntries(input))), 'ui.mcpack', {
+        ...baseOptions, direction: 'bedrock-to-java', enablePbrConversion,
+      });
+      const out = unzipSync(buffer);
+      const java = 'assets/minecraft/textures/';
+      expect(out[java + 'block/custom_mask.png']).toBeUndefined();
+      expect(out[java + 'block/stone.png']).toEqual(png);
+      expect(out[java + 'gui/sprites/hud/heart/full.png']).toBeDefined();
+      expect(Boolean(out[java + 'block/stone_n.png'])).toBe(enablePbrConversion);
+      expect(report.details.filter(d => d.filename.startsWith(privateMap)).map(d => [d.status, d.warning]))
+        .toEqual([['skipped', true], ['skipped', true]]);
+      expect(report.details.filter(d => d.filename === sharedMap + '.png')).toHaveLength(1);
+      expect(report.details.filter(d => d.filename === rock + '.png' && d.status === 'skipped')).toHaveLength(0);
+    }
+  }
+});
