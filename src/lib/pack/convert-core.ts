@@ -3353,6 +3353,17 @@ export async function convertBuffer(
   }
 
   // 3D Custom Model & Entity Geometry Conversion Phase (Deferred for cross-file parent/.jpm/:parent inheritance)
+  const writeModel = (filename: string, outputPath: string, content: string, warning?: string) => {
+    if (targetFiles[outputPath]) demoteReplacedDetail(outputPath, filename);
+    else report.convertedCount++;
+    targetFiles[outputPath] = [strToU8(content), { level: getFileCompressionLevel(outputPath) }];
+    const detail: ConversionResult = {
+      filename, status: 'converted', outputPath,
+      ...(warning ? { warning: true, reason: warning } : {}),
+    };
+    report.details.push(detail);
+    targetFileDetails.set(outputPath, detail);
+  };
   if (direction === 'bedrock-to-java' && options.enableModelConversion && pendingBedrockModels.length > 0) {
     const externalGeometries = new Map<string, ExtractedBedrockGeometry>();
     const parsedByEntry = pendingBedrockModels.map((entry) => {
@@ -3377,25 +3388,24 @@ export async function convertBuffer(
           report.details.push({ filename: entry.sourcePath, status: 'skipped', reason: 'Unsupported or empty Bedrock geometry' });
           continue;
         }
-        let wroteAny = false;
+        let hasValidTarget = false;
         for (const out of outputs) {
           if (!isSafePath(out.outputPath) || !isValidJavaAssetPath(out.outputPath)) continue;
+          hasValidTarget = true;
           const rank = out.versionRank ?? 0;
           const prevRank = writtenModelRanks.get(out.outputPath);
-          if (prevRank !== undefined && rank < prevRank) continue;
+          if (prevRank !== undefined && rank < prevRank) {
+            report.skippedCount++;
+            report.details.push({
+              filename: entry.sourcePath, status: 'skipped', warning: true,
+              reason: `Output path collision with ${targetFileDetails.get(out.outputPath)?.filename} (kept)`,
+            });
+            continue;
+          }
           writtenModelRanks.set(out.outputPath, rank);
-          const alreadyWritten = Boolean(targetFiles[out.outputPath]);
-          targetFiles[out.outputPath] = [strToU8(out.content), { level: getFileCompressionLevel(out.outputPath) }];
-          if (!alreadyWritten) report.convertedCount++;
-          report.details.push({
-            filename: entry.sourcePath,
-            status: 'converted',
-            outputPath: out.outputPath,
-            ...(out.warning ? { warning: true, reason: out.warning } : {}),
-          });
-          wroteAny = true;
+          writeModel(entry.sourcePath, out.outputPath, out.content, out.warning);
         }
-        if (!wroteAny) {
+        if (!hasValidTarget) {
           report.skippedCount++;
           report.details.push({ filename: entry.sourcePath, status: 'skipped', reason: 'Invalid or unsafe target model path' });
         }
@@ -3408,7 +3418,7 @@ export async function convertBuffer(
   } else if (direction === 'java-to-bedrock' && options.enableModelConversion && pendingJavaModels.length > 0) {
     const javaModelIndex = new Map<string, string>();
     const javaJpmIndex = new Map<string, { sourcePath: string; rawText: string }>();
-    const consumedJpms = new Map<string, string>();
+    const partsByOutput = new Map<string, string[]>();
 
     for (const entry of pendingJavaModels) {
       const lowerRel = entry.relativePath.toLowerCase();
@@ -3474,18 +3484,8 @@ export async function convertBuffer(
         });
 
         if (res && isSafePath(outGeoPath)) {
-          for (const jpmKey of entryConsumedJpms) {
-            consumedJpms.set(jpmKey, outGeoPath);
-          }
-          const alreadyWritten = Boolean(targetFiles[outGeoPath]);
-          targetFiles[outGeoPath] = [strToU8(res.content), { level: getFileCompressionLevel(outGeoPath) }];
-          if (!alreadyWritten) report.convertedCount++;
-          report.details.push({
-            filename: entry.sourcePath,
-            status: 'converted',
-            outputPath: outGeoPath,
-            ...(res.warning ? { warning: true, reason: res.warning } : {}),
-          });
+          writeModel(entry.sourcePath, outGeoPath, res.content, res.warning);
+          partsByOutput.set(outGeoPath, entryConsumedJpms);
         } else {
           report.skippedCount++;
           report.details.push({ filename: entry.sourcePath, status: 'skipped', reason: 'Model has no custom elements/cubes to convert' });
@@ -3497,6 +3497,10 @@ export async function convertBuffer(
       }
     }
 
+    const consumedJpms = new Map<string, string>();
+    for (const [output, parts] of partsByOutput) {
+      for (const part of parts) consumedJpms.set(part, output);
+    }
     for (const [jpmKey, jpmEntry] of javaJpmIndex.entries()) {
       const consumerOut = consumedJpms.get(jpmKey);
       if (consumerOut) {
