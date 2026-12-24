@@ -468,3 +468,40 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
     expect(Array.from(decodePngToRgbaSync(rgbPng)!.rgba)).toEqual([0, 0, 0, 255]);
   });
 });
+
+it('preserves independently used colors claimed by Bedrock PBR, even with PBR disabled', async () => {
+  const stone = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(41));
+  const dirt = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(90));
+  const files = {
+    'textures/blocks/stone.png': stone,
+    'textures/blocks/dirt.png': dirt,
+    'textures/blocks/stone.texture_set.json': strToU8(JSON.stringify({
+      'minecraft:texture_set': { color: 'stone', heightmap: 'stone', metalness_emissive_roughness: 'dirt' },
+    })),
+  };
+  for (const enablePbrConversion of [false, true]) {
+    const result = await convertBuffer(toArrayBuffer(zipSync(files)), 'test.mcpack', {
+      ...baseOptions, direction: 'bedrock-to-java', enablePbrConversion,
+    });
+    const out = unzipSync(result.buffer);
+    const block = 'assets/minecraft/textures/block/';
+    expect(out[block + 'stone.png']).toEqual(stone);
+    expect(out[block + 'dirt.png']).toEqual(dirt);
+    expect(Boolean(out[block + 'stone_n.png'])).toBe(enablePbrConversion);
+    expect(Boolean(out[block + 'stone_s.png'])).toBe(enablePbrConversion);
+    expect(result.report.details.filter(d => d.filename.endsWith('.png') && d.status === 'skipped')).toEqual([]);
+  }
+});
+
+it('does not emit a detached PBR layer for a Bedrock UI sprite', async () => {
+  const { report, buffer } = await convertBuffer(toArrayBuffer(zipSync({
+    'textures/ui/heart.png': make1x1Png(220, 10, 40, 255),
+    'textures/ui/heart.texture_set.json': strToU8(JSON.stringify({
+      'minecraft:texture_set': { color: 'heart', metalness_emissive_roughness: [0, 0, 254] },
+    })),
+  })), 'ui.mcpack', { ...baseOptions, direction: 'bedrock-to-java', enableGuiConversion: false });
+  const out = unzipSync(buffer);
+  expect(out['assets/minecraft/textures/gui/sprites/hud/heart/full.png']).toBeDefined();
+  expect(out['assets/minecraft/textures/gui/heart_s.png']).toBeUndefined();
+  expect(report.details.find(d => d.filename.endsWith('texture_set.json'))).toMatchObject({ status: 'skipped', warning: true });
+});

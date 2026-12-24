@@ -80,3 +80,27 @@ it('preserves font files in same-edition packs regardless of the cross-edition o
     expect(off.files[font]).toEqual(on.files[font]);
   }
 });
+
+it('keeps a custom bitmap and its PBR when a Java model shares the font provider texture', async () => {
+  const { buffer } = await convertBuffer(zipSync({
+    'pack.mcmeta': json({ pack: { pack_format: 104, description: 'shared' } }),
+    'assets/minecraft/font/shared.json': json({ providers: [{ type: 'bitmap', file: 'minecraft:extra/mixed.png' }] }),
+    'assets/minecraft/models/block/test.json': json({ textures: { all: 'minecraft:extra/mixed' } }),
+    [java + 'extra/mixed.png']: png,
+    [java + 'extra/mixed_n.png']: png,
+  }).slice().buffer, 'shared.zip', {
+    direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enablePbrConversion: true,
+  });
+  const files = unzipSync(buffer);
+  expect(files['textures/extra/mixed.png']).toEqual(png);
+  expect(files['textures/extra/mixed_normal.png']).toBeDefined();
+});
+
+it('labels unverified font sheets and unsupported font definitions when enabled', async () => {
+  const je = (await run('java-to-bedrock', true)).report;
+  const be = (await run('bedrock-to-java', true)).report;
+  expect(je.details.find(d => d.filename === java + 'font/ascii.png')).toMatchObject({ status: 'converted', warning: true });
+  expect(je.details.find(d => d.filename.endsWith('font/default.json'))).toMatchObject({ status: 'skipped', warning: true });
+  expect(be.details.find(d => d.filename === 'texts/ja_JP/font/glyph_05.png')).toMatchObject({ status: 'skipped', warning: true });
+});

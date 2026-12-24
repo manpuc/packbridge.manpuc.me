@@ -6,11 +6,11 @@ const bedrockFont = /^(?:textures\/|texts\/[^/]+\/)?font\//i;
 
 // A bitmap provider can put its sheet outside textures/font. Collect the exact
 // names before releasing ZIP entries. Ordinary game textures may be shared.
-export function createFontAssetFilter(toBedrock: boolean, entries: Iterable<[string, Uint8Array]>) {
+export function createFontAssetFilter(toBedrock: boolean, entries: () => Iterable<[string, Uint8Array]>) {
   if (!toBedrock) return (path: string) => bedrockFont.test(path);
 
   const sheets = new Set<string>();
-  for (const [path, bytes] of entries) {
+  for (const [path, bytes] of entries()) {
     if (!/^assets\/[^/]+\/font\/.+\.json$/i.test(path)) continue;
     try {
       const font = parseJsonc(strFromU8(bytes)) as { providers?: { type?: string; file?: string }[] };
@@ -24,6 +24,23 @@ export function createFontAssetFilter(toBedrock: boolean, entries: Iterable<[str
       }
     } catch {
       // A malformed provider cannot establish ownership of other files.
+    }
+  }
+  // A bitmap shared with a model is also a regular texture.
+  if (sheets.size) {
+    for (const [path, bytes] of entries()) {
+      if (!/^assets\/[^/]+\/models\/.+\.json$/i.test(path)) continue;
+      try {
+        const model = parseJsonc(strFromU8(bytes)) as { textures?: Record<string, unknown> };
+        for (const value of Object.values(model?.textures ?? {})) {
+          if (typeof value !== 'string' || value.startsWith('#')) continue;
+          const [ns, name] = value.includes(':') ? value.split(':') : ['minecraft', value];
+          sheets.delete(('assets/' + ns + '/textures/' + name).toLowerCase());
+        }
+        if (!sheets.size) break;
+      } catch {
+        // Malformed models provide no texture bindings.
+      }
     }
   }
   return (path: string) => {

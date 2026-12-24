@@ -522,9 +522,7 @@ export async function convertBuffer(
     ? createModelAssetFilter(direction, activeFiles())
     : undefined;
   const toBedrock = direction === 'java-to-bedrock';
-  const skipFontAsset = crossEdition && options.enableFontConversion !== true
-    ? createFontAssetFilter(toBedrock, activeFiles())
-    : undefined;
+  const isFontAsset = crossEdition ? createFontAssetFilter(toBedrock, activeFiles) : undefined;
   const knownJavaSourceFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ??
     JAVA_VERSIONS.find(version => version.id === options.javaVersionId)?.packFormat;
   const knownBedrockSourceVersion = sourceBedrockVersion?.minEngineVersion ?? detectedSourceBedrockMinEngine ??
@@ -572,6 +570,7 @@ export async function convertBuffer(
 
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   interface ClaimedPbrEntry {
+    sharedColor?: boolean;
     unsupportedReason?: string;
     unsupportedEvidence?: ZeroConversionEvidence;
     unsupportedWarning?: boolean;
@@ -609,7 +608,7 @@ export async function convertBuffer(
         continue;
       }
       const lowerRel = rel.toLowerCase();
-      if (skipFontAsset?.(rel)) continue;
+      if (options.enableFontConversion !== true && isFontAsset?.(rel)) continue;
       bedrockReadableFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
       if (skipModelAsset?.(rel) || isFoxTexturePath(rel, false) || INVALID_BE_SHIELD.test(rel)) continue;
       bedrockActiveFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
@@ -656,6 +655,13 @@ export async function convertBuffer(
 
     for (const [lowerRel, entry] of bedrockActiveFiles.entries()) {
       if (!/\.texture_set\.json(?:\.json)?$/i.test(lowerRel)) continue;
+      // UI sprites are sliced or renamed separately and have no LabPBR layer.
+      if (/^textures\/(?:ui|gui)\//.test(lowerRel)) {
+        if (options.enablePbrConversion) {
+          recordClassifiedSkip(entry.sourcePath, 'No LabPBR target for Bedrock UI materials', 'UNSUPPORTED_TARGET', true);
+        }
+        continue;
+      }
       const baseBedrockTexturePath = entry.relPath.replace(/\.texture_set\.json(?:\.json)?$/i, '.png');
       const groupKey = baseBedrockTexturePath.toLowerCase();
       const lastSlash = entry.relPath.lastIndexOf('/');
@@ -773,6 +779,10 @@ export async function convertBuffer(
       if (options.enablePbrConversion) {
         pendingBedrockPbrGroups.set(groupKey, group);
       }
+    }
+    // A PBR reference may read a diffuse image without owning its direct output.
+    for (const [rel, claim] of claimedBedrockPbrFiles) {
+      claim.sharedColor = !classifyBedrockPbrPath(rel) && (!isOwnedBedrockColorAlias(rel) || !!referenceFor?.(rel));
     }
   }
   const javaOutputPngDims = new Map<string, { width: number; height: number }>();
@@ -1028,7 +1038,8 @@ export async function convertBuffer(
       }
     }
 
-    if (skipFontAsset?.(relativePath)) {
+    const fontAsset = isFontAsset?.(relativePath);
+    if (fontAsset && options.enableFontConversion !== true) {
       recordClassifiedSkip(path, 'Font conversion is disabled (Beta)', 'UNSUPPORTED_TARGET', true);
       continue;
     }
@@ -1066,7 +1077,7 @@ export async function convertBuffer(
     }
 
     try {
-      let vanillaTextureWarning: string | undefined;
+      let vanillaTextureWarning = fontAsset ? 'Font asset copied without glyph or layout conversion (Beta)' : undefined;
       if (vanillaPair || foxAsset || isBedrock26ZombieSheepToJava264 || isBedrock26LeatherToJava264) {
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {
@@ -1164,7 +1175,7 @@ export async function convertBuffer(
       if (direction === 'bedrock-to-java') {
         const lowerRel = relativePath.toLowerCase();
         const pbrClaim = claimedBedrockPbrFiles.get(lowerRel);
-        if (pbrClaim) {
+        if (pbrClaim && !pbrClaim.sharedColor) {
           if (!options.enablePbrConversion) {
             if (pbrClaim.unsupportedReason) {
               recordTrackedSkip(path, pbrClaim.unsupportedReason, pbrClaim.unsupportedEvidence, pbrClaim.unsupportedWarning);
@@ -2426,7 +2437,8 @@ export async function convertBuffer(
           ...(isWarning ? { warning: true } : {}),
           ...(note ? { reason: note } : {})
         };
-        report.details.push(detail);
+        if (claimedBedrockPbrFiles.get(relativePath.toLowerCase())?.sharedColor) recordTrackedConverted(detail);
+        else report.details.push(detail);
         targetFileDetails.set(targetPath, detail);
       } else {
         // Special metadata and icon handling (deferred to Finalization so metadata/icon-only packs don't bypass zero-converted guard)
@@ -2461,6 +2473,8 @@ export async function convertBuffer(
           } else {
             pendingPackIcon = { path, iconName, content, isRoot };
           }
+        } else if (fontAsset) {
+          recordClassifiedSkip(path, 'No compatible cross-edition font mapping (Beta)', 'UNSUPPORTED_TARGET', true);
         } else {
           let reason = 'Unsupported or unmapped file';
           if (relativePath.includes('blockstates/') || relativePath.includes('models/')) {
