@@ -8,6 +8,10 @@ function register(since: number, before: string, after: string) {
   aliases.set(after, entry);
 }
 
+for (const material of ['chainmail', 'diamond', 'gold', 'iron', 'netherite']) {
+  register(42, 'models/armor/' + material + '_layer_1', 'entity/equipment/humanoid/' + material);
+  register(42, 'models/armor/' + material + '_layer_2', 'entity/equipment/humanoid_leggings/' + material);
+}
 register(46, 'item/broken_elytra', 'item/elytra_broken');
 for (const shield of ['shield_base', 'shield_base_nopattern']) {
   register(84, 'entity/' + shield, 'entity/shield/' + shield);
