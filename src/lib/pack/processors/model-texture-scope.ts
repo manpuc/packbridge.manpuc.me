@@ -9,7 +9,7 @@ import type { ConversionDirection } from '../types';
 // Keep block renderers (conduit, chest, bell, signs, etc.) out of this list.
 const mobFamilies = new Set((
   'allay armadillo armor_stand armorstand axolotl bat bear bee blaze breeze camel camel_husk cat chicken ' +
-  'copper_golem cow creaking creeper dolphin dragon enderdragon enderman endermite fish fox frog frostbite ' +
+  'copper_golem cow creaking creeper dolphin dragon elytra enderdragon enderman endermite fish fox frog frostbite ' +
   'ghast glow_squid goat guardian happy_ghast harness hoglin horse horse2 illager iron_golem llama nautilus ' +
   'npc panda parched parrot phantom pig piglin player polarbear polar_bear rabbit sheep shulker silverfish ' +
   'skeleton slime sniffer snow_golem spider squid strider sulfur_cube tadpole turtle vex villager villager2 ' +
@@ -27,7 +27,7 @@ function isVanillaModelTexture(path: string): boolean {
   if (/^(?:textures\/models\/armor|assets\/minecraft\/textures\/models\/armor)\//.test(path)) return true;
   const relative = path.replace(/^(?:assets\/minecraft\/)?textures\/entity\//, '');
   if (relative === path) return false;
-  if (/^equipment\/(?:humanoid(?:_leggings|_baby)?|horse_body|wolf_body|llama_body|happy_ghast_body|[a-z_]+_saddle)\//.test(relative)) return true;
+  if (/^equipment\/(?:humanoid(?:_leggings|_baby)?|wings|horse_body|wolf_body|llama_body|nautilus_body|happy_ghast_body|[a-z_]+_saddle)\//.test(relative)) return true;
   const family = textureStem(relative).split('/')[0];
   return mobFamilies.has(family) || bedrockMobFiles.has(family);
 }

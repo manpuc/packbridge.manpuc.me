@@ -1005,7 +1005,7 @@ export async function convertBuffer(
     // maps. The file index remains available after earlier bytes are released.
     if (javaSourcePaths) {
       const primary = javaTextureForFormat(relativePath, sourcePackFormat);
-      if (primary !== relativePath) {
+      if (primary !== relativePath && !skipModelAsset?.(relativePath)) {
         const color = primary.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
         if (javaSourcePaths.has(packRoot + color) || javaSourcePaths.has(packRoot + primary)) {
           recordTrackedSkip(path, 'Primary Java texture for this version is already present', 'UNSUPPORTED_TARGET', true);
