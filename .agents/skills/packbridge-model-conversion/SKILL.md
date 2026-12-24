@@ -1,0 +1,25 @@
+---
+name: packbridge-model-conversion
+description: >-
+  Audit, fix, or review PackBridge Java ↔ Bedrock mob models and entity textures.
+  Use for モブの表示崩れ, バニラのまま, UV, age/variant and overlay selection,
+  armor or saddle sheets, legacy path collisions, PBR companions and model Beta gating.
+---
+
+# PackBridge model conversion
+
+1. **範囲を固定する。** 作業ツリーの SHA、両版、変換方向、自動判定か明示選択か、モデルと PBR の設定、サブパック、成体・子・装備・発生条件を記録する。実機報告、入出力の観測、仮説を区別する。
+2. **参照を追う。** [検査表と固定資料](references/verification.md) を使う。旧画像と現行画像、同じモデルを使う別名を一覧にする。先に `rg -n '<identifier>|<texture>' src/lib/pack` で生成表、フォールバック、専用処理、呼び出し元を調べる。
+3. **再現して分類する。** `convertBuffer` に合成 ZIP を渡す。未出力、誤参照、旧画像の勝利、面のずれ、合成・分割、材質・透過、カスタムモデルを切り分ける。同じ構造の他のモブも監査する。画像の寸法一致、変換成功数、往復一致だけで UV を合格にしない。
+4. **依頼された範囲だけ直す。** 監査依頼なら所見で止める。修正時は失敗テストを先に置き、版と役割を限定して既存のヘルパーを使う。モデル BETA は明示 ON のみ。未確定の UV、混合アルファ、独自モデルに一律の拡縮・切り抜き・色推測を適用しない。公開物に原画像、JAR、クラス、公式モデルの複製を入れない。
+5. **判定を残す。** 下のコマンドと検査表の実 Worker を通す。変更時は Ponytail Full と Review、監査時は Audit、公開判定は RELEASE-WORKFLOW が使える場合に併用する。証拠、未確認、残るリスクを分ける。公開やマージは別の明示承認が必要。
+
+リポジトリ直下で実行する。固定版の入力がないときは監査を未実施と記録し、合成テストは実行する。
+
+```sh
+pnpm exec vitest run src/lib/pack/model-bindings.test.ts src/lib/pack/model-texture-scope.test.ts
+pnpm test
+pnpm exec astro check
+pnpm build
+git diff --check
+```
