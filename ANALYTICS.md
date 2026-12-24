@@ -32,7 +32,7 @@ The following fields are strictly forbidden from being collected or ingested:
 ## 3. Event Schema & Data Dictionary
 
 ### Event 1: `file_selected`
-Triggered immediately after a valid pack (`.zip` or `.mcpack`) is loaded into the converter interface.
+Triggered when a selected or dropped file passes the `.zip` or `.mcpack` extension check. Archive validation can still trigger `file_rejected` for the same file.
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
@@ -43,12 +43,12 @@ Triggered immediately after a valid pack (`.zip` or `.mcpack`) is loaded into th
 ---
 
 ### Event 2: `file_abandoned`
-Triggered when a user loads a pack but leaves without initiating conversion.
+Triggered only when the user resets a selected file while conversion is idle and no report is displayed. Closing or leaving the page sends no abandonment event.
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
-| `reason` | `"manual_reset"` \| `"page_unload"` | Whether the user explicitly clicked "Reset" or closed/navigated away from the tab. |
-| `has_warning` | `boolean` | `true` if a compatibility or edition warning was visible when abandoned (indicates user confusion or unsupported pack). |
+| `reason` | `"manual_reset"` | The user explicitly reset the selection. |
+| `has_warning` | `boolean` | Whether the converter had a warning at the time of reset. |
 
 ---
 
@@ -73,7 +73,7 @@ Triggered when the user clicks the "Convert" button.
 ---
 
 ### Event 4: `conversion_success`
-Triggered when the Web Worker completes conversion without critical failure. Note that worker startup retry recovery is tracked separately via Event 11 (`worker_retry_recovered`) so worker recovery and conversion success are never conflated.
+Triggered when the Web Worker completes conversion without critical failure. Note that worker startup retry recovery is tracked separately via Event 10 (`worker_retry_recovered`) so worker recovery and conversion success are never conflated.
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
@@ -139,17 +139,7 @@ Triggered when the user clicks a bug reporting link.
 
 ---
 
-### Event 8: `upload_interact`
-Triggered once per page view on the first user action indicating intent to upload a pack (opening the file picker or dragging files over the window).
-
-| Property | Type / Enum | Definition & AI Interpretation |
-| :--- | :--- | :--- |
-| `action` | `"picker_open"` \| `"drag_enter"` | `"picker_open"` = clicked dropzone to open file dialog; `"drag_enter"` = started dragging files over the browser window. |
-| `ui_lang` | String (e.g., `"ja"`, `"en"`) | Active UI language at interaction time. |
-
----
-
-### Event 9: `file_rejected`
+### Event 8: `file_rejected`
 Triggered whenever a presented file is rejected before or during initial archive validation.
 
 | Property | Type / Enum | Definition & AI Interpretation |
@@ -162,7 +152,7 @@ Triggered whenever a presented file is rejected before or during initial archive
 
 ---
 
-### Event 10: `open_external_browser`
+### Event 9: `open_external_browser`
 Triggered when a user clicks the "Open in external browser" button on the in-app browser notice sheet (e.g. within LINE).
 
 | Property | Type / Enum | Definition & AI Interpretation |
@@ -172,8 +162,8 @@ Triggered when a user clicks the "Open in external browser" button on the in-app
 
 ---
 
-### Event 11: `worker_retry_recovered`
-Triggered immediately when the single automatic startup retry worker (attempt `2`) emits `ready`. Tracked independently from `conversion_success` and `conversion_failed` so worker startup recovery is counted even if the subsequent conversion later fails or yields `ZERO_CONVERTED`. Use Event 12 (`worker_retry_started`) as the denominator for the retry recovery rate (`worker_retry_recovered / worker_retry_started`).
+### Event 10: `worker_retry_recovered`
+Triggered immediately when the single automatic startup retry worker (attempt `2`) emits `ready`. Tracked independently from `conversion_success` and `conversion_failed` so worker startup recovery is counted even if the subsequent conversion later fails or yields `ZERO_CONVERTED`. Use Event 11 (`worker_retry_started`) as the denominator for the retry recovery rate (`worker_retry_recovered / worker_retry_started`).
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
@@ -188,7 +178,7 @@ Triggered immediately when the single automatic startup retry worker (attempt `2
 
 ---
 
-### Event 12: `worker_retry_started`
+### Event 11: `worker_retry_started`
 Triggered after the 500ms retry delay immediately before the single automatic startup retry worker (attempt `2`) is created. Serves as the denominator for retry recovery rate (`worker_retry_recovered / worker_retry_started`) and ensures `0 <= worker_retry_recovered <= worker_retry_started`.
 
 | Property | Type / Enum | Definition & AI Interpretation |
@@ -208,13 +198,14 @@ Triggered after the 500ms retry delay immediately before the single automatic st
 
 When evaluating analytics data, use the following formulas and perspectives:
 
-### 1. Funnel Conversion Rate (CVR) & Pre-Upload Drop-off
-- **No-Intent Bounce (Group A)**: `pageview_only_sessions - upload_interact_sessions` (mismatch in search intent or first impression).
-- **Input Friction Drop-off (Group B)**: Sessions with `upload_interact` or `file_rejected` but no `file_selected` (dialog canceled or unsupported formats like `.rar`, `.jar`, or unarchived folders).
+### 1. Funnel Conversion Rate (CVR) & File Input
+- **No recorded input (Group A)** includes converter sessions with neither `file_selected` nor `file_rejected`. We can no longer measure abandonment before selection because canceling the picker or dragging without dropping leaves no event.
+- **Rejected input only (Group B)** includes sessions with `file_rejected` and no `file_selected`.
 - **In-App Browser Recovery**: Count of `open_external_browser` events indicates how many users successfully followed guidance to switch from restricted in-app WebViews (such as LINE) to Safari or Chrome.
 - **Start-to-Download CVR**: `pack_download (count) / conversion_start (count)`
-- **Full Funnel Drop-off**: `upload_interact` → `file_selected` → `conversion_start` → `conversion_success` → `pack_download`
-- *AI Diagnostic*: If `file_selected` to `conversion_start` drop-off is high, check `file_abandoned.has_warning` to determine if users are hitting version/format confusion. If `file_rejected` is high, inspect `reason` and `ext_class` (`"rar"`, `"jar"`, `"folder_or_none"`) to guide input UX improvements.
+- **Full Funnel Drop-off** starts with sessions containing `file_selected` or `file_rejected`. Follow `file_selected` → `conversion_start` → `conversion_success` → `pack_download` for the conversion path. Record every attempt, including repeat conversions in the same session.
+- For **input diagnostics**, inspect `file_rejected.reason` and `ext_class`. The `file_abandoned.has_warning` flag describes manual resets only.
+- **Historical comparisons** across this change are invalid for Group A/B, full-funnel rates and total `file_abandoned` counts. Earlier entry metrics used the first picker open or drag, and abandonment included page exits.
 
 ### 2. Mapping Quality Assessment
 - Look at `conversion_success.skip_reason_top === "NO_MAPPING"`.

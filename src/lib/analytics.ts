@@ -33,7 +33,7 @@ export type AnalyticsEventMap = {
     input_method: 'drop' | 'file_picker';
   };
   file_abandoned: {
-    reason: 'manual_reset' | 'page_unload';
+    reason: 'manual_reset';
     has_warning: boolean;
   };
   conversion_start: {
@@ -115,10 +115,6 @@ export type AnalyticsEventMap = {
   };
   report_click: {
     source: 'error_banner' | 'report_summary' | 'footer';
-  };
-  upload_interact: {
-    action: 'picker_open' | 'drag_enter';
-    ui_lang: string;
   };
   file_rejected: {
     stage: 'extension_check' | 'archive_parse' | 'safety_limit';

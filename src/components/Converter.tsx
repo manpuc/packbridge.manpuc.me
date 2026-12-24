@@ -76,19 +76,9 @@ export default function Converter({
   const [enableModelConversion, setEnableModelConversion] = useState(false);
   const [dropOrigin, setDropOrigin] = useState<{ x: number; y: number; seq: number } | null>(null);
 
-  const hasTrackedInteractRef = useRef(false);
   const lastInputMethodRef = useRef<'drop' | 'file_picker'>('drop');
   const fileBufferRef = useRef<ArrayBuffer | null>(null);
   const autoSwitchedFileRef = useRef<File | null>(null);
-
-  const trackUploadInteract = useCallback((action: 'picker_open' | 'drag_enter') => {
-    if (hasTrackedInteractRef.current) return;
-    hasTrackedInteractRef.current = true;
-    trackEvent('upload_interact', {
-      action,
-      ui_lang: initialLang,
-    });
-  }, [initialLang]);
 
   const BETA_KEY_PREFIX = 'pb_beta_v2_';
 
@@ -193,24 +183,7 @@ export default function Converter({
   const { isDragging } = useFileDrop({
     onDrop: onFileDrop,
     onEmptyDrop: handleEmptyDrop,
-    onDragStartFiles: () => trackUploadInteract('drag_enter'),
   });
-
-  // Track abandonment on page unload if file is loaded but not converted
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (file && !report && !isProcessing) {
-        trackEvent('file_abandoned', {
-          reason: 'page_unload',
-          has_warning: !!warning,
-        });
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [file, report, isProcessing, warning]);
 
   // Load ZIP once when file changes (with safety limits against Zip Bombs)
   useEffect(() => {
@@ -745,7 +718,6 @@ export default function Converter({
               dropOrigin={dropOrigin}
               onFileSelect={handleFile}
               onEmptyDrop={handleEmptyDrop}
-              onPickerOpen={() => trackUploadInteract('picker_open')}
               onConvert={startConversion}
               onReset={reset}
               t={t}
