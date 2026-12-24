@@ -4673,3 +4673,22 @@ describe('convertBuffer', () => {
     expect([water!.rgba[idx], water!.rgba[idx + 1], water!.rgba[idx + 2]]).toEqual([0x38, 0x5d, 0xc6]);
   });
 });
+
+it('keeps the PNG heart over TGA when composing a legacy Java sheet and preserves TGA alone', async () => {
+  const png = encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4).fill(96));
+  const tga = encodeRgbaToTgaSync(9, 9, new Uint8Array(9 * 9 * 4).fill(155));
+  for (const duplicate of [true, false]) {
+    const files = {
+      'textures/ui/heart.tga': tga,
+      ...(duplicate && { 'textures/ui/heart.png': png }),
+    };
+    for (const pack of [files, Object.fromEntries(Object.entries(files).reverse())]) {
+      const { buffer, report } = await convertBuffer(toArrayBuffer(zipSync(pack)), 'test.mcpack', {
+        ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '1.20.0',
+      });
+      const sheet = decodePngToRgbaSync(unzipSync(buffer)['assets/minecraft/textures/gui/icons.png'])!;
+      expect(sheet.rgba[52 * 4]).toBe(duplicate ? 96 : 155);
+      expect(report.details.filter(d => d.filename.endsWith('.tga') && d.status === 'skipped')).toHaveLength(duplicate ? 1 : 0);
+    }
+  }
+});

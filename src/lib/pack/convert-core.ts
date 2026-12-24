@@ -568,6 +568,7 @@ export async function convertBuffer(
   const hasBedrockDrownedTga = vanillaPair && !toBedrock && options.enableModelConversion &&
     [...activeFiles()].some(([rel]) => rel.toLowerCase() === BEDROCK_DROWNED_TGA);
 
+  const supersededGuiTgas = new Set<string>();
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   interface ClaimedPbrEntry {
     sharedColor?: boolean;
@@ -654,6 +655,11 @@ export async function convertBuffer(
     };
 
     for (const [lowerRel, entry] of bedrockActiveFiles.entries()) {
+      if (options.enableGuiConversion && targetJavaVersion.packFormat < 18 &&
+          lowerRel.endsWith('.tga') && getBedrockGuiSheetTarget(lowerRel, targetJavaVersion.packFormat)) {
+        const png = bedrockActiveFiles.get(lowerRel.slice(0, -4) + '.png');
+        if (png && decodePngToRgbaSync(png.bytes)) supersededGuiTgas.add(lowerRel);
+      }
       if (!/\.texture_set\.json(?:\.json)?$/i.test(lowerRel)) continue;
       // UI sprites are sliced or renamed separately and have no LabPBR layer.
       if (/^textures\/(?:ui|gui)\//.test(lowerRel)) {
@@ -1526,6 +1532,11 @@ export async function convertBuffer(
         }
         const sheetHit = getBedrockGuiSheetTarget(relativePath, targetJavaVersion.packFormat);
         if (sheetHit) {
+          if (supersededGuiTgas.has(lowerRelGui)) {
+            report.skippedCount++;
+            report.details.push({ filename: path, status: 'skipped', reason: 'PNG equivalent already present' });
+            continue;
+          }
           pendingGuiSheetEntries[sheetHit.sheet].push({ sourcePath: path, bytes: content, box: sheetHit.box, isPrimary: sheetHit.isPrimary });
           continue;
         }
