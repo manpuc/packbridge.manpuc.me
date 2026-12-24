@@ -1805,13 +1805,12 @@ export async function convertBuffer(
         direction === 'bedrock-to-java' &&
         /^textures\/items\/potion_bottle_(?!drinkable\.|empty\.|splash\.|lingering\.)[^/]+\.(?:png|tga)$/i.test(relativePath)
       ) {
-        report.skippedCount++;
-        report.details.push({
-          filename: path,
-          status: 'skipped',
-          warning: true,
-          reason: 'Per-effect Bedrock potion textures cannot be restored in Java (base bottle + tinted potion overlay); potion colors come from the Java tint',
-        });
+        recordClassifiedSkip(
+          path,
+          'Per-effect Bedrock potion textures cannot be restored in Java (base bottle + tinted potion overlay); potion colors come from the Java tint',
+          'UNSUPPORTED_TARGET',
+          true,
+        );
         continue;
       }
 
@@ -1819,13 +1818,12 @@ export async function convertBuffer(
         direction === 'java-to-bedrock' &&
         /(?:^|\/)assets\/minecraft\/textures\/entity\/projectiles\/spectral_arrow\.png$/i.test(path)
       ) {
-        report.skippedCount++;
-        report.details.push({
-          filename: path,
-          status: 'skipped',
-          warning: true,
-          reason: 'Bedrock has no separate spectral arrow entity texture; skipped so the normal arrow texture is not overwritten',
-        });
+        recordClassifiedSkip(
+          path,
+          'Bedrock has no separate spectral arrow entity texture; skipped so the normal arrow texture is not overwritten',
+          'UNSUPPORTED_TARGET',
+          true,
+        );
         continue;
       }
 
@@ -1916,6 +1914,7 @@ export async function convertBuffer(
               if (!langMap) {
                 langMap = new Map<string, string>();
                 mergedLangs.set(normalizedTarget, langMap);
+                report.convertedCount++; // One output per locale, even when JSON and .lang are merged.
               }
               let primarySet = mergedLangPrimaryKeys.get(normalizedTarget);
               if (!primarySet) {
@@ -1932,7 +1931,6 @@ export async function convertBuffer(
               }
               if (bedrockCode) supportedLanguages.add(bedrockCode);
 
-              report.convertedCount++;
               report.details.push({ filename: path, status: 'converted', outputPath: normalizedTarget });
               continue;
             } else if (/^assets\/minecraft\/sounds\.json$/i.test(relativePath)) {
@@ -3502,7 +3500,7 @@ export async function convertBuffer(
             addedAny = true;
           }
           if (addedAny) {
-            report.convertedCount++;
+            // Count the combined file below, retaining a detail for each contributing animation.
             report.details.push({ filename: sourcePath, status: 'converted', outputPath: 'textures/flipbook_textures.json' });
           } else {
             report.skippedCount++;
@@ -3808,6 +3806,18 @@ export async function convertBuffer(
         outputPath: pendingSameEditionMetadata.outputPath,
         ...(pendingSameEditionMetadata.warning ? { warning: true } : {}),
         ...(pendingSameEditionMetadata.reason ? { reason: pendingSameEditionMetadata.reason } : {}),
+      });
+    }
+
+    if (direction === 'bedrock-to-bedrock' && !targetFiles['manifest.json']) {
+      const manifest = generateManifestContent(
+        packName, packDescription, headerUuid, moduleUuid, targetBedrockVersion.minEngineVersion
+      );
+      targetFiles['manifest.json'] = [strToU8(manifest), { level: getFileCompressionLevel('manifest.json') }];
+      report.convertedCount++;
+      report.details.push({
+        filename: 'manifest.json', status: 'converted', outputPath: 'manifest.json',
+        warning: true, reason: 'Missing Bedrock manifest, generated a resource pack manifest',
       });
     }
 

@@ -254,10 +254,10 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
   } else if (direction === 'bedrock-to-java') {
     const normalizedLookup = path.toLowerCase().replace(/\.tga$/i, '.png');
     // Active version mapping returns full Java path ('assets/minecraft/...')
-    if (Object.hasOwn(activeMappings.bedrock_to_java, path)) {
+    if (activeMappings !== fallbackMappings && Object.hasOwn(activeMappings.bedrock_to_java, path)) {
       return activeMappings.bedrock_to_java[path];
     }
-    if (normalizedLookup !== path && Object.hasOwn(activeMappings.bedrock_to_java, normalizedLookup)) {
+    if (activeMappings !== fallbackMappings && normalizedLookup !== path && Object.hasOwn(activeMappings.bedrock_to_java, normalizedLookup)) {
       return activeMappings.bedrock_to_java[normalizedLookup];
     }
     // Fallback mapping returns 'assets/textures/...' (needs 'assets/minecraft/')
