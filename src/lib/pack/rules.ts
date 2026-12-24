@@ -33,7 +33,7 @@ export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
   { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid_leggings\/gold\.png$/, replace: 'textures/models/armor/gold_2.png' },
   { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid\/(iron|diamond|netherite|copper)\.png$/, replace: 'textures/models/armor/$1_1.png' },
   { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid_leggings\/(iron|diamond|netherite|copper)\.png$/, replace: 'textures/models/armor/$1_2.png' },
-  { match: /^assets\/minecraft\/textures\/entity\/shield_base_nopattern\.png$/, replace: 'textures/entity/shield.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/shield\/shield_base_nopattern\.png$/, replace: 'textures/entity/shield.png' },
   // Generic regex rules as fallback
   { match: /^assets\/minecraft\/textures\/item\/bow\.png$/, replace: 'textures/items/bow_standby.png' },
   { match: /^assets\/minecraft\/textures\/blocks?\/(.*)$/, replace: 'textures/blocks/$1' },
@@ -87,7 +87,7 @@ export const BEDROCK_TO_JAVA_RULES: PathRule[] = [
   { match: /^textures\/models\/armor\/gold_2\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid_leggings/gold.png' },
   { match: /^textures\/models\/armor\/(iron|diamond|netherite|copper)_1\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid/$1.png' },
   { match: /^textures\/models\/armor\/(iron|diamond|netherite|copper)_2\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid_leggings/$1.png' },
-  { match: /^textures\/entity\/shield\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/shield_base_nopattern.png' },
+  { match: /^textures\/entity\/shield\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/shield/shield_base_nopattern.png' },
   // Generic regex rules as fallback
   { match: /^textures\/blocks?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },
   { match: /^textures\/items?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1.png' },

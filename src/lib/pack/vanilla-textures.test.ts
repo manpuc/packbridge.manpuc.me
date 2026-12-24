@@ -519,8 +519,8 @@ it('maps plain shield textures bidirectionally without mixing patterned shield_b
   const basePatternBytes = texture(64, 64, 1, [[0, 0, rgba(90, 90, 90)]]);
 
   const j2b = await convertBuffer(zipSync({
-    [jeEntity + 'shield_base_nopattern.png']: plainBytes,
-    [jeEntity + 'shield_base.png']: basePatternBytes,
+    [jeEntity + 'shield/shield_base_nopattern.png']: plainBytes,
+    [jeEntity + 'shield/shield_base.png']: basePatternBytes,
     [jeEntity + 'shield/creeper.png']: patternBytes,
   }).slice().buffer, 'shield-j2b.zip', {
     direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
@@ -539,8 +539,30 @@ it('maps plain shield textures bidirectionally without mixing patterned shield_b
     enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: false,
   });
   const b2jFiles = unzipSync(b2j.buffer);
-  expect(b2jFiles[jeEntity + 'shield_base_nopattern.png']).toBeDefined();
-  expect(b2jFiles[jeEntity + 'shield_base.png']).toBeUndefined();
+  expect(b2jFiles[jeEntity + 'shield/shield_base_nopattern.png']).toBeDefined();
+  expect(b2jFiles[jeEntity + 'shield_base_nopattern.png']).toBeUndefined();
+  expect(b2jFiles[jeEntity + 'shield/shield_base.png']).toBeUndefined();
   expect(b2jFiles[jeEntity + 'shield/creeper.png']).toBeDefined();
+});
+
+it.each([false, true])('keeps plain shield paths official and warning-skips wrong paths (model=%s, pbr)', async enableModelConversion => {
+  const plain = texture(64, 64, 1, [[0, 0, rgba(180, 120, 60)]]);
+  const run = (direction: 'java-to-bedrock' | 'bedrock-to-java', files: Record<string, Uint8Array>) => convertBuffer(zipSync(files).slice().buffer, 's.zip', {
+    direction, javaVersionId: '26.4.0', bedrockVersionId: '1.26.70',
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion, enablePbrConversion: true,
+  });
+  const j2b = await run('java-to-bedrock', {
+    [jeEntity + 'shield/shield_base_nopattern.png']: plain,
+    [jeEntity + 'shield_base_nopattern.png']: plain,
+    [jeEntity + 'shield_base.png']: plain,
+  });
+  const jf = unzipSync(j2b.buffer);
+  expect(jf[beEntity + 'shield.png']).toBeDefined();
+  expect(Object.keys(jf).filter(k => /shield_base/.test(k))).toEqual([]);
+  expect(j2b.report.details.filter(d => /shield_base(?:_nopattern)?\.png$/.test(d.filename) && !/shield\/shield_base_nopattern/.test(d.filename)).every(d => d.status === 'skipped' && d.warning)).toBe(true);
+  const b2j = await run('bedrock-to-java', { [beEntity + 'shield.tga']: plain, [beEntity + 'shield_base.png']: plain });
+  const bf = unzipSync(b2j.buffer);
+  expect(bf[jeEntity + 'shield/shield_base_nopattern.png']).toBeDefined();
+  expect(Object.keys(bf).filter(k => /shield_base\.png$/.test(k) || k === jeEntity + 'shield_base_nopattern.png')).toEqual([]);
 });
 

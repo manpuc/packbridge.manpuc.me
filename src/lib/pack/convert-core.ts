@@ -1768,6 +1768,23 @@ export async function convertBuffer(
         continue;
       }
 
+      // Bedrock has a single shield.png (no shield_base); the pre-26.1 flat Java path and the patterned shield_base have no safe target.
+      if (
+        (direction === 'java-to-bedrock' &&
+          /(?:^|\/)assets\/minecraft\/textures\/entity\/(?:shield_base_nopattern|(?:shield\/)?shield_base)(?:_[ns])?\.png$/i.test(path)) ||
+        (direction === 'bedrock-to-java' &&
+          /^textures\/entity\/(?:shield\/)?shield_base(?:_nopattern)?(?:_(?:normal|mer|mers|heightmap)|\.texture_set)?\.(?:png|tga|json)$/i.test(relativePath))
+      ) {
+        report.skippedCount++;
+        report.details.push({
+          filename: path,
+          status: 'skipped',
+          warning: true,
+          reason: 'No official counterpart: Java uses entity/shield/shield_base_nopattern.png and Bedrock uses entity/shield.png; this shield_base path is skipped',
+        });
+        continue;
+      }
+
       const isLegacyZombieVillagerFallback =
         direction === 'bedrock-to-java' &&
         /^textures\/entity\/zombie_villager\/zombie_villager\.(?:png|tga)$/i.test(relativePath);
