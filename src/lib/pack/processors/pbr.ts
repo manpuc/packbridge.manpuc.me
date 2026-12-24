@@ -7,6 +7,7 @@
 import { parseJsonc } from '../metadata';
 import {
   decodeImageToRgba,
+  encodeGrayscaleToPngSync,
   encodeRgbaToPngSync,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
@@ -329,19 +330,14 @@ export async function convertLabPbrNormalToBedrock(
     if (a > maxA) maxA = a;
   }
 
-  const out = new Uint8Array(rgba.length);
   if (!hasNormalDetail && minA < maxA) {
-    for (let i = 0; i < totalPixels; i++) {
-      const idx = i * 4;
-      const h = rgba[idx + 3];
-      out[idx] = h;
-      out[idx + 1] = h;
-      out[idx + 2] = h;
-      out[idx + 3] = 255;
-    }
-    return { kind: 'heightmap', png: encodeRgbaToPngSync(width, height, out) };
+    // Bedrock texture sets require a single-channel image for heightmap.
+    const heights = new Uint8Array(totalPixels);
+    for (let i = 0; i < totalPixels; i++) heights[i] = rgba[i * 4 + 3];
+    return { kind: 'heightmap', png: encodeGrayscaleToPngSync(width, height, heights) };
   }
 
+  const out = new Uint8Array(rgba.length);
   for (let i = 0; i < totalPixels; i++) {
     const idx = i * 4;
     const r = rgba[idx];

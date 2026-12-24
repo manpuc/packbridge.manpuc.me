@@ -102,6 +102,9 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
     ]));
     const bHeight = await convertLabPbrNormalToBedrock(heightOnlyLabN);
     expect(bHeight!.kind).toBe('heightmap');
+    // PNG IHDR color type 0 is single-channel grayscale, as required by Bedrock.
+    expect(bHeight!.png[25]).toBe(0);
+    expect(bNorm!.png[25]).toBe(6);
     expect(Array.from(decodePngToRgbaSync(bHeight!.png)!.rgba)).toEqual([
       80, 80, 80, 255,
       200, 200, 200, 255,
@@ -339,6 +342,7 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
     expect(stoneTs.format_version).toBe('1.21.30');
     expect(stoneTs['minecraft:texture_set'].metalness_emissive_roughness_subsurface).toBe('stone_mer');
     expect(stoneTs['minecraft:texture_set'].heightmap).toBe('stone_heightmap');
+    expect(outMod['textures/blocks/stone_heightmap.png'][25]).toBe(0);
     expect(stoneTs['minecraft:texture_set'].normal).toBeUndefined();
     expect(outMod['textures/blocks/dirt_mer.png']).toBeUndefined();
     expect(outMod['textures/blocks/dirt.texture_set.json']).toBeUndefined();
