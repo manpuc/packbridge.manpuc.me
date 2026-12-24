@@ -677,18 +677,23 @@ export async function convertBuffer(
       const lastSlash = entry.relPath.lastIndexOf('/');
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
-      // A sliced image has no single LabPBR target. A separately named map
-      // can still be a real diffuse or be used by a supported material.
-      const materialWarning = referencePair && groupKey === PAINTING_ATLAS ? PAINTING_MAP_WARNING
+      // An unsupported material can still share images with an active one.
+      // Exclude only its dedicated aliases from standalone output.
+      const sheet = referenceFor?.(baseBedrockTexturePath);
+      const ignoreAliases = !!sheet?.model && !sheet.custom && (!!sheet.retired || !options.enablePbrConversion);
+      const materialWarning = sheet?.retired ? 'Inactive model material. Expected ' + sheet.retired
+        : ignoreAliases ? 'Model texture_set alias requires PBR conversion (Beta)'
+        : referencePair && groupKey === PAINTING_ATLAS ? PAINTING_MAP_WARNING
         : /^textures\/(?:ui|gui)\//.test(lowerRel) ? 'No LabPBR target for Bedrock UI materials' : undefined;
       if (materialWarning) {
         if (options.enablePbrConversion) {
           recordClassifiedSkip(entry.sourcePath, materialWarning, 'UNSUPPORTED_TARGET', true);
         }
-        for (const ref of [parsedTs?.mer, parsedTs?.normal, parsedTs?.heightmap]) {
-          if (!ref || ref === parsedTs?.color) continue;
+        for (const ref of [ignoreAliases && parsedTs?.color, parsedTs?.mer, parsedTs?.normal, parsedTs?.heightmap]) {
+          if (!ref || (!ignoreAliases && ref === parsedTs?.color)) continue;
           for (const hit of findAllBedrockTextureRefs(tsDir, ref)) {
             const rel = hit.relPath.toLowerCase();
+            if (ignoreAliases && /^textures\/(?:blocks?|items?)\//.test(rel)) continue;
             if (!isOwnedBedrockColorAlias(rel) || referenceFor?.(rel) ||
                 getBedrockToModernJavaGuiPath(rel, targetJavaVersion.packFormat) ||
                 getBedrockGuiSheetTarget(rel, targetJavaVersion.packFormat) ||
@@ -852,11 +857,16 @@ export async function convertBuffer(
   const originalZombieHeights = new Map<string, number>();
   const writtenColorLayout = (target: string) => {
     const file = targetFiles[target];
-    const dims = Array.isArray(file) && file[0] instanceof Uint8Array ? getPngDimensions(file[0]) : null;
+    if (!Array.isArray(file) || !(file[0] instanceof Uint8Array)) return null;
+    // Read our emitted TGA header without decoding the entire sheet again for each map.
+    const data = file[0];
+    const dims = target.endsWith('.tga') && data.length >= 18
+      ? { width: data[12] | (data[13] << 8), height: data[14] | (data[15] << 8) }
+      : getPngDimensions(data);
     if (!dims) return null;
     const winner = targetFileWinners.get(target);
     const sourceHeight = winner ? originalZombieHeights.get(winner) : undefined;
-    return { ...dims, sourceHeight: sourceHeight ?? dims.height };
+    return { width: dims.width, height: dims.height, sourceHeight: sourceHeight ?? dims.height };
   };
   let pendingPackIcon: { path: string; iconName: string; content: Uint8Array; isRoot: boolean } | null = null;
   let pendingSameEditionMetadata: {
@@ -1366,6 +1376,10 @@ export async function convertBuffer(
             continue;
           }
           const reference = referenceFor?.(labPbrInfo.baseJavaTexturePath);
+          if (reference?.retired) {
+            recordTrackedSkip(path, 'Inactive model material. Expected ' + reference.retired, 'UNSUPPORTED_TARGET', true);
+            continue;
+          }
           const baseBedrock = reference?.target ?? getTargetContext(labPbrInfo.baseJavaTexturePath, 'java-to-bedrock');
           if (!baseBedrock) {
             report.skippedCount++;
@@ -1777,6 +1791,10 @@ export async function convertBuffer(
         (isBedrockOpaqueLeafPath(relativePath) || /^textures\/blocks?\/grass_side_carried\.(png|tga)$/i.test(relativePath));
 
       const reference = referenceFor?.(relativePath);
+      if (reference?.retired) {
+        recordTrackedSkip(path, 'Inactive model sheet. Expected ' + reference.retired, 'UNSUPPORTED_TARGET', true);
+        continue;
+      }
       if (reference && toBedrock && /\.tga$/i.test(relativePath)) {
         recordClassifiedSkip(path, 'Java model textures require PNG', 'UNSUPPORTED_TARGET', true);
         continue;
@@ -2355,7 +2373,11 @@ export async function convertBuffer(
         if (reference && !reference.custom) {
           const aligned = alignVanillaSheet(finalBytes, reference);
           if (!aligned) {
-            recordClassifiedSkip(path, `Invalid vanilla texture; expected an integer multiple of ${reference.width}x${reference.height}`, 'UNSUPPORTED_TARGET', true);
+            const reason = reference.model === 'blaze'
+              ? 'Unsupported Blaze sheet. Expected a 64x32 multiple with transparent and uniformly painted pixels' +
+                (toBedrock ? ' (alpha 255)' : ' (alpha 90 or 255)')
+              : `Invalid vanilla texture; expected an integer multiple of ${reference.width}x${reference.height}`;
+            recordClassifiedSkip(path, reason, 'UNSUPPORTED_TARGET', true);
             continue;
           }
           finalBytes = aligned;
@@ -3287,11 +3309,15 @@ export async function convertBuffer(
         const checkLayout = !!reference || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
 
-        // An alias or uniform color alone has not passed the model layout checks.
-        if (!zombie && !reference && !targetFiles[formattedBase] && isSafePath(formattedBase) && isValidJavaAssetPath(formattedBase)) {
+        // An explicit color alias must pass the same sheet checks as a direct
+        // texture. A uniform color supplies no layout or sampling density.
+        const modelAlias = reference?.model && !reference.retired && group.colorAliasFile &&
+          !referenceFor?.(group.colorAliasFile.relPath)?.retired;
+        if (!zombie && (!reference || modelAlias) && !targetFiles[formattedBase] && isSafePath(formattedBase) && isValidJavaAssetPath(formattedBase)) {
           if (group.colorAliasFile) {
             const rawColor = convertTgaToPng(group.colorAliasFile.bytes);
-            const colorPng = rawColor && getPngDimensions(rawColor) ? normalizeJavaBlockAtlasPng(formattedBase, rawColor) : null;
+            const png = rawColor && getPngDimensions(rawColor) ? normalizeJavaBlockAtlasPng(formattedBase, rawColor) : null;
+            const colorPng = png && reference ? alignVanillaSheet(png, reference) : png;
             if (colorPng) {
               targetFiles[formattedBase] = [colorPng, { level: getFileCompressionLevel(formattedBase) }];
               allTargetTextures.add(formattedBase);
@@ -3301,7 +3327,8 @@ export async function convertBuffer(
               recordTrackedConverted({ filename: group.colorAliasFile.sourcePath, status: 'converted', outputPath: formattedBase });
               producedAny = true;
             } else if (group.colorAliasOwned) {
-              deferTrackedSkip(group.colorAliasFile.sourcePath, 'Failed to decode Bedrock PBR color texture');
+              if (modelAlias) deferTrackedSkip(group.colorAliasFile.sourcePath, 'Unsupported model color alias layout or alpha', 'UNSUPPORTED_TARGET', true);
+              else deferTrackedSkip(group.colorAliasFile.sourcePath, 'Failed to decode Bedrock PBR color texture');
             }
           } else if (group.colorUniform) {
             const colorPng = synthesizeUniformColorPng(16, 16, group.colorUniform);
@@ -3324,8 +3351,9 @@ export async function convertBuffer(
         const winner = villager ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
           .replace(/^subpacks\/[^/]+\//, '').replace(/\.tga$/i, '.png').toLowerCase() : undefined;
         const otherVillager = villager && !producedAny && winner !== group.baseBedrockTexturePath.toLowerCase();
-        if (checkLayout && (!color || otherVillager)) {
-          const reason = color ? 'Zombie villager PBR belongs to a different color texture' : 'No converted color texture for this PBR map';
+        if (checkLayout && (!color || otherVillager || reference?.retired)) {
+          const reason = reference?.retired ? 'Inactive model material. Expected ' + reference.retired
+            : color ? 'Zombie villager PBR belongs to a different color texture' : 'No converted color texture for this PBR map';
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined,
             group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
             if (src) deferTrackedSkip(src, reason, 'UNSUPPORTED_TARGET', true);
