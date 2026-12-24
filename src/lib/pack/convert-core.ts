@@ -1,6 +1,7 @@
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
 import { getActiveMappings, getFallbackMappings, getLegacyJavaMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
+import { javaTextureForFormat } from './java-texture-aliases';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
   formatLocaleCode,
@@ -398,6 +399,9 @@ export async function convertBuffer(
     ? JAVA_VERSIONS.find(v => v.id === options.sourceJavaVersionId)
     : (detectedSourcePackFormat !== null ? JAVA_VERSIONS.find(v => v.packFormat === detectedSourcePackFormat) : null);
   const sourcePackFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ?? targetJavaVersion.packFormat;
+  const javaSourcePaths = direction === 'java-to-bedrock' ||
+    (direction === 'java-to-java' && sourcePackFormat !== targetJavaVersion.packFormat)
+    ? new Set(filePaths) : undefined;
   const sourceBedrockVersion = options.sourceBedrockVersionId
     ? BEDROCK_VERSIONS.find(v => v.id === options.sourceBedrockVersionId)
     : null;
@@ -426,8 +430,8 @@ export async function convertBuffer(
     (sourcePackFormat >= 18 || hasModernSpritesInSource);
 
   const formatTargetJavaPath = (jPath: string): string => {
-    if (direction === 'bedrock-to-java' && targetJavaVersion.packFormat < 84 && jPath === PLAIN_SHIELD + '.png') {
-      return FLAT_SHIELD + '.png';
+    if (direction === 'bedrock-to-java' || (direction === 'java-to-java' && sourcePackFormat !== targetJavaVersion.packFormat)) {
+      jPath = javaTextureForFormat(jPath, targetJavaVersion.packFormat);
     }
     const formatted = targetJavaVersion.packFormat <= 3
       ? downgradeLegacyPath(jPath, targetJavaVersion.packFormat)
@@ -1032,6 +1036,19 @@ export async function convertBuffer(
     }
 
     let relativePath = path.substring(packRoot.length);
+
+    // Resolve the winning color before processing its animations or LabPBR
+    // maps. The file index remains available after earlier bytes are released.
+    if (javaSourcePaths) {
+      const primary = javaTextureForFormat(relativePath, sourcePackFormat);
+      if (primary !== relativePath) {
+        const color = primary.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
+        if (javaSourcePaths.has(packRoot + color) || javaSourcePaths.has(packRoot + primary)) {
+          recordTrackedSkip(path, 'Primary Java texture for this version is already present', 'UNSUPPORTED_TARGET', true);
+          continue;
+        }
+      }
+    }
 
     // Resolve Bedrock subpack hierarchy (`subpacks/<folder>/...`) for bedrock-to-java only
     if (direction === 'bedrock-to-java') {
@@ -1792,11 +1809,14 @@ export async function convertBuffer(
             });
             continue;
           }
-          // Perform version migration between Java versions
+          // Restore pre-flattening stems before the legacy folder and filename pass.
+          const javaSourcePath = targetJavaVersion.packFormat <= 3
+            ? javaTextureForFormat(migratedGuiSprite, targetJavaVersion.packFormat)
+            : migratedGuiSprite;
           targetPath = migrateJavaContainerSlotPath(
             migrateJavaSkyPath(
               migrateJavaGuiContainerPath(
-                migrateJavaPath(migratedGuiSprite, sourcePackFormat, targetJavaVersion.packFormat, targetJavaVersion.id),
+                migrateJavaPath(javaSourcePath, sourcePackFormat, targetJavaVersion.packFormat, targetJavaVersion.id),
                 targetJavaVersion.packFormat,
                 targetJavaVersion.id
               ),

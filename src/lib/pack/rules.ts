@@ -1,4 +1,5 @@
 import type { ConversionDirection } from './types';
+import { javaTextureForFormat } from './java-texture-aliases';
 import { blockRenamesInverse, itemRenamesInverse } from './legacy';
 import mappings from './mappings.json';
 
@@ -238,6 +239,13 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
     const lookupPath = path.replace(/^assets\/minecraft\//, 'assets/');
     if (Object.hasOwn(fallbackMappings.java_to_bedrock, lookupPath)) {
       return fallbackMappings.java_to_bedrock[lookupPath];
+    }
+    // Resolve newly renamed Java assets through existing, reviewed table keys.
+    const earlierPath = javaTextureForFormat(path, 0);
+    if (earlierPath !== path) {
+      if (Object.hasOwn(activeMappings.java_to_bedrock, earlierPath)) return activeMappings.java_to_bedrock[earlierPath];
+      const aliasKey = earlierPath.replace(/^assets\/minecraft\//, 'assets/');
+      if (Object.hasOwn(fallbackMappings.java_to_bedrock, aliasKey)) return fallbackMappings.java_to_bedrock[aliasKey];
     }
     // Legacy-normalized paths (e.g. item/bow.png -> items/bow_standby.png) may match legacy activeMappings
     const renamedMatch = path.match(/^assets\/minecraft\/textures\/(block|item)\/(.+)\.png$/);
