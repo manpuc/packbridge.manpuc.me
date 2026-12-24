@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { buildSoundMappings, updateMappings } from './generate_mappings.ts';
+import { applySoundUpdate, buildSoundMappings, updateMappings } from './generate_mappings.ts';
 
 const dirs: string[] = [];
 
@@ -142,4 +142,40 @@ it('retains reviewed reverse sound aliases without accepting arbitrary removed e
   expect(output['probe.obsolete']).toBeUndefined();
   await updateMappings(flags);
   expect(await fs.readFile(options.baseMappingPath, 'utf8')).toBe(first);
+});
+
+it('keeps cross-version targets on reviewed input pairs and still accepts new reverse events', () => {
+  const upstream = buildSoundMappings({
+    'block.tuff.break': 'block.tuff.break',
+    'block.wool.place': 'place.cloth',
+    'entity.skeleton.shoot': 'entity.egg.throw',
+    'entity.egg.throw': 'entity.egg.throw',
+    'block.unreviewed.break': 'new.break',
+  });
+  const original = structuredClone(upstream);
+  const content = {
+    sounds_java_to_bedrock: {
+      'block.tuff.break': 'break.tuff',
+      'block.wool.place': 'use.cloth',
+      'entity.skeleton.shoot': 'random.bow',
+      'block.unreviewed.break': 'old.break',
+    },
+    sounds_bedrock_to_java: { 'break.tuff': 'block.tuff.break' },
+  };
+  applySoundUpdate(content, upstream);
+  expect(content.sounds_java_to_bedrock).toMatchObject({
+    'block.tuff.break': 'break.tuff',
+    'block.wool.place': 'use.cloth',
+    'entity.skeleton.shoot': 'random.bow',
+    'entity.egg.throw': 'entity.egg.throw',
+    'block.unreviewed.break': 'new.break',
+  });
+  expect(content.sounds_bedrock_to_java).toMatchObject({
+    'break.tuff': 'block.tuff.break',
+    'block.tuff.break': 'block.tuff.break',
+  });
+  const other = { sounds_java_to_bedrock: { 'block.tuff.break': 'invalid' } };
+  applySoundUpdate(other, upstream);
+  expect(other.sounds_java_to_bedrock['block.tuff.break']).toBe('block.tuff.break');
+  expect(upstream).toEqual(original);
 });
