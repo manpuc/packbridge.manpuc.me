@@ -1,7 +1,7 @@
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { convertBuffer } from './convert-core';
-import { encodeRgbaToPngSync, encodeRgbaToTgaSync } from './processors/image';
+import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './processors/image';
 
 const java = 'assets/minecraft/textures/';
 const json = (v: unknown) => strToU8(JSON.stringify(v));
@@ -91,3 +91,56 @@ it('distinguishes the vanilla humanoid shell layer from a custom equipment descr
   expect(out['textures/entity/equipment/humanoid/turtle_scute.png']).toEqual(image(32));
   expect(report.details.find(d => d.filename === je + '.png')?.warning).toBe(true);
 });
+
+for (const toBedrock of [true, false]) {
+  const je = java + 'entity/turtle/turtle';
+  const be = 'textures/entity/sea_turtle';
+  const [src, dst] = toBedrock ? [je, be] : [be, je];
+  const n = toBedrock ? '_n.png' : '_normal.png';
+  const destN = toBedrock ? '_normal.png' : '_n.png';
+  it('aligns adult turtle color and normals by one scaled texel for ' + src, async () => {
+    const k = 3, w = 128 * k, h = 64 * k;
+    const rgba = new Uint8Array(w * h * 4);
+    for (let i = 0; i < w * h; i++) rgba.set([i % w, i / w, 209, i % 5 ? 255 : 85], i * 4);
+    const color = encodeRgbaToPngSync(w, h, rgba);
+    const files = { [src + '.png']: color, [src + n]: color, [src + '.tga']: image(32, 2 * k, true) };
+    for (const input of [files, Object.fromEntries(Object.entries(files).reverse())]) {
+      const { out, report } = await run(toBedrock, input);
+      expect(out[dst + '.png']).toBeDefined();
+      expect(out[dst + destN]).toBeDefined();
+      const pixels = decodePngToRgbaSync(out[dst + '.png'])!;
+      const normals = decodePngToRgbaSync(out[dst + destN])!;
+      expect([pixels.width, pixels.height]).toEqual([w, h]);
+      for (const [u, v] of [[0, 33], [69, 35], [34, 1], [6, 43], [0, 22], [27, 35], [3, 6]]) {
+        const from = (v * k * w + (u + (toBedrock ? 1 : 0)) * k + 1) * 4;
+        const to = from + (toBedrock ? -k : k) * 4;
+        expect(pixels.rgba.slice(to, to + 4)).toEqual(rgba.slice(from, from + 4));
+        expect(normals.rgba.slice(to, to + 2)).toEqual(rgba.slice(from, from + 2));
+      }
+      expect(report.details.filter(d => d.outputPath === dst + '.png' && d.status === 'converted')).toHaveLength(1);
+      expect(report.details.find(d => d.filename === src + '.tga')?.status).toBe('skipped');
+    }
+    const bad = await run(toBedrock, { [src + '.png']: color, [src + n]: image(32, 2) });
+    expect(bad.out[dst + destN]).toBeUndefined();
+    expect(bad.report.details.find(d => d.filename === src + n)?.warning).toBe(true);
+    expect((await run(toBedrock, files, false)).report.convertedCount).toBe(0);
+  });
+
+  it('preserves baby turtle pixels, custom models and earlier paths for ' + src, async () => {
+    const baby = java + 'entity/turtle/turtle_baby.png';
+    const babyBe = 'textures/entity/turtle/sea_turtle_baby.png';
+    const color = image(64);
+    const result = await run(toBedrock, { [toBedrock ? baby : babyBe]: color });
+    expect(result.out[toBedrock ? babyBe : baby]).toEqual(color);
+    const sheet = image(32, 2);
+    const override = toBedrock
+      ? 'assets/minecraft/optifine/cem/turtle.jem' : 'models/entity/turtle.geo.json';
+    const custom = await run(toBedrock, { [src + '.png']: sheet, [override]: json({ 'geometry.turtle': {} }) });
+    expect(custom.out[dst + '.png']).toBeUndefined();
+    expect(custom.report.details.find(d => d.filename === src + '.png')?.warning).toBe(true);
+    expect((await run(toBedrock, { [src + '.png']: sheet }, true, 34)).out[dst + '.png']).toBeUndefined();
+    const bad = await run(toBedrock, { [src + '.png']: image(32) });
+    expect(bad.report.convertedCount).toBe(0);
+    expect(bad.report.details.find(d => d.filename === src + '.png')?.warning).toBe(true);
+  });
+}

@@ -41,7 +41,7 @@ import {
   type FlipbookEntry,
 } from './processors/animation';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPackFormat, extractMinPackFormat } from './versions';
-import { createVanillaReferences, matchesVanillaSheet } from './processors/vanilla-references';
+import { alignVanillaSheet, createVanillaReferences } from './processors/vanilla-references';
 import { createFontAssetFilter } from './processors/font-scope';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
 import { generateUUID, generateManifestContent, generateMcmetaContent, parseJsonc } from './metadata';
@@ -1339,7 +1339,14 @@ export async function convertBuffer(
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (color.sourceHeight !== color.height) {
+            if (reference?.shift) {
+              const aligned = alignVanillaSheet(content, reference);
+              if (!aligned) {
+                recordTrackedSkip(path, 'Failed to decode Java turtle PBR map', 'FORMAT_OR_DECODE_FAILED', true);
+                continue;
+              }
+              labContent = aligned;
+            } else if (color.sourceHeight !== color.height) {
               const img = decodePngToRgbaSync(content);
               if (!img) {
                 recordTrackedSkip(path, 'Failed to decode Java zombie or husk PBR map', 'FORMAT_OR_DECODE_FAILED', true);
@@ -2304,9 +2311,13 @@ export async function convertBuffer(
           }
         }
 
-        if (reference && !reference.custom && !matchesVanillaSheet(finalBytes, reference.height)) {
-          recordClassifiedSkip(path, 'Unsupported vanilla texture dimensions; expected an integer multiple of 64x' + reference.height, 'UNSUPPORTED_TARGET', true);
-          continue;
+        if (reference && !reference.custom) {
+          const aligned = alignVanillaSheet(finalBytes, reference);
+          if (!aligned) {
+            recordClassifiedSkip(path, `Invalid vanilla texture; expected an integer multiple of ${reference.width}x${reference.height}`, 'UNSUPPORTED_TARGET', true);
+            continue;
+          }
+          finalBytes = aligned;
         }
 
         const isSnowyGrass = /(^|\/)(grass_block_snow|grass_side_snowed)\.(png|tga)$/i.test(targetPath);
@@ -3270,7 +3281,8 @@ export async function convertBuffer(
             }
           }
         }
-        const alignZombiePbr = (png: Uint8Array | null, fill: number[]): Uint8Array | null => {
+        const alignEntityPbr = (png: Uint8Array | null, fill: number[]): Uint8Array | null => {
+          if (png && reference?.shift) return alignVanillaSheet(png, reference);
           if (!png || !color || color.sourceHeight === color.height) return png;
           const img = decodePngToRgbaSync(png);
           if (!img) return null;
@@ -3295,7 +3307,7 @@ export async function convertBuffer(
             rawSpecPng = await convertBedrockMerToLabPbrSpec(group.merFile.bytes, group.merFile.hasSubsurface);
             convertedMerCache.set(cacheKey, rawSpecPng);
           }
-          const specPng = rawSpecPng ? alignZombiePbr(normalizeJavaBlockAtlasPng(specPath, rawSpecPng), [0, 0, 0, 0]) : null;
+          const specPng = rawSpecPng ? alignEntityPbr(normalizeJavaBlockAtlasPng(specPath, rawSpecPng), [0, 0, 0, 0]) : null;
           if (specPng && dimsMismatch(specPng)) {
             deferTrackedSkip(group.merFile.sourcePath, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
           } else if (specPng && isSafePath(specPath) && isValidJavaAssetPath(specPath)) {
@@ -3313,7 +3325,7 @@ export async function convertBuffer(
         } else if (group.merUniform) {
           const targetDims = javaOutputPngDims.get(formattedBase) ?? { width: 16, height: 16 };
           const rawSpecPng = synthesizeUniformLabPbrSpec(targetDims.width, color?.sourceHeight ?? targetDims.height, group.merUniform.values, group.merUniform.hasSubsurface);
-          const specPng = rawSpecPng ? alignZombiePbr(normalizeJavaBlockAtlasPng(specPath, rawSpecPng), [0, 0, 0, 0]) : null;
+          const specPng = rawSpecPng ? alignEntityPbr(normalizeJavaBlockAtlasPng(specPath, rawSpecPng), [0, 0, 0, 0]) : null;
           if (specPng && isSafePath(specPath) && isValidJavaAssetPath(specPath)) {
             const alreadyWritten = Boolean(targetFiles[specPath]);
             targetFiles[specPath] = [specPng, { level: getFileCompressionLevel(specPath) }];
@@ -3339,7 +3351,7 @@ export async function convertBuffer(
               deferTrackedSkip(group.normalFile.sourcePath, 'Failed to decode Bedrock normal map');
             }
           }
-          const normBytes = rawNormBytes ? alignZombiePbr(normalizeJavaBlockAtlasPng(normPath, rawNormBytes), [128, 128, 255, 255]) : null;
+          const normBytes = rawNormBytes ? alignEntityPbr(normalizeJavaBlockAtlasPng(normPath, rawNormBytes), [128, 128, 255, 255]) : null;
           const primaryNormSrc = usedFallbackHeight ? group.heightmapFile!.sourcePath : (group.normalFile?.sourcePath || group.heightmapFile!.sourcePath);
           if (normBytes && dimsMismatch(normBytes)) {
             deferTrackedSkip(primaryNormSrc, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
