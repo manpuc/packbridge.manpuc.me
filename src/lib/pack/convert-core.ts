@@ -998,6 +998,12 @@ export async function convertBuffer(
     }
   }
 
+  // An original OGG must win before either fallback can claim its output.
+  if (options.enableAudioReencode) {
+    const fallback = /\.(?:mp3|wav)$/i;
+    filePaths.sort((a, b) => Number(fallback.test(a)) - Number(fallback.test(b)));
+  }
+
   let processedCount = 0;
   let lastProgressTime = performance.now();
 
