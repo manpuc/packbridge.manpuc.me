@@ -41,6 +41,9 @@ import {
   type FlipbookEntry,
 } from './processors/animation';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPackFormat, extractMinPackFormat } from './versions';
+import {
+  isBedrockPaintingColor, isPackedPainting, packPaintings, PAINTING_ATLAS, PAINTING_MAP_WARNING, unpackPaintings,
+} from './processors/paintings';
 import { alignVanillaSheet, createVanillaReferences } from './processors/vanilla-references';
 import { createFontAssetFilter } from './processors/font-scope';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
@@ -573,7 +576,9 @@ export async function convertBuffer(
     [...activeFiles()].some(([rel]) => rel.toLowerCase() === BEDROCK_DROWNED_TGA);
 
   const supersededGuiTgas = new Set<string>();
-  const uiMaterialMaps = new Set<string>();
+  const unsupportedMaterialMaps = new Map<string, string>();
+  const javaPaintings = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
+  let unpackedPaintingAtlas = false;
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   interface ClaimedPbrEntry {
     sharedColor?: boolean;
@@ -652,6 +657,7 @@ export async function convertBuffer(
       const colorNormPng = relPath.replace(/\.tga$/i, '.png').toLowerCase();
       const colorStem = colorNormPng.replace(/\.png$/i, '');
       return !(
+        (referencePair && isBedrockPaintingColor(colorNormPng)) ||
         Object.hasOwn(activeB2J, colorNormPng) ||
         Object.hasOwn(fallbackB2J, colorNormPng) ||
         bedrockActiveFiles.has(`${colorStem}.texture_set.json`) ||
@@ -671,11 +677,13 @@ export async function convertBuffer(
       const lastSlash = entry.relPath.lastIndexOf('/');
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
-      // UI sprites have no LabPBR target. A separately named map can still
-      // be a real diffuse or be consumed by a supported material later.
-      if (/^textures\/(?:ui|gui)\//.test(lowerRel)) {
+      // A sliced image has no single LabPBR target. A separately named map
+      // can still be a real diffuse or be used by a supported material.
+      const materialWarning = referencePair && groupKey === PAINTING_ATLAS ? PAINTING_MAP_WARNING
+        : /^textures\/(?:ui|gui)\//.test(lowerRel) ? 'No LabPBR target for Bedrock UI materials' : undefined;
+      if (materialWarning) {
         if (options.enablePbrConversion) {
-          recordClassifiedSkip(entry.sourcePath, 'No LabPBR target for Bedrock UI materials', 'UNSUPPORTED_TARGET', true);
+          recordClassifiedSkip(entry.sourcePath, materialWarning, 'UNSUPPORTED_TARGET', true);
         }
         for (const ref of [parsedTs?.mer, parsedTs?.normal, parsedTs?.heightmap]) {
           if (!ref || ref === parsedTs?.color) continue;
@@ -687,7 +695,7 @@ export async function convertBuffer(
                 getBedrockContainerToModernJavaPaths(rel, targetJavaVersion.packFormat).length) continue;
             const base = classifyBedrockPbrPath(rel)?.baseBedrockTexturePath;
             if (base && (bedrockActiveFiles.has(base) || bedrockActiveFiles.has(base.slice(0, -4) + '.tga'))) continue;
-            uiMaterialMaps.add(rel);
+            unsupportedMaterialMaps.set(rel, materialWarning);
           }
         }
         continue;
@@ -1121,6 +1129,34 @@ export async function convertBuffer(
     }
 
     try {
+      if (referencePair && toBedrock && isPackedPainting(relativePath)) {
+        if (!relativePath.endsWith('.png') || /_[ns]\.png$/.test(relativePath)) {
+          recordClassifiedSkip(path, PAINTING_MAP_WARNING, 'UNSUPPORTED_TARGET', true);
+        } else {
+          javaPaintings.set(relativePath, { sourcePath: path, bytes: content });
+        }
+        continue;
+      }
+      if (referencePair && !toBedrock && relativePath.toLowerCase().replace(/\.tga$/, '.png') === PAINTING_ATLAS) {
+        if (unpackedPaintingAtlas) {
+          recordClassifiedSkip(path, 'Preferred painting atlas already present', 'UNSUPPORTED_TARGET', true);
+          continue;
+        }
+        const result = unpackPaintings(content);
+        if (!result) {
+          recordClassifiedSkip(path, 'Invalid painting atlas; expected an integer multiple of 256x256', 'FORMAT_OR_DECODE_FAILED', true);
+          continue;
+        }
+        const first = report.details.length;
+        writeSlicedOutputs(path, result.files, undefined, true);
+        if (result.warning) {
+          report.details[first].warning = true;
+          report.details[first].reason = result.warning;
+        }
+        unpackedPaintingAtlas = true;
+        continue;
+      }
+
       let vanillaTextureWarning = fontAsset ? 'Font asset copied without glyph or layout conversion (Beta)' : undefined;
       if (vanillaPair || foxAsset || isBedrock26ZombieSheepToJava264 || isBedrock26LeatherToJava264) {
         const merged = mergedVanillaTextures.get(relativePath);
@@ -1240,12 +1276,17 @@ export async function convertBuffer(
             continue;
           }
         }
-        if (!pbrClaim && !colorClaim && uiMaterialMaps.has(lowerRel)) {
-          recordTrackedSkip(path, 'No LabPBR target for Bedrock UI materials', 'UNSUPPORTED_TARGET', true);
+        const materialWarning = unsupportedMaterialMaps.get(lowerRel);
+        if (!pbrClaim && !colorClaim && materialWarning) {
+          recordTrackedSkip(path, materialWarning, 'UNSUPPORTED_TARGET', true);
           continue;
         }
         const pbrInfo = classifyBedrockPbrPath(relativePath);
         if (pbrInfo) {
+          if (referencePair && pbrInfo.type !== 'texture_set' && pbrInfo.baseBedrockTexturePath.toLowerCase() === PAINTING_ATLAS) {
+            recordTrackedSkip(path, PAINTING_MAP_WARNING, 'UNSUPPORTED_TARGET', true);
+            continue;
+          }
           if (vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(pbrInfo.baseBedrockTexturePath, false)) {
             recordTrackedSkip(path, LEGACY_BEDROCK_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
             continue;
@@ -2570,6 +2611,28 @@ export async function convertBuffer(
         reason: err instanceof Error ? err.message : 'Unknown error'
       });
     }
+  }
+
+  if (javaPaintings.size) {
+    let atlas: ReturnType<typeof packPaintings>;
+    try {
+      atlas = packPaintings(javaPaintings);
+    } catch {
+      atlas = null;
+    }
+    const sources = [...javaPaintings.values()];
+    if (typeof atlas === 'string' || atlas === null) {
+      for (const { sourcePath } of sources) {
+        recordClassifiedSkip(sourcePath, atlas ?? 'Failed to process painting atlas',
+          atlas === null ? 'FORMAT_OR_DECODE_FAILED' : 'UNSUPPORTED_TARGET', true);
+      }
+    } else {
+      writeSlicedOutputs(sources[0].sourcePath, { [PAINTING_ATLAS]: atlas }, undefined, true);
+      for (const { sourcePath } of sources.slice(1)) {
+        report.details.push({ filename: sourcePath, status: 'converted', outputPath: PAINTING_ATLAS, reason: 'Merged into painting atlas' });
+      }
+    }
+    javaPaintings.clear();
   }
 
   if (pendingDonkeySaddle) {
