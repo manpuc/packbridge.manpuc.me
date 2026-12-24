@@ -139,9 +139,8 @@ export type SoundMappings = {
 };
 
 // These standalone mappings exist in the checked-in tables and both event
-// catalogs (Java 26.4, Bedrock 1.26.70). Geyser omits some of them or only
-// exposes the opposite direction. Retain exact existing pairs after the
-// upstream count check, without carrying arbitrary obsolete keys forward.
+// catalogs (Java 26.4, Bedrock 1.26.70). Retain exact existing pairs after
+// the upstream count check. New reverse mappings take precedence.
 const REVIEWED_SOUND_ALIASES: SoundMappings = {
   java_to_bedrock: {
     'block.fungus.fall': 'dig.fungus',
@@ -149,6 +148,58 @@ const REVIEWED_SOUND_ALIASES: SoundMappings = {
     'entity.salmon.ambient': 'mob.fish.step',
     'entity.tropical_fish.ambient': 'mob.fish.step',
     'music.nether.warped_forest': 'music.game.warped_forest',
+    // Pinned Geyser replacements for these pairs would remove usable events on
+    // older supported Bedrock clients. Both names still exist in v1.26.70.3.
+    'block.bamboo_wood_hanging_sign.hit': 'step.bamboo_wood_hanging_sign',
+    'block.cherry_wood_hanging_sign.hit': 'step.cherry_wood_hanging_sign',
+    'block.coral_block.place': 'dig.coral',
+    'block.fungus.step': 'dig.fungus',
+    'block.hanging_sign.hit': 'step.hanging_sign',
+    'block.nether_wood_hanging_sign.hit': 'step.nether_wood_hanging_sign',
+    'block.note_block.imitate.wither_skeleton': 'note.witherskeleton',
+    'block.polished_tuff.break': 'break.tuff',
+    'block.polished_tuff.hit': 'hit.tuff',
+    'block.shelf.hit': 'hit.chiseled_bookshelf',
+    'block.slime_block.break': 'hit.slime',
+    'block.slime_block.place': 'use.slime',
+    'block.tuff.break': 'break.tuff',
+    'block.tuff.hit': 'hit.tuff',
+    'block.tuff_bricks.break': 'place.tuff_bricks',
+    'block.tuff_bricks.hit': 'step.tuff_bricks',
+    'block.wet_grass.place': 'use.grass',
+    'block.wet_sponge.fall': 'fall.grass',
+    'block.wool.place': 'use.cloth',
+    'entity.baby_cat.purreow': 'mob.cat.purreow',
+    'entity.cow.death': 'mob.cow.hurt',
+    'entity.elder_guardian.flop': 'mob.guardian.flop',
+    'entity.hostile.splash': 'random.splash',
+    'entity.lingering_potion.throw': 'random.bow',
+    'entity.parrot.imitate.drowned': 'mob.zombie.say',
+    'entity.parrot.imitate.endermite': 'mob.endermite.say',
+    'entity.parrot.imitate.guardian': 'mob.guardian.ambient',
+    'entity.parrot.imitate.phantom': 'mob.phantom.idle',
+    'entity.parrot.imitate.pillager': 'mob.pillager.idle',
+    'entity.parrot.imitate.ravager': 'mob.ravager.ambient',
+    'entity.parrot.imitate.warden': 'mob.warden.clicking',
+    'entity.parrot.imitate.zoglin': 'mob.zoglin.idle',
+    'entity.skeleton.shoot': 'random.bow',
+    'entity.splash_potion.break': 'random.break',
+    'entity.splash_potion.throw': 'random.bow',
+    'entity.villager.work_armorer': 'block.blastfurnace.fire_crackle',
+    'entity.villager.work_butcher': 'block.smoker.smoke',
+    'entity.villager.work_cartographer': 'block.cartography_table.use',
+    'entity.villager.work_cleric': 'random.potion.brewed',
+    'entity.villager.work_farmer': 'block.composter.fill',
+    'entity.villager.work_fisherman': 'block.barrel.open',
+    'entity.villager.work_fletcher': 'dig.wood',
+    'entity.villager.work_librarian': 'item.book.put',
+    'entity.villager.work_shepherd': 'block.loom.use',
+    'entity.villager.work_toolsmith': 'smithing_table.use',
+    'entity.villager.work_weaponsmith': 'block.grindstone.use',
+    'entity.wind_charge.throw': 'random.bow',
+    'entity.zombie.destroy_egg': 'fall.egg',
+    'item.armor.equip_nautilus': 'mob.horse.armor',
+    'item.nautilus_saddle_equip': 'mob.horse.leather',
   },
   bedrock_to_java: {
     'block.cartography_table.use': 'entity.villager.work_cartographer',
@@ -172,7 +223,7 @@ const REVIEWED_SOUND_ALIASES: SoundMappings = {
   },
 };
 
-function applySoundUpdate(content: {
+export function applySoundUpdate(content: {
   sounds_java_to_bedrock?: Record<string, string>;
   sounds_bedrock_to_java?: Record<string, string>;
 }, generated: SoundMappings) {
@@ -180,7 +231,8 @@ function applySoundUpdate(content: {
     const field = `sounds_${direction}` as const;
     const next = { ...generated[direction] };
     for (const [key, alias] of Object.entries(REVIEWED_SOUND_ALIASES[direction])) {
-      if (!Object.hasOwn(next, key) && content[field]?.[key] === alias) next[key] = alias;
+      if (content[field]?.[key] !== alias) continue;
+      if (direction === 'java_to_bedrock' || !Object.hasOwn(next, key)) next[key] = alias;
     }
     content[field] = next;
   }
