@@ -80,7 +80,7 @@ import {
   JAVA_DROWNED_BODY,
   JAVA_DROWNED_OUTER,
 } from './processors/drowned-textures';
-import { convertTgaToPng, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
+import { convertTgaToPng, decodePngToRgbaSync, encodeRgbaToPngSync, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
   javaToBedrockGeometryDetailed,
@@ -1069,6 +1069,10 @@ export async function convertBuffer(
             targetFiles[outputPath] = [bytes, { level: getFileCompressionLevel(outputPath) }];
             targetFileWinners.set(outputPath, path);
             allTargetTextures.add(outputPath);
+            if (!toBedrock && /\.png$/i.test(outputPath)) {
+              const outDims = getPngDimensions(bytes);
+              if (outDims) javaOutputPngDims.set(outputPath, outDims);
+            }
             if (!alreadyWritten) report.convertedCount++;
             const detail: ConversionResult = {
               filename: path, status: 'converted', outputPath,
@@ -1204,6 +1208,16 @@ export async function convertBuffer(
             recordClassifiedSkip(path, 'Adult drowned PBR/texture_set conversion is unsupported because Java and Bedrock drowned atlases differ', 'UNSUPPORTED_TARGET', true);
             continue;
           }
+          // Java zombie/husk sheets are square while Bedrock's are 2:1: crop PBR maps the same way as the diffuse (top half).
+          let labContent = content;
+          if (vanillaPair && options.enableModelConversion && /^assets\/minecraft\/textures\/entity\/zombie\/(?:zombie|husk)\.png$/i.test(labPbrInfo.baseJavaTexturePath)) {
+            const img = decodePngToRgbaSync(content);
+            if (!img || img.width !== img.height) {
+              recordTrackedSkip(path, 'Zombie/husk PBR map is not square like the Java diffuse; skipped to keep dimensions consistent', 'UNSUPPORTED_TARGET', true);
+              continue;
+            }
+            labContent = encodeRgbaToPngSync(img.width, img.height / 2, img.rgba.subarray(0, img.width * (img.height / 2) * 4));
+          }
           const baseBedrock = getTargetContext(labPbrInfo.baseJavaTexturePath, 'java-to-bedrock');
           if (!baseBedrock) {
             report.skippedCount++;
@@ -1225,7 +1239,7 @@ export async function convertBuffer(
 
           if (labPbrInfo.type === 'specular') {
             const allowSubsurface = compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 21, 30]) >= 0;
-            const merRes = await convertLabPbrSpecToBedrockMer(content, allowSubsurface);
+            const merRes = await convertLabPbrSpecToBedrockMer(labContent, allowSubsurface);
             if (!merRes) {
               report.skippedCount++;
               report.details.push({ filename: path, status: 'skipped', reason: 'Failed to decode Java LabPBR specular map' });
@@ -1244,7 +1258,7 @@ export async function convertBuffer(
             }
             continue;
           } else {
-            const normRes = await convertLabPbrNormalToBedrock(content);
+            const normRes = await convertLabPbrNormalToBedrock(labContent);
             if (!normRes) {
               report.skippedCount++;
               report.details.push({ filename: path, status: 'skipped', reason: 'Failed to decode Java LabPBR normal map' });
@@ -3018,6 +3032,8 @@ export async function convertBuffer(
   // Bedrock -> Java PBR Composition Phase (texture_set.json + MER/MERS/Normal/Heightmap -> LabPBR _s/_n)
   if (direction === 'bedrock-to-java' && options.enablePbrConversion && pendingBedrockPbrGroups.size > 0) {
     const convertedMerCache = new Map<string, Uint8Array | null>();
+    const hasV2ZombieVillager = Object.keys(sourceFiles).some(k => /(?:^|\/)textures\/entity\/zombie_villager2\/zombie-villager\.(?:png|tga)$/i.test(k)) ||
+      [...pendingBedrockPbrGroups.keys()].some(k => /^textures\/entity\/zombie_villager2\/zombie-villager/i.test(k));
     for (const group of pendingBedrockPbrGroups.values()) {
       const primaryGroupSrc =
         group.textureSetSourcePath ||
@@ -3040,6 +3056,17 @@ export async function convertBuffer(
           ]) {
             if (src) {
               deferTrackedSkip(src, LEGACY_BEDROCK_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
+            }
+          }
+          continue;
+        }
+        if (
+          hasV2ZombieVillager &&
+          /^textures\/entity\/zombie_villager\/zombie_villager(?:\.(?:png|tga))?$/i.test(group.baseBedrockTexturePath)
+        ) {
+          for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
+            if (src) {
+              recordTrackedSkip(src, 'Legacy zombie_villager PBR is superseded by the zombie_villager2 texture set', 'UNSUPPORTED_TARGET', true);
             }
           }
           continue;
@@ -3098,6 +3125,28 @@ export async function convertBuffer(
           deferTrackedSkip(group.colorAliasFile.sourcePath, 'Target base texture already present');
         }
 
+        // Zombie/husk Bedrock sheets are 2:1 while the Java 26.4 sheets are square: pad PBR maps like the diffuse (bottom half unused).
+        const zombieSquare = (vanillaPair || isBedrock26ZombieSheepToJava264) && options.enableModelConversion === true &&
+          /^assets\/minecraft\/textures\/entity\/zombie\/(?:zombie|husk)\.png$/i.test(formattedBase);
+        const alignZombiePbr = (_base: string, png: Uint8Array | null, fill: number[]): Uint8Array | null => {
+          const dims = png && getPngDimensions(png);
+          const target = javaOutputPngDims.get(formattedBase);
+          if (!png || !dims || !zombieSquare || !target || target.width !== target.height || dims.width !== target.width || dims.height * 2 !== target.height) return png;
+          const img = decodePngToRgbaSync(png);
+          if (!img) return null;
+          const padded = new Uint8Array(img.width * target.height * 4);
+          for (let i = img.rgba.length; i < padded.length; i += 4) padded.set(fill, i);
+          padded.set(img.rgba);
+          return encodeRgbaToPngSync(img.width, target.height, padded);
+        };
+        // Entity PBR maps must match the converted diffuse (composition/split bases such as sheep or donkey change size); otherwise skip with a warning.
+        const dimsMismatch = (png: Uint8Array): boolean => {
+          const target = javaOutputPngDims.get(formattedBase);
+          const dims = getPngDimensions(png);
+          return /^assets\/minecraft\/textures\/entity\//i.test(formattedBase) && !!target && !!dims &&
+            (dims.width !== target.width || dims.height !== target.height);
+        };
+        const DIMS_REASON = 'PBR map size does not match the converted Java texture; skipped to keep maps consistent';
         const specPath = formattedBase.replace(/\.png$/i, '_s.png');
         if (group.merFile) {
           const cacheKey = `${group.merFile.sourcePath}:${group.merFile.hasSubsurface ? 1 : 0}`;
@@ -3106,8 +3155,10 @@ export async function convertBuffer(
             rawSpecPng = await convertBedrockMerToLabPbrSpec(group.merFile.bytes, group.merFile.hasSubsurface);
             convertedMerCache.set(cacheKey, rawSpecPng);
           }
-          const specPng = rawSpecPng ? normalizeJavaBlockAtlasPng(specPath, rawSpecPng) : null;
-          if (specPng && isSafePath(specPath) && isValidJavaAssetPath(specPath)) {
+          const specPng = rawSpecPng ? alignZombiePbr(formattedBase, normalizeJavaBlockAtlasPng(specPath, rawSpecPng), [0, 0, 0, 0]) : null;
+          if (specPng && dimsMismatch(specPng)) {
+            deferTrackedSkip(group.merFile.sourcePath, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
+          } else if (specPng && isSafePath(specPath) && isValidJavaAssetPath(specPath)) {
             const alreadyWritten = Boolean(targetFiles[specPath]);
             targetFiles[specPath] = [specPng, { level: getFileCompressionLevel(specPath) }];
             allTargetTextures.add(specPath);
@@ -3148,9 +3199,12 @@ export async function convertBuffer(
               deferTrackedSkip(group.normalFile.sourcePath, 'Failed to decode Bedrock normal map');
             }
           }
-          const normBytes = rawNormBytes ? normalizeJavaBlockAtlasPng(normPath, rawNormBytes) : null;
+          const normBytes = rawNormBytes ? alignZombiePbr(formattedBase, normalizeJavaBlockAtlasPng(normPath, rawNormBytes), [128, 128, 255, 255]) : null;
           const primaryNormSrc = usedFallbackHeight ? group.heightmapFile!.sourcePath : (group.normalFile?.sourcePath || group.heightmapFile!.sourcePath);
-          if (normBytes && isSafePath(normPath) && isValidJavaAssetPath(normPath)) {
+          if (normBytes && dimsMismatch(normBytes)) {
+            deferTrackedSkip(primaryNormSrc, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
+            if (group.normalFile && group.heightmapFile && !usedFallbackHeight) deferTrackedSkip(group.heightmapFile.sourcePath, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
+          } else if (normBytes && isSafePath(normPath) && isValidJavaAssetPath(normPath)) {
             const alreadyWritten = Boolean(targetFiles[normPath]);
             targetFiles[normPath] = [normBytes, { level: getFileCompressionLevel(normPath) }];
             allTargetTextures.add(normPath);
