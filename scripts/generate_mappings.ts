@@ -138,8 +138,56 @@ export type SoundMappings = {
   bedrock_to_java: Record<string, string>;
 };
 
+// These standalone mappings exist in the checked-in tables and both event
+// catalogs (Java 26.4, Bedrock 1.26.70). Geyser omits some of them or only
+// exposes the opposite direction. Retain exact existing pairs after the
+// upstream count check, without carrying arbitrary obsolete keys forward.
+const REVIEWED_SOUND_ALIASES: SoundMappings = {
+  java_to_bedrock: {
+    'block.fungus.fall': 'dig.fungus',
+    'block.fungus.hit': 'dig.fungus',
+    'entity.salmon.ambient': 'mob.fish.step',
+    'entity.tropical_fish.ambient': 'mob.fish.step',
+    'music.nether.warped_forest': 'music.game.warped_forest',
+  },
+  bedrock_to_java: {
+    'block.cartography_table.use': 'entity.villager.work_cartographer',
+    'block.loom.use': 'entity.villager.work_shepherd',
+    'block.stonecutter.use': 'entity.villager.work_mason',
+    'break.tuff': 'block.tuff.break',
+    'fall.egg': 'entity.zombie.destroy_egg',
+    'hit.tuff': 'block.tuff.hit',
+    'mob.ghast.affectionate_scream': 'entity.ghast.warn',
+    'mob.slime.squish': 'entity.slime.squish',
+    'music.game.warped_forest': 'music.nether.warped_forest',
+    'note.creeper': 'block.note_block.imitate.creeper',
+    'note.enderdragon': 'block.note_block.imitate.ender_dragon',
+    'note.piglin': 'block.note_block.imitate.piglin',
+    'note.skeleton': 'block.note_block.imitate.skeleton',
+    'note.witherskeleton': 'block.note_block.imitate.wither_skeleton',
+    'note.zombie': 'block.note_block.imitate.zombie',
+    'use.cloth': 'block.wool.place',
+    'use.coral': 'block.coral_block.hit',
+    'use.slime': 'block.slime_block.place',
+  },
+};
+
+function applySoundUpdate(content: {
+  sounds_java_to_bedrock?: Record<string, string>;
+  sounds_bedrock_to_java?: Record<string, string>;
+}, generated: SoundMappings) {
+  for (const direction of ['java_to_bedrock', 'bedrock_to_java'] as const) {
+    const field = `sounds_${direction}` as const;
+    const next = { ...generated[direction] };
+    for (const [key, alias] of Object.entries(REVIEWED_SOUND_ALIASES[direction])) {
+      if (!Object.hasOwn(next, key) && content[field]?.[key] === alias) next[key] = alias;
+    }
+    content[field] = next;
+  }
+}
+
 // Pinned to GeyserMC/mappings commit 03224e6f18805cfccff3bea37770320cb62193d2
-// (Update mappings for Minecraft BE 26.70 #132; verified 1,983 j2b / 1,724 b2j).
+// (Update mappings for Minecraft BE 26.70 #132; 1,983 upstream events before vanilla adjustments).
 // When updating: pick a specific commit SHA from GeyserMC/mappings, verify both
 // direction counts and representative keys against that SHA, then bump this constant.
 export const GEYSER_SOUNDS_COMMIT = '03224e6f18805cfccff3bea37770320cb62193d2';
@@ -1028,6 +1076,8 @@ function applyTextureOverrides(content: any, isFallback = false) {
     }
   }
 
+  const oldForwardTargets = new Set(Object.values(content.java_to_bedrock));
+
   delete content.java_to_bedrock['assets/minecraft/textures/block/grass_block_side_overlay.png'];
   delete content.java_to_bedrock['assets/minecraft/textures/blocks/grass_side_overlay.png'];
   delete content.java_to_bedrock['assets/textures/block/grass_block_side_overlay.png'];
@@ -1068,13 +1118,16 @@ function applyTextureOverrides(content: any, isFallback = false) {
     content.java_to_bedrock[javaKey] = bedrockPath;
   }
 
-  // Rebuild bedrock_to_java deterministically from java_to_bedrock so no stale/colliding
-  // reverse entries remain, then apply authoritative overrides on top.
+  // Keep a still-valid reverse choice. Resolve new ties lexically so JSON
+  // insertion order never decides the winner. Explicit overrides win last.
   const rebuiltB2J: Record<string, string> = {};
   for (const [javaKey, bedrockPath] of Object.entries(content.java_to_bedrock) as [string, string][]) {
-    if (!rebuiltB2J[bedrockPath]) {
+    if (!Object.hasOwn(rebuiltB2J, bedrockPath) || javaKey < rebuiltB2J[bedrockPath]) {
       rebuiltB2J[bedrockPath] = javaKey;
     }
+  }
+  for (const [bedrockPath, javaKey] of Object.entries(content.bedrock_to_java) as [string, string][]) {
+    if (content.java_to_bedrock[javaKey] === bedrockPath) rebuiltB2J[bedrockPath] = javaKey;
   }
   for (const [javaFull, bedrockPath] of Object.entries(AUTHORITATIVE_TEXTURE_OVERRIDES)) {
     const javaKey = isFallback ? javaFull.replace(/^assets\/minecraft\//, 'assets/') : javaFull;
@@ -1083,6 +1136,13 @@ function applyTextureOverrides(content: any, isFallback = false) {
   for (const [bedrockPath, javaFull] of Object.entries(AUTHORITATIVE_B2J_ONLY_OVERRIDES)) {
     const javaKey = isFallback ? javaFull.replace(/^assets\/minecraft\//, 'assets/') : javaFull;
     rebuiltB2J[bedrockPath] = javaKey;
+  }
+  // An orphan may be a hand-maintained Bedrock-only alias. Keep deliberate
+  // forward cleanups, but require review before removing a reverse-only key.
+  for (const key of Object.keys(content.bedrock_to_java)) {
+    if (!oldForwardTargets.has(key) && !Object.hasOwn(rebuiltB2J, key)) {
+      throw new Error(`Review reverse-only texture "${key}" before removal or add it to AUTHORITATIVE_B2J_ONLY_OVERRIDES`);
+    }
   }
   content.bedrock_to_java = rebuiltB2J;
 }
@@ -1148,8 +1208,7 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
         minRetentionNumerator,
         minRetentionDenominator
       );
-      content.sounds_java_to_bedrock = rebuilt.java_to_bedrock;
-      content.sounds_bedrock_to_java = rebuilt.bedrock_to_java;
+      applySoundUpdate(content, rebuilt);
     } else {
       // Parse versions from filename, e.g., "1.21.4_to_1.21.50.json"
       const parts = file.replace('.json', '').split('_to_');
@@ -1176,8 +1235,7 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
             minRetentionNumerator,
             minRetentionDenominator
           );
-          content.sounds_java_to_bedrock = geyserSounds.java_to_bedrock;
-          content.sounds_bedrock_to_java = geyserSounds.bedrock_to_java;
+          applySoundUpdate(content, geyserSounds);
         }
         const langMap = getLangMappingsFn(javaVer, bedrockVer);
         validateLanguageMappings(
@@ -1215,8 +1273,7 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
       minRetentionNumerator,
       minRetentionDenominator
     );
-    baseContent.sounds_java_to_bedrock = rebuilt.java_to_bedrock;
-    baseContent.sounds_bedrock_to_java = rebuilt.bedrock_to_java;
+    applySoundUpdate(baseContent, rebuilt);
   } else {
     // Apply authoritative Mojang texture overrides
     if (!langOnly) {
@@ -1235,8 +1292,7 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
           minRetentionNumerator,
           minRetentionDenominator
         );
-        baseContent.sounds_java_to_bedrock = geyserSounds.java_to_bedrock;
-        baseContent.sounds_bedrock_to_java = geyserSounds.bedrock_to_java;
+        applySoundUpdate(baseContent, geyserSounds);
       }
       const defaultLang = getLangMappingsFn('26.3.0', '1.26.60');
       validateLanguageMappings(
