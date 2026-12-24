@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { convertBuffer } from './convert-core';
-import { encodeRgbaToPngSync } from './processors/image';
+import { decodeTgaToRgba, encodeRgbaToPngSync } from './processors/image';
 import { generateItemTexture } from './processors/items';
 
 const slots = ['helmet', 'chestplate', 'leggings', 'boots'];
@@ -34,4 +34,29 @@ it('preserves indexed armor slots when a Java sprite has the same basename', asy
   expect(atlas.iron_chestplate.textures).toBe('textures/items/iron_chestplate');
   const extra = generateItemTexture(new Set(), { boots: 'extra/boots', boots_alt: 'extra/other' });
   expect(JSON.parse(extra).texture_data).toEqual({ boots_alt: { textures: 'extra/other' } });
+});
+
+function layer(alpha = 255) {
+  const pixels = new Uint8Array(32 * 32 * 4);
+  pixels.set([91, 61, 31, alpha], 4);
+  return encodeRgbaToPngSync(32, 32, pixels);
+}
+
+it.each([false, true])('merges only the four leather icons for Bedrock 1.26.60 with models=%s', async model => {
+  const input: Record<string, Uint8Array> = {};
+  for (const slot of [...slots, 'horse_armor']) {
+    input[item + 'leather_' + slot + '.png'] = base;
+    input[item + 'leather_' + slot + '_overlay.png'] = layer();
+  }
+  const { files, report } = await convert(input, '1.26.60', model);
+  for (const slot of slots) {
+    const path = 'textures/items/leather_' + slot;
+    expect(files[path + '.tga']).toBeDefined();
+    expect(decodeTgaToRgba(files[path + '.tga'])!.rgba.slice(0, 8))
+      .toEqual(new Uint8Array([255, 255, 255, 255, 91, 61, 31, 3]));
+    expect(files[path + '_overlay.png']).toBeUndefined();
+  }
+  expect(files['textures/items/leather_horse_armor_overlay.png']).toEqual(layer());
+  expect(report.skippedCount).toBe(0);
+  expect(report.convertedCount).toBe(Object.keys(files).filter(p => !p.endsWith('/')).length);
 });

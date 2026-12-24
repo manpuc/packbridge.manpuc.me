@@ -1158,7 +1158,10 @@ export async function convertBuffer(
       }
 
       let vanillaTextureWarning = fontAsset ? 'Font asset copied without glyph or layout conversion (Beta)' : undefined;
-      if (vanillaPair || foxAsset || isBedrock26ZombieSheepToJava264 || isBedrock26LeatherToJava264) {
+      // The four indexed armor icons also use the same dye mask in Bedrock 1.26.60.
+      const convertLeather = vanillaPair || isBedrock26LeatherToJava264 || (referencePair && toBedrock &&
+        /^assets\/minecraft\/textures\/item\/leather_(?:helmet|chestplate|leggings|boots)(?:_overlay)?\.png$/.test(relativePath));
+      if (convertLeather || foxAsset || isBedrock26ZombieSheepToJava264) {
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {
           report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
@@ -1178,7 +1181,7 @@ export async function convertBuffer(
         }
         const readPeer = (peer: string) => sourceFiles[packRoot + peer] ??
           (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
-        const leather = vanillaPair || isBedrock26LeatherToJava264 ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
+        const leather = convertLeather ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
         const drowned = vanillaPair && !foxAsset && options.enableModelConversion
           ? convertAdultDrownedTexture(
               relativePath, content, toBedrock, readPeer,
