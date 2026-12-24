@@ -40,6 +40,7 @@ import {
   type FlipbookEntry,
 } from './processors/animation';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPackFormat, extractMinPackFormat } from './versions';
+import { createFontAssetFilter } from './processors/font-scope';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
 import { generateUUID, generateManifestContent, generateMcmetaContent, parseJsonc } from './metadata';
 import {
@@ -520,6 +521,9 @@ export async function convertBuffer(
     ? createModelAssetFilter(direction, activeFiles())
     : undefined;
   const toBedrock = direction === 'java-to-bedrock';
+  const skipFontAsset = crossEdition && options.enableFontConversion !== true
+    ? createFontAssetFilter(toBedrock, activeFiles())
+    : undefined;
   const knownJavaSourceFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ??
     JAVA_VERSIONS.find(version => version.id === options.javaVersionId)?.packFormat;
   const knownBedrockSourceVersion = sourceBedrockVersion?.minEngineVersion ?? detectedSourceBedrockMinEngine ??
@@ -596,6 +600,7 @@ export async function convertBuffer(
         continue;
       }
       const lowerRel = rel.toLowerCase();
+      if (skipFontAsset?.(rel)) continue;
       bedrockReadableFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
       if (skipModelAsset?.(rel) || isFoxTexturePath(rel, false) || INVALID_BE_SHIELD.test(rel)) continue;
       bedrockActiveFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
@@ -1012,6 +1017,11 @@ export async function convertBuffer(
         report.details.push({ filename: path, status: 'skipped', reason: `Overridden by active subpack (${activeSubpackFolder})` });
         continue;
       }
+    }
+
+    if (skipFontAsset?.(relativePath)) {
+      recordClassifiedSkip(path, 'Font conversion is disabled (Beta)', 'UNSUPPORTED_TARGET', true);
+      continue;
     }
 
     if (direction === 'java-to-bedrock') {

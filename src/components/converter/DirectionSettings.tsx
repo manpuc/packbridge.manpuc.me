@@ -92,6 +92,8 @@ interface DirectionSettingsProps {
   setEnablePbrConversion: (v: boolean) => void;
   enableModelConversion: boolean;
   setEnableModelConversion: (v: boolean) => void;
+  enableFontConversion: boolean;
+  setEnableFontConversion: (v: boolean) => void;
   t: Translation;
 }
 
@@ -151,14 +153,18 @@ export function DirectionSettings({
   setEnablePbrConversion,
   enableModelConversion,
   setEnableModelConversion,
+  enableFontConversion,
+  setEnableFontConversion,
   t
 }: DirectionSettingsProps) {
   const [isBetaExpanded, setIsBetaExpanded] = useState(false);
+  const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
   const optInBetaCount = [
     enableGuiConversion,
     enableAudioReencode,
     enablePbrConversion,
     enableModelConversion,
+    crossEdition && enableFontConversion,
   ].filter(Boolean).length;
 
   const uiDirection: 'java-to-bedrock' | 'bedrock-to-java' | 'version-update' =
@@ -341,6 +347,15 @@ export function DirectionSettings({
                 onChange={setEnableModelConversion}
                 warningText={t.betaWarningModelConversion}
               />
+              {crossEdition && (
+                <BetaOptionItem
+                  id="font"
+                  label={t.enableFontConversion}
+                  checked={enableFontConversion}
+                  onChange={setEnableFontConversion}
+                  warningText={t.betaWarningFontConversion}
+                />
+              )}
             </div>
           </div>
         </div>

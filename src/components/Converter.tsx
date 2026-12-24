@@ -78,6 +78,7 @@ export default function Converter({
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
   const [enablePbrConversion, setEnablePbrConversion] = useState(false);
   const [enableModelConversion, setEnableModelConversion] = useState(false);
+  const [enableFontConversion, setEnableFontConversion] = useState(false);
   const [dropOrigin, setDropOrigin] = useState<{ x: number; y: number; seq: number } | null>(null);
 
   const lastInputMethodRef = useRef<'drop' | 'file_picker'>('drop');
@@ -104,6 +105,8 @@ export default function Converter({
       // broken-rendering warning was added; other BETA settings are kept.
       const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model_v2`);
       if (savedModel !== null) setEnableModelConversion(savedModel === 'true');
+
+      setEnableFontConversion(localStorage.getItem(`${BETA_KEY_PREFIX}font`) === 'true');
     } catch (e) {
       // Ignore localStorage errors (e.g., in incognito mode)
     }
@@ -460,7 +463,8 @@ export default function Converter({
         enableGuiConversion,
         enableAudioReencode,
         enablePbrConversion,
-        enableModelConversion
+        enableModelConversion,
+        enableFontConversion
       };
       const preloadedBuffer = fileBufferRef.current;
       fileBufferRef.current = null;
@@ -713,6 +717,8 @@ export default function Converter({
           setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
           enableModelConversion={enableModelConversion}
           setEnableModelConversion={persistBeta('model_v2', setEnableModelConversion)}
+          enableFontConversion={enableFontConversion}
+          setEnableFontConversion={persistBeta('font', setEnableFontConversion)}
           t={t}
         />
 

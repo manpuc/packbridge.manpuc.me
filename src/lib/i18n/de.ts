@@ -118,6 +118,8 @@ const de: Translation = {
 	enableAudioReencode: 'Audio neu kodieren (FFmpeg, ~10MB)',
 	enablePbrConversion: 'PBR- / Shader-Map-Konvertierung (RTX ⇄ LabPBR)',
 	enableModelConversion: '3D-Modell-Konvertierung (Geo ⇄ JSON/CEM)',
+	enableFontConversion: 'Schriftarten konvertieren (standardmäßig aus)',
+	betaWarningFontConversion: 'Wenn diese Option aus ist, überspringt PackBridge eigene Schriftarten. Bei aktivierter Option können Zeichen fehlen oder falsch angezeigt werden.',
 	betaWarningAudioReencode: 'Lädt beim ersten Mal ca. 10 MB FFmpeg-Bibliotheken herunter und kodiert .wav/.mp3 sowie Nicht-44,1-kHz-/Nicht-Vorbis-.ogg unter Beibehaltung von Mono-/Stereokanälen neu (erhöht Verarbeitungszeit und CPU-Last).',
 	betaWarningGuiConversion: 'Schneidet icons.png und widgets.png dynamisch zu, was bei HD-Packs den Speicherverbrauch erhöhen kann. Aufgrund struktureller Unterschiede zwischen Java und Bedrock UI passen einige Inventare möglicherweise nicht perfekt.',
 	betaWarningPbrConversion: 'Konvertiert zwischen Bedrock RTX/Deferred PBR-Maps (_mer/_normal) und Java LabPBR-Shader-Maps (_s/_n). Erhöht die Verarbeitungszeit und erfordert eine Shader-Mod (Iris/OptiFine) in Java.',

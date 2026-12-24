@@ -100,6 +100,8 @@ export interface Translation {
 	enableAudioReencode?: string;
 	enablePbrConversion?: string;
 	enableModelConversion?: string;
+	enableFontConversion: string;
+	betaWarningFontConversion: string;
 	betaWarningAudioReencode?: string;
 	betaWarningGuiConversion?: string;
 	betaWarningPbrConversion?: string;

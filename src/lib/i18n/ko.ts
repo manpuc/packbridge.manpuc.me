@@ -118,6 +118,8 @@ const ko: Translation = {
 	enableAudioReencode: '오디오 재인코딩 (FFmpeg, ~10MB)',
 	enablePbrConversion: 'PBR / 셰이더 맵 변환 (RTX ⇄ LabPBR)',
 	enableModelConversion: '3D 커스텀 모델 변환 (Geo ⇄ JSON/CEM)',
+	enableFontConversion: '글꼴 변환 (기본값 꺼짐)',
+	betaWarningFontConversion: '끄면 팩의 사용자 지정 글꼴을 변환하지 않습니다. 켜면 일부 문자가 누락되거나 잘못 표시될 수 있습니다.',
 	betaWarningAudioReencode: '최초 실행 시 약 10MB의 FFmpeg 라이브러리를 로드하여 .wav/.mp3 및 비 44.1kHz/비 Vorbis .ogg를 모노/스테레오 채널을 유지한 채 재인코딩합니다(변환 시간과 CPU 부하 증가).',
 	betaWarningGuiConversion: 'icons.png와 widgets.png를 동적으로 잘라내므로 고해상도 팩에서 메모리 사용량이 늘어날 수 있습니다. 또한 Java와 Bedrock 간의 GUI 구조 차이로 인해 일부 보관함 또는 컨테이너 화면이 완벽하게 맞지 않을 수 있습니다.',
 	betaWarningPbrConversion: 'Bedrock RTX/Deferred PBR 맵(_mer/_normal)과 Java LabPBR 셰이더 맵(_s/_n)을 상호 변환합니다. 픽셀 단위 연산으로 처리 시간이 늘어나며 Java에서는 Iris/OptiFine 등의 모드가 필요합니다.',

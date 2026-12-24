@@ -119,6 +119,8 @@ const ja: Translation = {
 	enableAudioReencode: '音声を再エンコード (FFmpeg, 約10MB)',
 	enablePbrConversion: 'PBR・シェーダーマップ変換 (RTX ⇄ LabPBR)',
 	enableModelConversion: '3Dカスタムモデル変換 (Geo ⇄ JSON/CEM)',
+	enableFontConversion: 'フォント変換（既定OFF）',
+	betaWarningFontConversion: 'OFFではパックのフォントを変換しません。ONでも一部の文字が欠けたり、正しく表示されなかったりする場合があります。',
 	betaWarningAudioReencode: '初回に約10MBのFFmpegライブラリを読み込み、.wav/.mp3や非44.1kHz/非Vorbisの.oggをモノラル/ステレオを維持したまま再エンコードします（変換時間とCPU負荷が増加します）。',
 	betaWarningGuiConversion: 'icons.png / widgets.png の動的切り抜きを行うため高解像度パックではメモリ消費が増加します。また、Java版とBedrock版でGUIのレイアウト構造が異なるため、インベントリやコンテナ画面で一部表示崩れが生じる場合があります。',
 	betaWarningPbrConversion: '統合版RTX/Deferred PBRマップ（_mer/_normal）とJava版シェーダー規格（LabPBR _s/_n）を相互変換します。ピクセル単位の再計算を行うため処理時間が増加し、Java版ではIrisやOptiFine等のシェーダーModが必要です。',
