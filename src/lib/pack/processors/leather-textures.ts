@@ -5,6 +5,7 @@ const javaTextures = 'assets/minecraft/textures/';
 const bedrockItems = 'textures/items/';
 const bedrockArmor = 'textures/models/armor/';
 const leatherItems = /^leather_(helmet|chestplate|leggings|boots|horse_armor)$/;
+export const JAVA_LEATHER_ICON = /^assets\/minecraft\/textures\/item\/leather_(?:helmet|chestplate|leggings|boots)(?:_overlay)?\.png$/;
 
 interface LeatherTexture {
   javaStem: string;
@@ -64,17 +65,20 @@ function mergeLeatherLayers(
   }
 
   const combined = base.rgba.slice();
+  const icon = JAVA_LEATHER_ICON.test(path);
   let fixedPixels = false;
   let partial = false;
   for (let i = 0; i < combined.length; i += 4) {
     const dye = base.rgba[i + 3];
     const fixed = overlay.rgba[i + 3];
     if (fixed !== 0) fixedPixels = true;
-    if ((dye !== 0 && dye !== 255) || (fixed !== 0 && fixed !== 255)) partial = true;
     if (fixed === 255) {
       combined.set(overlay.rgba.subarray(i, i + 3), i);
       combined[i + 3] = info.fixedColorAlpha;
+      // An opaque icon detail completely hides the base alpha at this pixel.
+      if (icon) continue;
     }
+    if ((dye !== 0 && dye !== 255) || (fixed !== 0 && fixed !== 255)) partial = true;
   }
   if (!fixedPixels) return { files: [pngOutput], merged: [overlayPath] };
   if (partial) {

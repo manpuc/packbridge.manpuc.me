@@ -76,7 +76,7 @@ import {
   LEGACY_BEDROCK_SADDLE_WARNING,
   UNSUPPORTED_JAVA_SADDLE_WARNING,
 } from './processors/vanilla-entity-textures';
-import { convertLeatherTexture } from './processors/leather-textures';
+import { convertLeatherTexture, JAVA_LEATHER_ICON } from './processors/leather-textures';
 import { createFoxTextureConverter, hasBedrockFoxModel, isFoxTexturePath } from './processors/fox-textures';
 import {
   BEDROCK_DROWNED_TGA,
@@ -1159,8 +1159,8 @@ export async function convertBuffer(
 
       let vanillaTextureWarning = fontAsset ? 'Font asset copied without glyph or layout conversion (Beta)' : undefined;
       // The four indexed armor icons also use the same dye mask in Bedrock 1.26.60.
-      const convertLeather = vanillaPair || isBedrock26LeatherToJava264 || (referencePair && toBedrock &&
-        /^assets\/minecraft\/textures\/item\/leather_(?:helmet|chestplate|leggings|boots)(?:_overlay)?\.png$/.test(relativePath));
+      const convertLeather = vanillaPair || isBedrock26LeatherToJava264 ||
+        (referencePair && toBedrock && JAVA_LEATHER_ICON.test(relativePath));
       if (convertLeather || foxAsset || isBedrock26ZombieSheepToJava264) {
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {

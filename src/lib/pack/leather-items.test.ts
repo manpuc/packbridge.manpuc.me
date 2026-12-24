@@ -60,3 +60,17 @@ it.each([false, true])('merges only the four leather icons for Bedrock 1.26.60 w
   expect(report.skippedCount).toBe(0);
   expect(report.convertedCount).toBe(Object.keys(files).filter(p => !p.endsWith('/')).length);
 });
+
+it('keeps fixed colors when the only translucent base texel is fully covered', async () => {
+  const path = item + 'leather_chestplate';
+  const target = 'textures/items/leather_chestplate';
+  const input = { [path + '.png']: layer(127), [path + '_overlay.png']: layer() };
+  const { files, report } = await convert(input);
+  expect(files[target + '.tga']).toBeDefined();
+  expect(decodeTgaToRgba(files[target + '.tga'])!.rgba.slice(4, 8)).toEqual(new Uint8Array([91, 61, 31, 3]));
+  expect(report.details.find(d => d.filename === path + '.png')?.warning).toBeFalsy();
+  const partial = await convert({ ...input, [path + '_overlay.png']: layer(254) });
+  expect(partial.files[target + '.tga']).toBeUndefined();
+  expect(partial.files[target + '.png']).toBeDefined();
+  expect(partial.report.details.find(d => d.filename === path + '.png')?.warning).toBe(true);
+});
