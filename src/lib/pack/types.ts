@@ -50,5 +50,6 @@ export interface ConversionOptions {
   enableGuiConversion: boolean;
   enableAudioReencode: boolean;
   enableModelConversion?: boolean;
+  enableFontConversion?: boolean;
   enablePbrConversion?: boolean;
 }

@@ -309,6 +309,22 @@ describe('audio processor & fsb5', () => {
     expect(revokedUrls).toEqual([]);
   });
 
+  it('prefers a supplied OGG to an MP3 with the same name in both directions and ZIP orders', async () => {
+    const ogg = makeOggVorbis(1, 44100);
+    for (const direction of ['java-to-bedrock', 'bedrock-to-java'] as const) {
+      const toBedrock = direction === 'java-to-bedrock';
+      const source = (toBedrock ? 'assets/minecraft/' : '') + 'sounds/custom/hit';
+      const target = (toBedrock ? '' : 'assets/minecraft/') + 'sounds/custom/hit.ogg';
+      const files = { [source + '.mp3']: makeMp3(), [source + '.ogg']: ogg };
+      for (const pack of [files, Object.fromEntries(Object.entries(files).reverse())]) {
+        const { buffer, report } = await convertBuffer(toArrayBuffer(zipSync(pack)), 'test.zip', { ...baseOptions, direction });
+        expect(unzipSync(buffer)[target]).toEqual(ogg);
+        expect(report.details.find(d => d.filename.endsWith('.mp3'))?.reason).toBe('OGG equivalent already present');
+      }
+    }
+    expect(mocks.execCalls).toHaveLength(0);
+  });
+
   it('integrates with convertBuffer: converts .wav/.mp3 to .ogg, skips duplicate .ogg, and surfaces failure warning', async () => {
     const manifest = strToU8(JSON.stringify({
       format_version: 2,

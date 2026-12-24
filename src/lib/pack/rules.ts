@@ -1,4 +1,5 @@
 import type { ConversionDirection } from './types';
+import { javaTextureForFormat } from './java-texture-aliases';
 import { blockRenamesInverse, itemRenamesInverse } from './legacy';
 import mappings from './mappings.json';
 
@@ -19,6 +20,21 @@ export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
   { match: /^assets\/minecraft\/textures\/trims\/color_palettes\/(.*)$/, replace: 'textures/trims/color_palettes/$1' },
   { match: /^assets\/minecraft\/textures\/item\/(.*)_bed\.png$/, replace: 'textures/items/bed_$1.png' },
   { match: /^assets\/minecraft\/textures\/item\/(.*)_spawn_egg\.png$/, replace: 'textures/items/spawn_eggs/spawn_egg_$1.png' },
+  { match: /^assets\/minecraft\/textures\/block\/icicle_frustum\.png$/, replace: 'textures/blocks/icicle_frustrum.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite\.png$/, replace: 'textures/entity/frostbite/frostbite.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/zombie\/frostbite_baby\.png$/, replace: 'textures/entity/frostbite/frostbite_baby.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/projectiles\/arrow\.png$/, replace: 'textures/entity/arrows.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/chicken\/chicken_temperate\.png$/, replace: 'textures/entity/chicken/chicken.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/chicken\/chicken_warm\.png$/, replace: 'textures/entity/chicken/chicken_warm.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/chicken\/chicken_cold\.png$/, replace: 'textures/entity/chicken/chicken_cold.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/pig\/pig_temperate\.png$/, replace: 'textures/entity/pig/pig_v3.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid\/chainmail\.png$/, replace: 'textures/models/armor/chain_1.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid_leggings\/chainmail\.png$/, replace: 'textures/models/armor/chain_2.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid\/gold\.png$/, replace: 'textures/models/armor/gold_1.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid_leggings\/gold\.png$/, replace: 'textures/models/armor/gold_2.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid\/(iron|diamond|netherite|copper)\.png$/, replace: 'textures/models/armor/$1_1.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/equipment\/humanoid_leggings\/(iron|diamond|netherite|copper)\.png$/, replace: 'textures/models/armor/$1_2.png' },
+  { match: /^assets\/minecraft\/textures\/entity\/shield\/shield_base_nopattern\.png$/, replace: 'textures/entity/shield.png' },
   // Generic regex rules as fallback
   { match: /^assets\/minecraft\/textures\/item\/bow\.png$/, replace: 'textures/items/bow_standby.png' },
   { match: /^assets\/minecraft\/textures\/blocks?\/(.*)$/, replace: 'textures/blocks/$1' },
@@ -58,6 +74,21 @@ export const BEDROCK_TO_JAVA_RULES: PathRule[] = [
   { match: /^textures\/items?\/bed_(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1_bed.png' },
   { match: /^textures\/items?\/spawn_eggs\/spawn_egg_(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1_spawn_egg.png' },
   { match: /^textures\/items?\/egg_(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1_spawn_egg.png' },
+  { match: /^textures\/blocks?\/icicle_frustrum\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/icicle_frustum.png' },
+  { match: /^textures\/entity\/frostbite\/frostbite\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite.png' },
+  { match: /^textures\/entity\/frostbite\/frostbite_baby\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/zombie/frostbite_baby.png' },
+  { match: /^textures\/entity\/arrows\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/projectiles/arrow.png' },
+  { match: /^textures\/entity\/chicken\/chicken\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/chicken/chicken_temperate.png' },
+  { match: /^textures\/entity\/chicken\/chicken_warm\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/chicken/chicken_warm.png' },
+  { match: /^textures\/entity\/chicken\/chicken_cold\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/chicken/chicken_cold.png' },
+  { match: /^textures\/entity\/pig\/pig_v3\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/pig/pig_temperate.png' },
+  { match: /^textures\/models\/armor\/chain_1\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid/chainmail.png' },
+  { match: /^textures\/models\/armor\/chain_2\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid_leggings/chainmail.png' },
+  { match: /^textures\/models\/armor\/gold_1\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid/gold.png' },
+  { match: /^textures\/models\/armor\/gold_2\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid_leggings/gold.png' },
+  { match: /^textures\/models\/armor\/(iron|diamond|netherite|copper)_1\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid/$1.png' },
+  { match: /^textures\/models\/armor\/(iron|diamond|netherite|copper)_2\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/equipment/humanoid_leggings/$1.png' },
+  { match: /^textures\/entity\/shield\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/shield/shield_base_nopattern.png' },
   // Generic regex rules as fallback
   { match: /^textures\/blocks?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },
   { match: /^textures\/items?\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/item/$1.png' },
@@ -209,6 +240,13 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
     if (Object.hasOwn(fallbackMappings.java_to_bedrock, lookupPath)) {
       return fallbackMappings.java_to_bedrock[lookupPath];
     }
+    // Resolve newly renamed Java assets through existing, reviewed table keys.
+    const earlierPath = javaTextureForFormat(path, 0);
+    if (earlierPath !== path) {
+      if (Object.hasOwn(activeMappings.java_to_bedrock, earlierPath)) return activeMappings.java_to_bedrock[earlierPath];
+      const aliasKey = earlierPath.replace(/^assets\/minecraft\//, 'assets/');
+      if (Object.hasOwn(fallbackMappings.java_to_bedrock, aliasKey)) return fallbackMappings.java_to_bedrock[aliasKey];
+    }
     // Legacy-normalized paths (e.g. item/bow.png -> items/bow_standby.png) may match legacy activeMappings
     const renamedMatch = path.match(/^assets\/minecraft\/textures\/(block|item)\/(.+)\.png$/);
     if (renamedMatch) {
@@ -224,10 +262,10 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
   } else if (direction === 'bedrock-to-java') {
     const normalizedLookup = path.toLowerCase().replace(/\.tga$/i, '.png');
     // Active version mapping returns full Java path ('assets/minecraft/...')
-    if (Object.hasOwn(activeMappings.bedrock_to_java, path)) {
+    if (activeMappings !== fallbackMappings && Object.hasOwn(activeMappings.bedrock_to_java, path)) {
       return activeMappings.bedrock_to_java[path];
     }
-    if (normalizedLookup !== path && Object.hasOwn(activeMappings.bedrock_to_java, normalizedLookup)) {
+    if (activeMappings !== fallbackMappings && normalizedLookup !== path && Object.hasOwn(activeMappings.bedrock_to_java, normalizedLookup)) {
       return activeMappings.bedrock_to_java[normalizedLookup];
     }
     // Fallback mapping returns 'assets/textures/...' (needs 'assets/minecraft/')

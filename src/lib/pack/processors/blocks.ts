@@ -210,6 +210,12 @@ const BEDROCK_ARRAY_TERRAIN_TILES: Record<string, string[]> = {
   sculk_catalyst_top: ['textures/blocks/sculk_catalyst_top', 'textures/blocks/sculk_catalyst_top_bloom'],
   sculk_shrieker_inner_top: ['textures/blocks/sculk_shrieker_inner_top', 'textures/blocks/sculk_shrieker_can_summon_inner_top'],
   firefly_bush: ['textures/blocks/firefly_bush', 'textures/blocks/firefly_bush_firefly'],
+  brittle_ice: [
+    'textures/blocks/brittle_ice_0',
+    'textures/blocks/brittle_ice_1',
+    'textures/blocks/brittle_ice_2',
+    'textures/blocks/brittle_ice_3',
+  ],
 };
 
 const BEDROCK_QUAD_TERRAIN_TILES = new Set(['flowing_water_grey', 'flowing_water', 'flowing_lava']);

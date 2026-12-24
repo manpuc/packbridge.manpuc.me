@@ -3285,4 +3285,1410 @@ describe('convertBuffer', () => {
     }
     expect((countErr as { safetyReason?: string })?.safetyReason).toBe('too_many_files');
   });
+
+  it('converts Java 1.12.2 <-> 26.3 synthetic packs without wrong-named converted outputs', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(120));
+
+    // 1.12.2 -> 26.3 (8 textures: all valid 1.12.2 flattening renames)
+    const up = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 3, description: '1.12.2 synth' } })),
+          'assets/minecraft/textures/blocks/wool_colored_white.png': tex,
+          'assets/minecraft/textures/blocks/glass_red.png': tex,
+          'assets/minecraft/textures/blocks/concrete_silver.png': tex,
+          'assets/minecraft/textures/blocks/grass_path_top.png': tex,
+          'assets/minecraft/textures/blocks/stone_andesite.png': tex,
+          'assets/minecraft/textures/items/gold_sword.png': tex,
+          'assets/minecraft/textures/items/record_cat.png': tex,
+          'assets/minecraft/textures/items/minecart_normal.png': tex,
+        })
+      ),
+      'synth-112.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '1.12.2',
+        javaVersionId: '26.3.0',
+      }
+    );
+    const upOut = unzipSync(up.buffer);
+    const expectedUp = [
+      'assets/minecraft/textures/block/white_wool.png',
+      'assets/minecraft/textures/block/red_stained_glass.png',
+      'assets/minecraft/textures/block/light_gray_concrete.png',
+      'assets/minecraft/textures/block/dirt_path_top.png',
+      'assets/minecraft/textures/block/andesite.png',
+      'assets/minecraft/textures/item/golden_sword.png',
+      'assets/minecraft/textures/item/music_disc_cat.png',
+      'assets/minecraft/textures/item/minecart.png',
+    ];
+    for (const p of expectedUp) {
+      expect(upOut[p]).toBeDefined();
+    }
+    const wrongUp = up.report.details.filter(
+      (d) =>
+        d.status === 'converted' &&
+        d.outputPath &&
+        /^assets\/minecraft\/textures\/(?:block|item)\//.test(d.outputPath) &&
+        !expectedUp.includes(d.outputPath)
+    );
+    expect(wrongUp).toEqual([]);
+
+    // 26.3 -> 1.12.2 (7 valid renames + 1 modern-only texture with no 1.12.2 equivalent)
+    const down = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 84, description: '26.3 synth' } })),
+          'assets/minecraft/textures/block/white_wool.png': tex,
+          'assets/minecraft/textures/block/red_stained_glass.png': tex,
+          'assets/minecraft/textures/block/light_gray_concrete.png': tex,
+          'assets/minecraft/textures/block/dirt_path_top.png': tex,
+          'assets/minecraft/textures/block/andesite.png': tex,
+          'assets/minecraft/textures/item/golden_sword.png': tex,
+          'assets/minecraft/textures/item/music_disc_cat.png': tex,
+          'assets/minecraft/textures/block/cherry_planks.png': tex,
+        })
+      ),
+      'synth-263.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '26.3.0',
+        javaVersionId: '1.12.2',
+      }
+    );
+    const downOut = unzipSync(down.buffer);
+    const expectedDown = [
+      'assets/minecraft/textures/blocks/wool_colored_white.png',
+      'assets/minecraft/textures/blocks/glass_red.png',
+      'assets/minecraft/textures/blocks/concrete_silver.png',
+      'assets/minecraft/textures/blocks/grass_path_top.png',
+      'assets/minecraft/textures/blocks/stone_andesite.png',
+      'assets/minecraft/textures/items/gold_sword.png',
+      'assets/minecraft/textures/items/record_cat.png',
+    ];
+    for (const p of expectedDown) {
+      expect(downOut[p]).toBeDefined();
+    }
+    expect(downOut['assets/minecraft/textures/blocks/cherry_planks.png']).toBeUndefined();
+    const cherryDetail = down.report.details.find(
+      (d) => d.filename === 'assets/minecraft/textures/block/cherry_planks.png'
+    );
+    expect(cherryDetail?.status).toBe('skipped');
+    expect(cherryDetail?.reason).toMatch(/No equivalent texture name/);
+  });
+
+  it('handles output path collisions deterministically regardless of ZIP entry order', async () => {
+    const texA = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(10));
+    const texB = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(200));
+    const mcmeta = strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Collision' } }));
+
+    // Both legacy blocks/ and modern block/ map to the same Bedrock output path
+    const forward = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': mcmeta,
+          'assets/minecraft/textures/block/oak_planks.png': texA,
+          'assets/minecraft/textures/blocks/planks_oak.png': texB,
+        })
+      ),
+      'fwd.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+    const reverse = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'assets/minecraft/textures/blocks/planks_oak.png': texB,
+          'assets/minecraft/textures/block/oak_planks.png': texA,
+          'pack.mcmeta': mcmeta,
+        })
+      ),
+      'rev.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+
+    const fwdOut = unzipSync(forward.buffer);
+    const revOut = unzipSync(reverse.buffer);
+    expect(fwdOut['textures/blocks/planks_oak.png']).toEqual(revOut['textures/blocks/planks_oak.png']);
+    expect(forward.report.convertedCount).toBe(reverse.report.convertedCount);
+    expect(forward.report.skippedCount).toBe(reverse.report.skippedCount);
+
+    const fwdCollisions = forward.report.details.filter((d) => d.warning && /collision/i.test(d.reason ?? ''));
+    const revCollisions = reverse.report.details.filter((d) => d.warning && /collision/i.test(d.reason ?? ''));
+    expect(fwdCollisions).toHaveLength(1);
+    expect(revCollisions).toEqual(fwdCollisions);
+    expect(fwdCollisions[0].status).toBe('skipped');
+
+    // Only the kept source counts as converted for that output path
+    const oakConverted = forward.report.details.filter(
+      (d) => d.status === 'converted' && d.outputPath === 'textures/blocks/planks_oak.png'
+    );
+    expect(oakConverted).toHaveLength(1);
+  });
+
+  it('treats icon/metadata-only packs as ZERO_CONVERTED, classifies GUI-disabled cleanly, and succeeds for audio-only packs', async () => {
+    const icon = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(90));
+    const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2, 0, 0]);
+
+    // Java icon + metadata only -> ZERO_CONVERTED
+    const javaIconOnly = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Icon Only' } })),
+          'pack.png': icon,
+        })
+      ),
+      'icon-only.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+    expect(javaIconOnly.report.convertedCount).toBe(0);
+    expect(javaIconOnly.report.zeroConversionReason).toBe('NO_CONVERTIBLE_ASSETS');
+
+    // Bedrock icon + metadata only -> ZERO_CONVERTED
+    const bedrockIconOnly = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'Icon Only', uuid: 'a', version: [1, 0, 0] } })),
+          'pack_icon.png': icon,
+        })
+      ),
+      'icon-only.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    expect(bedrockIconOnly.report.convertedCount).toBe(0);
+    expect(bedrockIconOnly.report.zeroConversionReason).toBe('NO_CONVERTIBLE_ASSETS');
+
+    // GUI-only pack with GUI conversion disabled -> classified UNSUPPORTED_TARGET
+    const guiDisabled = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'GUI Only' } })),
+          'assets/minecraft/textures/gui/icons.png': icon,
+        })
+      ),
+      'gui-only.zip',
+      { ...baseOptions, direction: 'java-to-bedrock', enableGuiConversion: false }
+    );
+    expect(guiDisabled.report.convertedCount).toBe(0);
+    expect(guiDisabled.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+    expect(guiDisabled.report.details.some((d) => d.reason === 'GUI conversion disabled')).toBe(true);
+
+    // Audio-only pack -> succeeds
+    const audioOnly = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Audio Only' } })),
+          'assets/minecraft/sounds/custom/ping.ogg': ogg,
+        })
+      ),
+      'audio-only.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+    expect(audioOnly.report.convertedCount).toBeGreaterThan(0);
+    expect(audioOnly.report.zeroConversionReason).toBeUndefined();
+    expect(unzipSync(audioOnly.buffer)['sounds/custom/ping.ogg']).toBeDefined();
+  });
+
+  it('preserves all 96 clock/compass frames across Java 1.12.2 -> 1.13.2, 1.21.4, and 26.3.0', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(100));
+    const entries: Record<string, Uint8Array> = {
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 3, description: 'Dials' } })),
+    };
+    for (let i = 0; i < 64; i++) {
+      entries[`assets/minecraft/textures/items/clock_${String(i).padStart(2, '0')}.png`] = tex;
+    }
+    for (let i = 0; i < 32; i++) {
+      entries[`assets/minecraft/textures/items/compass_${String(i).padStart(2, '0')}.png`] = tex;
+    }
+    const zip = toArrayBuffer(zipSync(entries));
+
+    for (const targetId of ['1.13.0', '1.21.4', '26.3.0']) {
+      const res = await convertBuffer(zip, `dials-${targetId}.zip`, {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '1.12.2',
+        javaVersionId: targetId,
+      });
+      const out = unzipSync(res.buffer);
+      const outDialCount = Object.keys(out).filter((k) =>
+        /^assets\/minecraft\/textures\/item\/(?:clock|compass)_\d{2}\.png$/.test(k)
+      ).length;
+      expect(outDialCount).toBe(96);
+    }
+  });
+
+  it('converts Java 1.12.2 -> 1.13.0 and 1.14.0 with distinct stone_slab, sign, and dye names', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(110));
+    const zip = toArrayBuffer(
+      zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 3, description: '1.13 vs 1.14' } })),
+        'assets/minecraft/textures/blocks/stone_slab_side.png': tex,
+        'assets/minecraft/textures/blocks/stone_slab_top.png': tex,
+        'assets/minecraft/textures/items/sign.png': tex,
+        'assets/minecraft/textures/items/dye_powder_red.png': tex,
+        'assets/minecraft/textures/items/dye_powder_yellow.png': tex,
+        'assets/minecraft/textures/items/dye_powder_green.png': tex,
+      })
+    );
+
+    const out113 = unzipSync(
+      (
+        await convertBuffer(zip, 'to-113.zip', {
+          ...baseOptions,
+          direction: 'java-to-java',
+          sourceJavaVersionId: '1.12.2',
+          javaVersionId: '1.13.0',
+        })
+      ).buffer
+    );
+    expect(out113['assets/minecraft/textures/block/stone_slab_side.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/block/stone_slab_top.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/sign.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/rose_red.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/dandelion_yellow.png']).toBeDefined();
+    expect(out113['assets/minecraft/textures/item/cactus_green.png']).toBeDefined();
+
+    const out114 = unzipSync(
+      (
+        await convertBuffer(zip, 'to-114.zip', {
+          ...baseOptions,
+          direction: 'java-to-java',
+          sourceJavaVersionId: '1.12.2',
+          javaVersionId: '1.14.0',
+        })
+      ).buffer
+    );
+    expect(out114['assets/minecraft/textures/block/smooth_stone_slab_side.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/block/smooth_stone.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/oak_sign.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/red_dye.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/yellow_dye.png']).toBeDefined();
+    expect(out114['assets/minecraft/textures/item/green_dye.png']).toBeDefined();
+  });
+
+  it('keeps non-root item/pack.png as a regular resource and treats same-edition icon/metadata-only packs as ZERO_CONVERTED', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(77));
+
+    // Java item/pack.png must NOT be diverted to pack_icon.png
+    const j2bRes = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Item Pack' } })),
+          'assets/minecraft/textures/item/pack.png': tex,
+        })
+      ),
+      'item-pack.zip',
+      { ...baseOptions, direction: 'java-to-bedrock' }
+    );
+    const j2bOut = unzipSync(j2bRes.buffer);
+    expect(j2bOut['pack_icon.png']).toBeUndefined();
+    expect(j2bOut['textures/items/pack.png']).toBeDefined();
+
+    // Bedrock items/pack.png must NOT be diverted to pack.png
+    const b2jRes = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'Item Pack', uuid: 'b', version: [1, 0, 0] } })),
+          'textures/items/pack.png': tex,
+        })
+      ),
+      'item-pack.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    const b2jOut = unzipSync(b2jRes.buffer);
+    expect(b2jOut['pack.png']).toBeUndefined();
+    expect(b2jOut['assets/minecraft/textures/item/pack.png']).toBeDefined();
+
+    // Same-edition Java icon + metadata only -> ZERO_CONVERTED
+    const j2jIconOnly = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'J2J Icon' } })),
+          'pack.png': tex,
+        })
+      ),
+      'j2j-icon.zip',
+      { ...baseOptions, direction: 'java-to-java', sourceJavaVersionId: '1.21.4', javaVersionId: '26.3.0' }
+    );
+    expect(j2jIconOnly.report.convertedCount).toBe(0);
+    expect(j2jIconOnly.report.zeroConversionReason).toBe('NO_CONVERTIBLE_ASSETS');
+
+    // Same-edition Bedrock icon + metadata only -> ZERO_CONVERTED
+    const b2bIconOnly = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'B2B Icon', uuid: 'c', version: [1, 0, 0] } })),
+          'pack_icon.png': tex,
+        })
+      ),
+      'b2b-icon.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-bedrock', sourceBedrockVersionId: '1.21.50', bedrockVersionId: '1.26.60' }
+    );
+    expect(b2bIconOnly.report.convertedCount).toBe(0);
+    expect(b2bIconOnly.report.zeroConversionReason).toBe('NO_CONVERTIBLE_ASSETS');
+  });
+
+  it('keeps only one converted detail and warns the replaced entry for TGA->PNG and GUI-slice replacements', async () => {
+    const tga = new Uint8Array(18 + 4 * 4 * 4);
+    tga[2] = 2; // uncompressed true-color
+    tga[12] = 4; // width
+    tga[14] = 4; // height
+    tga[16] = 32; // bpp
+    tga[17] = 0x20; // top-left origin
+    tga.fill(50, 18);
+    const png = encodeRgbaToPngSync(4, 4, new Uint8Array(4 * 4 * 4).fill(200));
+
+    // Bedrock TGA + PNG mapping to the same Java stone.png
+    const b2j = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'TGA PNG', uuid: 'd', version: [1, 0, 0] } })),
+          'textures/blocks/stone.TGA': tga,
+          'textures/blocks/stone.png': png,
+        })
+      ),
+      'tga-png.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    const stoneDetails = b2j.report.details.filter((d) => d.outputPath === 'assets/minecraft/textures/block/stone.png');
+    expect(stoneDetails.filter((d) => d.status === 'converted')).toHaveLength(1);
+    expect(stoneDetails.filter((d) => d.status === 'skipped' && d.warning)).toHaveLength(1);
+
+    // GUI sheet sliced fallback replaced by explicit textures/ui/heart.png
+    const iconsSheet = encodeRgbaToPngSync(256, 256, new Uint8Array(256 * 256 * 4).fill(180));
+    const explicitHeart = encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4).fill(255));
+    const b2b = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': strToU8(JSON.stringify({ format_version: 2, header: { name: 'GUI Replace', uuid: 'e', version: [1, 0, 0], min_engine_version: [1, 14, 0] } })),
+          'textures/gui/icons.png': iconsSheet,
+          'textures/ui/heart.png': explicitHeart,
+        })
+      ),
+      'gui-replace.mcpack',
+      {
+        ...baseOptions,
+        direction: 'bedrock-to-bedrock',
+        sourceBedrockVersionId: '1.14.0',
+        bedrockVersionId: '1.21.50',
+        enableGuiConversion: true,
+      }
+    );
+    const heartDetails = b2b.report.details.filter((d) => d.outputPath === 'textures/ui/heart.png');
+    expect(heartDetails.filter((d) => d.status === 'converted')).toHaveLength(1);
+    expect(heartDetails.filter((d) => d.status === 'skipped' && d.warning)).toHaveLength(1);
+  });
+
+  it('converts Java 1.13.0 <-> 1.14.0 bidirectionally with exact stone_slab, sign, and dye names', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(130));
+
+    // 1.13.0 -> 1.14.0 (both share pack_format 4)
+    const up = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 4, description: '1.13 pack' } })),
+          'assets/minecraft/textures/block/stone_slab_side.png': tex,
+          'assets/minecraft/textures/block/stone_slab_top.png': tex,
+          'assets/minecraft/textures/item/sign.png': tex,
+          'assets/minecraft/textures/item/rose_red.png': tex,
+          'assets/minecraft/textures/item/dandelion_yellow.png': tex,
+          'assets/minecraft/textures/item/cactus_green.png': tex,
+        })
+      ),
+      '113-to-114.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '1.13.0',
+        javaVersionId: '1.14.0',
+      }
+    );
+    const upOut = unzipSync(up.buffer);
+    const expected114 = [
+      'assets/minecraft/textures/block/smooth_stone_slab_side.png',
+      'assets/minecraft/textures/block/smooth_stone.png',
+      'assets/minecraft/textures/item/oak_sign.png',
+      'assets/minecraft/textures/item/red_dye.png',
+      'assets/minecraft/textures/item/yellow_dye.png',
+      'assets/minecraft/textures/item/green_dye.png',
+    ];
+    for (const p of expected114) {
+      expect(upOut[p]).toBeDefined();
+    }
+    const wrong114 = up.report.details.filter(
+      (d) =>
+        d.status === 'converted' &&
+        d.outputPath &&
+        /^assets\/minecraft\/textures\/(?:block|item)\//.test(d.outputPath) &&
+        !expected114.includes(d.outputPath)
+    );
+    expect(wrong114).toEqual([]);
+
+    // 1.14.0 -> 1.13.0 (both share pack_format 4)
+    const down = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 4, description: '1.14 pack' } })),
+          'assets/minecraft/textures/block/smooth_stone_slab_side.png': tex,
+          'assets/minecraft/textures/block/smooth_stone.png': tex,
+          'assets/minecraft/textures/item/oak_sign.png': tex,
+          'assets/minecraft/textures/item/red_dye.png': tex,
+          'assets/minecraft/textures/item/yellow_dye.png': tex,
+          'assets/minecraft/textures/item/green_dye.png': tex,
+        })
+      ),
+      '114-to-113.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '1.14.0',
+        javaVersionId: '1.13.0',
+      }
+    );
+    const downOut = unzipSync(down.buffer);
+    const expected113 = [
+      'assets/minecraft/textures/block/stone_slab_side.png',
+      'assets/minecraft/textures/block/stone_slab_top.png',
+      'assets/minecraft/textures/item/sign.png',
+      'assets/minecraft/textures/item/rose_red.png',
+      'assets/minecraft/textures/item/dandelion_yellow.png',
+      'assets/minecraft/textures/item/cactus_green.png',
+    ];
+    for (const p of expected113) {
+      expect(downOut[p]).toBeDefined();
+    }
+    const wrong113 = down.report.details.filter(
+      (d) =>
+        d.status === 'converted' &&
+        d.outputPath &&
+        /^assets\/minecraft\/textures\/(?:block|item)\//.test(d.outputPath) &&
+        !expected113.includes(d.outputPath)
+    );
+    expect(wrong113).toEqual([]);
+  });
+
+  it('converts Java 1.14 dyes to Bedrock accurately for both explicit 1.14.0 and auto-detected pack_format 4', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(140));
+    const zip = toArrayBuffer(
+      zipSync({
+        'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 4, description: '1.14 dyes' } })),
+        'assets/minecraft/textures/item/red_dye.png': tex,
+        'assets/minecraft/textures/item/yellow_dye.png': tex,
+        'assets/minecraft/textures/item/green_dye.png': tex,
+      })
+    );
+
+    const cases: Array<{ label: string; sourceJavaVersionId?: string }> = [
+      { label: 'explicit', sourceJavaVersionId: '1.14.0' },
+      { label: 'auto' },
+    ];
+
+    for (const c of cases) {
+      const res = await convertBuffer(zip, `114-dyes-${c.label}.zip`, {
+        ...baseOptions,
+        direction: 'java-to-bedrock',
+        ...(c.sourceJavaVersionId ? { sourceJavaVersionId: c.sourceJavaVersionId } : {}),
+      });
+      const out = unzipSync(res.buffer);
+      expect(out['textures/items/dye_powder_red.png']).toBeDefined();
+      expect(out['textures/items/dye_powder_yellow.png']).toBeDefined();
+      expect(out['textures/items/dye_powder_green.png']).toBeDefined();
+      expect(out['textures/items/rose_red.png']).toBeUndefined();
+      expect(out['textures/items/dandelion_yellow.png']).toBeUndefined();
+      expect(out['textures/items/cactus_green.png']).toBeUndefined();
+
+      const itemTexture = JSON.parse(strFromU8(out['textures/item_texture.json']));
+      const serialized = JSON.stringify(itemTexture);
+      expect(serialized).toContain('textures/items/dye_powder_red');
+      expect(serialized).toContain('textures/items/dye_powder_yellow');
+      expect(serialized).toContain('textures/items/dye_powder_green');
+      expect(serialized).not.toContain('rose_red');
+      expect(serialized).not.toContain('dandelion_yellow');
+      expect(serialized).not.toContain('cactus_green');
+    }
+  });
+
+  it('converts bidirectionally between Java 26.4 and Bedrock 1.26.70/1.26.71 without regressing 26.3/1.26.60', async () => {
+    const stonePng = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
+
+    const java264Zip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'Java 26.4' } })),
+      'assets/minecraft/textures/block/stone.png': stonePng,
+      'assets/minecraft/lang/en_us.json': strToU8(JSON.stringify({ 'block.minecraft.stone': 'Stone' })),
+    });
+
+    const j2b70 = await convertBuffer(toArrayBuffer(java264Zip), 'java-26-4.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.70',
+    });
+    expect(j2b70.report.convertedCount).toBeGreaterThan(0);
+    expect(j2b70.report.skippedCount).toBe(0);
+    expect(j2b70.report.errorCount).toBe(0);
+    const out70 = unzipSync(j2b70.buffer);
+    const manifest70 = JSON.parse(strFromU8(out70['manifest.json']));
+    expect(manifest70.header.min_engine_version).toEqual([1, 26, 70]);
+    expect(out70['textures/blocks/stone.png']).toBeDefined();
+    expect(out70['texts/en_US.lang']).toBeDefined();
+
+    const bedrock2670Zip = zipSync({
+      'manifest.json': strToU8(
+        JSON.stringify({
+          format_version: 2,
+          header: {
+            name: 'Bedrock 1.26.70',
+            description: 'Test',
+            uuid: '11111111-1111-4111-8111-111111111111',
+            version: [1, 0, 0],
+            min_engine_version: [1, 26, 70],
+          },
+          modules: [
+            {
+              type: 'resources',
+              uuid: '22222222-2222-4222-8222-222222222222',
+              version: [1, 0, 0],
+            },
+          ],
+        })
+      ),
+      'textures/blocks/stone.png': stonePng,
+    });
+
+    const b2j264 = await convertBuffer(toArrayBuffer(bedrock2670Zip), 'bedrock-1-26-70.mcpack', {
+      ...baseOptions,
+      direction: 'bedrock-to-java',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.70',
+    });
+    expect(b2j264.report.convertedCount).toBeGreaterThan(0);
+    expect(b2j264.report.skippedCount).toBe(0);
+    expect(b2j264.report.errorCount).toBe(0);
+    const outJava = unzipSync(b2j264.buffer);
+    const mcmeta = JSON.parse(strFromU8(outJava['pack.mcmeta']));
+    expect(mcmeta.pack.pack_format).toBe(104);
+    expect(mcmeta.pack.min_format).toBe(104);
+    expect(mcmeta.pack.max_format).toBe(104);
+    expect(outJava['assets/minecraft/textures/block/stone.png']).toBeDefined();
+
+    const j2b71 = await convertBuffer(toArrayBuffer(java264Zip), 'java-26-4-to-71.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.71',
+    });
+    expect(j2b71.report.convertedCount).toBeGreaterThan(0);
+    expect(j2b71.report.errorCount).toBe(0);
+    const manifest71 = JSON.parse(strFromU8(unzipSync(j2b71.buffer)['manifest.json']));
+    expect(manifest71.header.min_engine_version).toEqual([1, 26, 71]);
+
+    const java263Zip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 97, description: 'Java 26.3' } })),
+      'assets/minecraft/textures/block/stone.png': stonePng,
+    });
+    const j2b60 = await convertBuffer(toArrayBuffer(java263Zip), 'java-26-3.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.3.0',
+      bedrockVersionId: '1.26.60',
+    });
+    expect(j2b60.report.convertedCount).toBeGreaterThan(0);
+    expect(j2b60.report.errorCount).toBe(0);
+    const manifest60 = JSON.parse(strFromU8(unzipSync(j2b60.buffer)['manifest.json']));
+    expect(manifest60.header.min_engine_version).toEqual([1, 26, 60]);
+  });
+
+  it('defaults omitted bedrockVersionId to 1.26.70', async () => {
+    const stonePng = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
+    const java264Zip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'Java 26.4' } })),
+      'assets/minecraft/textures/block/stone.png': stonePng,
+    });
+    const res = await convertBuffer(toArrayBuffer(java264Zip), 'java-default-bedrock.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: undefined,
+    });
+    const manifest = JSON.parse(strFromU8(unzipSync(res.buffer)['manifest.json']));
+    expect(manifest.header.min_engine_version).toEqual([1, 26, 70]);
+  });
+
+  it('maps Java 26.4 <-> Bedrock 1.26.70 icicle/frostbite paths and official terrain/item texture keys', async () => {
+    const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
+    const javaZip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'Java 26.4' } })),
+      'assets/minecraft/textures/block/icicle_frustum.png': png,
+      'assets/minecraft/textures/entity/zombie/frostbite.png': png,
+      'assets/minecraft/textures/entity/zombie/frostbite_baby.png': png,
+      'assets/minecraft/textures/entity/zombie/frostbite_outer_layer.png': png,
+      'assets/minecraft/textures/item/frostbite_spawn_egg.png': png,
+      'assets/minecraft/textures/block/brittle_ice_0.png': png,
+      'assets/minecraft/textures/block/brittle_ice_1.png': png,
+      'assets/minecraft/textures/block/brittle_ice_2.png': png,
+      'assets/minecraft/textures/block/brittle_ice_3.png': png,
+      'assets/minecraft/textures/block/polished_calcite.png': png,
+      'assets/minecraft/textures/block/polished_calcite_slab_side.png': png,
+      'assets/minecraft/textures/item/music_disc_flurry.png': png,
+    });
+
+    const j2b = await convertBuffer(toArrayBuffer(javaZip), 'java-26-4-assets.zip', {
+      ...baseOptions,
+      direction: 'java-to-bedrock',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.70',
+    });
+    expect(j2b.report.errorCount).toBe(0);
+    const outB = unzipSync(j2b.buffer);
+    expect(outB['textures/blocks/icicle_frustrum.png']).toBeDefined();
+    expect(outB['textures/blocks/icicle_frustum.png']).toBeUndefined();
+    expect(outB['textures/entity/frostbite/frostbite.png']).toBeDefined();
+    expect(outB['textures/entity/frostbite/frostbite_baby.png']).toBeDefined();
+    expect(outB['textures/entity/zombie/frostbite.png']).toBeUndefined();
+    expect(outB['textures/entity/zombie/frostbite_baby.png']).toBeUndefined();
+    expect(outB['textures/entity/zombie/frostbite_outer_layer.png']).toBeUndefined();
+    expect(outB['textures/items/spawn_eggs/spawn_egg_frostbite.png']).toBeDefined();
+
+    const outerSkip = j2b.report.details.find(
+      (d) => d.filename === 'assets/minecraft/textures/entity/zombie/frostbite_outer_layer.png'
+    );
+    expect(outerSkip).toMatchObject({ status: 'skipped', warning: true });
+
+    const terrain = JSON.parse(strFromU8(outB['textures/terrain_texture.json']));
+    expect(terrain.texture_data.brittle_ice).toEqual({
+      textures: [
+        'textures/blocks/brittle_ice_0',
+        'textures/blocks/brittle_ice_1',
+        'textures/blocks/brittle_ice_2',
+        'textures/blocks/brittle_ice_3',
+      ],
+    });
+    expect(terrain.texture_data.brittle_ice_0).toBeUndefined();
+    expect(terrain.texture_data.polished_calcite).toEqual({ textures: 'textures/blocks/polished_calcite' });
+    expect(terrain.texture_data.polished_calcite_side).toEqual({ textures: 'textures/blocks/polished_calcite_slab_side' });
+    expect(terrain.texture_data.polished_calcite_slab_side).toBeUndefined();
+
+    const itemTex = JSON.parse(strFromU8(outB['textures/item_texture.json']));
+    expect(itemTex.texture_data.record_flurry).toEqual({ textures: 'textures/items/music_disc_flurry' });
+    expect(itemTex.texture_data.music_disc_flurry).toBeUndefined();
+    expect(outB['textures/items/music_disc_flurry.png']).toBeDefined();
+
+    const bedrockZip = zipSync({
+      'manifest.json': strToU8(
+        JSON.stringify({
+          format_version: 2,
+          header: {
+            name: 'Bedrock 1.26.70',
+            description: 'Test',
+            uuid: '11111111-1111-4111-8111-111111111111',
+            version: [1, 0, 0],
+            min_engine_version: [1, 26, 70],
+          },
+          modules: [
+            {
+              type: 'resources',
+              uuid: '22222222-2222-4222-8222-222222222222',
+              version: [1, 0, 0],
+            },
+          ],
+        })
+      ),
+      'textures/blocks/icicle_frustrum.png': png,
+      'textures/entity/frostbite/frostbite.png': png,
+      'textures/entity/frostbite/frostbite_baby.png': png,
+      'textures/items/spawn_eggs/spawn_egg_frostbite.png': png,
+    });
+    const b2j = await convertBuffer(toArrayBuffer(bedrockZip), 'bedrock-1-26-70-assets.mcpack', {
+      ...baseOptions,
+      direction: 'bedrock-to-java',
+      javaVersionId: '26.4.0',
+      bedrockVersionId: '1.26.70',
+    });
+    expect(b2j.report.errorCount).toBe(0);
+    expect(b2j.report.skippedCount).toBe(0);
+    const outJ = unzipSync(b2j.buffer);
+    expect(outJ['assets/minecraft/textures/block/icicle_frustum.png']).toBeDefined();
+    expect(outJ['assets/minecraft/textures/block/icicle_frustrum.png']).toBeUndefined();
+    expect(outJ['assets/minecraft/textures/entity/zombie/frostbite.png']).toBeDefined();
+    expect(outJ['assets/minecraft/textures/entity/zombie/frostbite_baby.png']).toBeDefined();
+    expect(outJ['assets/minecraft/textures/item/frostbite_spawn_egg.png']).toBeDefined();
+  });
+
+  it('migrates Java 26.3 <-> 26.4 GUI sprites and skips removed sprites with warning', async () => {
+    const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
+    const java263Zip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 97, description: 'Java 26.3' } })),
+      'assets/minecraft/textures/gui/sprites/friends/button.png': png,
+      'assets/minecraft/textures/gui/sprites/friends/button_highlighted.png': png,
+      'assets/minecraft/textures/gui/sprites/friends/loading.png': png,
+      'assets/minecraft/textures/gui/sprites/friends/button_disabled.png': png,
+      'assets/minecraft/textures/gui/sprites/friends/remove.png': png,
+      'assets/minecraft/textures/gui/sprites/pause_menu/player_reporting.png': png,
+      'assets/minecraft/textures/gui/sprites/toast/social_interactions.png': png,
+    });
+
+    const up = await convertBuffer(toArrayBuffer(java263Zip), 'java-26-3-to-26-4.zip', {
+      ...baseOptions,
+      direction: 'java-to-java',
+      sourceJavaVersionId: '26.3.0',
+      javaVersionId: '26.4.0',
+    });
+    expect(up.report.errorCount).toBe(0);
+    const outUp = unzipSync(up.buffer);
+    expect(outUp['assets/minecraft/textures/gui/sprites/friends/tab.png']).toBeDefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/friends/tab_highlighted.png']).toBeDefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/widget/loading.png']).toBeDefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/friends/button.png']).toBeUndefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/friends/button_highlighted.png']).toBeUndefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/friends/loading.png']).toBeUndefined();
+
+    for (const removed of [
+      'assets/minecraft/textures/gui/sprites/friends/button_disabled.png',
+      'assets/minecraft/textures/gui/sprites/friends/remove.png',
+      'assets/minecraft/textures/gui/sprites/pause_menu/player_reporting.png',
+      'assets/minecraft/textures/gui/sprites/toast/social_interactions.png',
+    ]) {
+      expect(outUp[removed]).toBeUndefined();
+      expect(up.report.details.find((d) => d.filename === removed)).toMatchObject({
+        status: 'skipped',
+        warning: true,
+      });
+    }
+
+    const java264Zip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'Java 26.4' } })),
+      'assets/minecraft/textures/gui/sprites/friends/tab.png': png,
+      'assets/minecraft/textures/gui/sprites/friends/tab_highlighted.png': png,
+      'assets/minecraft/textures/gui/sprites/widget/loading.png': png,
+    });
+    const down = await convertBuffer(toArrayBuffer(java264Zip), 'java-26-4-to-26-3.zip', {
+      ...baseOptions,
+      direction: 'java-to-java',
+      sourceJavaVersionId: '26.4.0',
+      javaVersionId: '26.3.0',
+    });
+    expect(down.report.errorCount).toBe(0);
+    expect(down.report.skippedCount).toBe(0);
+    const outDown = unzipSync(down.buffer);
+    expect(outDown['assets/minecraft/textures/gui/sprites/friends/button.png']).toBeDefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/friends/button_highlighted.png']).toBeDefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/friends/loading.png']).toBeDefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/friends/tab.png']).toBeUndefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/friends/tab_highlighted.png']).toBeUndefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/widget/loading.png']).toBeUndefined();
+  });
+
+  it('renames pause_menu/social_interactions <-> feedback bidirectionally in Java 26.3 <-> 26.4', async () => {
+    const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(90));
+    const mcmeta = strToU8(JSON.stringify({ gui: { scaling: { type: 'stretch' } } }));
+
+    const up = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 97, description: '26.3' } })),
+          'assets/minecraft/textures/gui/sprites/pause_menu/social_interactions.png': png,
+          'assets/minecraft/textures/gui/sprites/pause_menu/social_interactions.png.mcmeta': mcmeta,
+        })
+      ),
+      'social-up.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '26.3.0',
+        javaVersionId: '26.4.0',
+      }
+    );
+    const outUp = unzipSync(up.buffer);
+    expect(outUp['assets/minecraft/textures/gui/sprites/pause_menu/feedback.png']).toBeDefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/pause_menu/feedback.png.mcmeta']).toBeDefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/pause_menu/social_interactions.png']).toBeUndefined();
+    expect(outUp['assets/minecraft/textures/gui/sprites/pause_menu/social_interactions.png.mcmeta']).toBeUndefined();
+
+    const down = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: '26.4' } })),
+          'assets/minecraft/textures/gui/sprites/pause_menu/feedback.png': png,
+          'assets/minecraft/textures/gui/sprites/pause_menu/feedback.png.mcmeta': mcmeta,
+        })
+      ),
+      'social-down.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-java',
+        sourceJavaVersionId: '26.4.0',
+        javaVersionId: '26.3.0',
+      }
+    );
+    const outDown = unzipSync(down.buffer);
+    expect(outDown['assets/minecraft/textures/gui/sprites/pause_menu/social_interactions.png']).toBeDefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/pause_menu/social_interactions.png.mcmeta']).toBeDefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/pause_menu/feedback.png']).toBeUndefined();
+    expect(outDown['assets/minecraft/textures/gui/sprites/pause_menu/feedback.png.mcmeta']).toBeUndefined();
+  });
+
+  it('prefers target-version GUI sprite PNG and .mcmeta pair regardless of ZIP entry order', async () => {
+    const oldPng = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(10));
+    const newPng = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(200));
+    const oldMeta = strToU8(JSON.stringify({ gui: { scaling: { type: 'stretch' } }, marker: 'old' }));
+    const newMeta = strToU8(JSON.stringify({ gui: { scaling: { type: 'stretch' } }, marker: 'new' }));
+    const packMeta263 = strToU8(JSON.stringify({ pack: { pack_format: 97, description: 'both' } }));
+    const packMeta264 = strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'both' } }));
+
+    // Targeting 26.4: friends/tab.png + tab.png.mcmeta must win over friends/button.png + button.png.mcmeta
+    const upOldFirst = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': packMeta263,
+          'assets/minecraft/textures/gui/sprites/friends/button.png': oldPng,
+          'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta': oldMeta,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png': newPng,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta': newMeta,
+        })
+      ),
+      'gui-collide-up-old-first.zip',
+      { ...baseOptions, direction: 'java-to-java', sourceJavaVersionId: '26.3.0', javaVersionId: '26.4.0' }
+    );
+    const upNewFirst = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': packMeta263,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png': newPng,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta': newMeta,
+          'assets/minecraft/textures/gui/sprites/friends/button.png': oldPng,
+          'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta': oldMeta,
+        })
+      ),
+      'gui-collide-up-new-first.zip',
+      { ...baseOptions, direction: 'java-to-java', sourceJavaVersionId: '26.3.0', javaVersionId: '26.4.0' }
+    );
+
+    for (const res of [upOldFirst, upNewFirst]) {
+      const out = unzipSync(res.buffer);
+      expect(out['assets/minecraft/textures/gui/sprites/friends/tab.png']).toEqual(newPng);
+      expect(strFromU8(out['assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta'])).toBe(strFromU8(newMeta));
+      expect(out['assets/minecraft/textures/gui/sprites/friends/button.png']).toBeUndefined();
+      expect(res.report.details.find((d) => d.filename === 'assets/minecraft/textures/gui/sprites/friends/button.png')).toMatchObject({
+        status: 'skipped',
+        warning: true,
+      });
+      expect(res.report.details.find((d) => d.filename === 'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta')).toMatchObject({
+        status: 'skipped',
+        warning: true,
+      });
+    }
+    expect(upOldFirst.report.convertedCount).toBe(upNewFirst.report.convertedCount);
+    expect(upOldFirst.report.skippedCount).toBe(upNewFirst.report.skippedCount);
+
+    // Targeting 26.4 when target PNG has NO .mcmeta: old .mcmeta must NOT pair with target PNG
+    const upNoNewMeta = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': packMeta263,
+          'assets/minecraft/textures/gui/sprites/friends/button.png': oldPng,
+          'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta': oldMeta,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png': newPng,
+        })
+      ),
+      'gui-collide-no-new-meta.zip',
+      { ...baseOptions, direction: 'java-to-java', sourceJavaVersionId: '26.3.0', javaVersionId: '26.4.0' }
+    );
+    const outNoNewMeta = unzipSync(upNoNewMeta.buffer);
+    expect(outNoNewMeta['assets/minecraft/textures/gui/sprites/friends/tab.png']).toEqual(newPng);
+    expect(outNoNewMeta['assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta']).toBeUndefined();
+
+    // Targeting 26.3: friends/button.png + button.png.mcmeta must win in both ZIP orders
+    const downNewFirst = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': packMeta264,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png': newPng,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta': newMeta,
+          'assets/minecraft/textures/gui/sprites/friends/button.png': oldPng,
+          'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta': oldMeta,
+        })
+      ),
+      'gui-collide-down-new-first.zip',
+      { ...baseOptions, direction: 'java-to-java', sourceJavaVersionId: '26.4.0', javaVersionId: '26.3.0' }
+    );
+    const downOldFirst = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': packMeta264,
+          'assets/minecraft/textures/gui/sprites/friends/button.png': oldPng,
+          'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta': oldMeta,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png': newPng,
+          'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta': newMeta,
+        })
+      ),
+      'gui-collide-down-old-first.zip',
+      { ...baseOptions, direction: 'java-to-java', sourceJavaVersionId: '26.4.0', javaVersionId: '26.3.0' }
+    );
+    for (const res of [downNewFirst, downOldFirst]) {
+      const out = unzipSync(res.buffer);
+      expect(out['assets/minecraft/textures/gui/sprites/friends/button.png']).toEqual(oldPng);
+      expect(strFromU8(out['assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta'])).toBe(strFromU8(oldMeta));
+      expect(res.report.details.find((d) => d.filename === 'assets/minecraft/textures/gui/sprites/friends/tab.png')).toMatchObject({
+        status: 'skipped',
+        warning: true,
+      });
+    }
+    expect(downNewFirst.report.convertedCount).toBe(downOldFirst.report.convertedCount);
+    expect(downNewFirst.report.skippedCount).toBe(downOldFirst.report.skippedCount);
+  });
+
+  it('ignores orphaned .mcmeta from the other rename path in both ZIP orders whether or not the adopted PNG has .mcmeta', async () => {
+    const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(123));
+    const adoptedMeta = strToU8(JSON.stringify({ gui: { scaling: { type: 'stretch' } }, marker: 'adopted' }));
+    const orphanMeta = strToU8(JSON.stringify({ gui: { scaling: { type: 'stretch' } }, marker: 'orphan' }));
+
+    const scenarios: Array<{
+      label: string;
+      packFormat: number;
+      sourceJavaVersionId: string;
+      javaVersionId: string;
+      adoptedPngSrc: string;
+      adoptedMetaSrc: string;
+      orphanMetaSrc: string;
+      expectedOutPng: string;
+      expectedOutMeta: string;
+    }> = [
+      {
+        label: '26.3->26.4 orphan tab.png.mcmeta',
+        packFormat: 97,
+        sourceJavaVersionId: '26.3.0',
+        javaVersionId: '26.4.0',
+        adoptedPngSrc: 'assets/minecraft/textures/gui/sprites/friends/button.png',
+        adoptedMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta',
+        orphanMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta',
+        expectedOutPng: 'assets/minecraft/textures/gui/sprites/friends/tab.png',
+        expectedOutMeta: 'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta',
+      },
+      {
+        label: '26.4->26.3 orphan button.png.mcmeta',
+        packFormat: 104,
+        sourceJavaVersionId: '26.4.0',
+        javaVersionId: '26.3.0',
+        adoptedPngSrc: 'assets/minecraft/textures/gui/sprites/friends/tab.png',
+        adoptedMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/tab.png.mcmeta',
+        orphanMetaSrc: 'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta',
+        expectedOutPng: 'assets/minecraft/textures/gui/sprites/friends/button.png',
+        expectedOutMeta: 'assets/minecraft/textures/gui/sprites/friends/button.png.mcmeta',
+      },
+    ];
+
+    for (const s of scenarios) {
+      const packMeta = strToU8(JSON.stringify({ pack: { pack_format: s.packFormat, description: s.label } }));
+
+      for (const hasAdoptedMeta of [true, false]) {
+        for (const orphanFirst of [true, false]) {
+          const entries: Record<string, Uint8Array> = { 'pack.mcmeta': packMeta };
+          if (orphanFirst) {
+            entries[s.orphanMetaSrc] = orphanMeta;
+            entries[s.adoptedPngSrc] = png;
+            if (hasAdoptedMeta) entries[s.adoptedMetaSrc] = adoptedMeta;
+          } else {
+            entries[s.adoptedPngSrc] = png;
+            if (hasAdoptedMeta) entries[s.adoptedMetaSrc] = adoptedMeta;
+            entries[s.orphanMetaSrc] = orphanMeta;
+          }
+
+          const res = await convertBuffer(
+            toArrayBuffer(zipSync(entries)),
+            `${s.label}-${hasAdoptedMeta ? 'with' : 'without'}-${orphanFirst ? 'orphan-first' : 'orphan-last'}.zip`,
+            {
+              ...baseOptions,
+              direction: 'java-to-java',
+              sourceJavaVersionId: s.sourceJavaVersionId,
+              javaVersionId: s.javaVersionId,
+            }
+          );
+
+          const out = unzipSync(res.buffer);
+          expect(out[s.expectedOutPng]).toEqual(png);
+          if (hasAdoptedMeta) {
+            expect(strFromU8(out[s.expectedOutMeta])).toBe(strFromU8(adoptedMeta));
+          } else {
+            expect(out[s.expectedOutMeta]).toBeUndefined();
+          }
+          expect(res.report.details.find((d) => d.filename === s.orphanMetaSrc)).toMatchObject({
+            status: 'skipped',
+            warning: true,
+          });
+        }
+      }
+    }
+  });
+
+
+  it('aligns brittle_ice (0..3) and polished_calcite_slab_side flipbook atlas_tile keys with terrain_texture.json', async () => {
+    const tex = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(150));
+    const animMeta = strToU8(JSON.stringify({ animation: { frametime: 2 } }));
+
+    const res = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'Java 26.4 anim' } })),
+          'assets/minecraft/textures/block/brittle_ice_0.png': tex,
+          'assets/minecraft/textures/block/brittle_ice_0.png.mcmeta': animMeta,
+          'assets/minecraft/textures/block/brittle_ice_1.png': tex,
+          'assets/minecraft/textures/block/brittle_ice_1.png.mcmeta': animMeta,
+          'assets/minecraft/textures/block/brittle_ice_2.png': tex,
+          'assets/minecraft/textures/block/brittle_ice_2.png.mcmeta': animMeta,
+          'assets/minecraft/textures/block/brittle_ice_3.png': tex,
+          'assets/minecraft/textures/block/brittle_ice_3.png.mcmeta': animMeta,
+          'assets/minecraft/textures/block/polished_calcite_slab_side.png': tex,
+          'assets/minecraft/textures/block/polished_calcite_slab_side.png.mcmeta': animMeta,
+        })
+      ),
+      'anim-264.zip',
+      {
+        ...baseOptions,
+        direction: 'java-to-bedrock',
+        sourceJavaVersionId: '26.4.0',
+        bedrockVersionId: '1.26.70',
+      }
+    );
+    const out = unzipSync(res.buffer);
+    const terrain = JSON.parse(strFromU8(out['textures/terrain_texture.json']));
+    const flipbooks = JSON.parse(strFromU8(out['textures/flipbook_textures.json'])) as Array<{
+      flipbook_texture: string;
+      atlas_tile: string;
+      atlas_index?: number;
+      atlas_tile_variant?: number;
+    }>;
+
+    expect(terrain.texture_data.brittle_ice).toEqual({
+      textures: [
+        'textures/blocks/brittle_ice_0',
+        'textures/blocks/brittle_ice_1',
+        'textures/blocks/brittle_ice_2',
+        'textures/blocks/brittle_ice_3',
+      ],
+    });
+    expect(terrain.texture_data.polished_calcite_side).toEqual({
+      textures: 'textures/blocks/polished_calcite_slab_side',
+    });
+
+    for (let i = 0; i < 4; i++) {
+      const fb = flipbooks.find((e) => e.flipbook_texture === `textures/blocks/brittle_ice_${i}`);
+      expect(fb).toBeDefined();
+      expect(fb?.atlas_tile).toBe('brittle_ice');
+      expect(fb?.atlas_index).toBe(i);
+      expect(fb?.atlas_tile_variant).toBe(i);
+      expect(Object.hasOwn(terrain.texture_data, fb!.atlas_tile)).toBe(true);
+    }
+    const calciteFb = flipbooks.find((e) => e.flipbook_texture === 'textures/blocks/polished_calcite_slab_side');
+    expect(calciteFb).toBeDefined();
+    expect(calciteFb?.atlas_tile).toBe('polished_calcite_side');
+    expect(Object.hasOwn(terrain.texture_data, calciteFb!.atlas_tile)).toBe(true);
+  });
+
+  it('fails with ZERO_CONVERTED when a pack contains only removed Java 26.4 GUI sprites', async () => {
+    const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(80));
+    const removedOnlyZip = zipSync({
+      'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 97, description: 'removed only' } })),
+      'assets/minecraft/textures/gui/sprites/friends/button_disabled.png': png,
+      'assets/minecraft/textures/gui/sprites/friends/remove.png': png,
+      'assets/minecraft/textures/gui/sprites/pause_menu/player_reporting.png': png,
+      'assets/minecraft/textures/gui/sprites/toast/social_interactions.png': png,
+    });
+
+    const res = await convertBuffer(toArrayBuffer(removedOnlyZip), 'removed-only.zip', {
+      ...baseOptions,
+      direction: 'java-to-java',
+      sourceJavaVersionId: '26.3.0',
+      javaVersionId: '26.4.0',
+    });
+    expect(res.report.convertedCount).toBe(0);
+    expect(res.report.skippedCount).toBe(5);
+    expect(res.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+  });
+
+  it('preserves leaf/grass collision-guard winners and counts in both ZIP orders', async () => {
+    const pngA = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(33));
+    const pngB = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(211));
+    const manifest = strToU8(
+      JSON.stringify({
+        format_version: 2,
+        header: { name: 'leaf grass order', description: '', uuid: '00000000-0000-0000-0000-000000000001', version: [1, 0, 0], min_engine_version: [1, 21, 0] },
+        modules: [{ type: 'resources', uuid: '00000000-0000-0000-0000-000000000002', version: [1, 0, 0] }],
+      })
+    );
+
+    const leafOrderA = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': manifest,
+          'textures/blocks/leaves_oak.tga': encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4).fill(44)),
+          'textures/blocks/leaves_oak_opaque.png': pngB,
+        })
+      ),
+      'leaf-a.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    const leafOrderB = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': manifest,
+          'textures/blocks/leaves_oak_opaque.png': pngB,
+          'textures/blocks/leaves_oak.tga': encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4).fill(44)),
+        })
+      ),
+      'leaf-b.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    expect(leafOrderA.report.convertedCount).toBe(leafOrderB.report.convertedCount);
+    expect(leafOrderA.report.skippedCount).toBe(leafOrderB.report.skippedCount);
+    expect(unzipSync(leafOrderA.buffer)['assets/minecraft/textures/block/oak_leaves.png']).toBeDefined();
+    expect(unzipSync(leafOrderB.buffer)['assets/minecraft/textures/block/oak_leaves.png']).toBeDefined();
+    expect(leafOrderA.report.details.find((d) => d.filename === 'textures/blocks/leaves_oak_opaque.png')?.status).toBe('skipped');
+    expect(leafOrderB.report.details.find((d) => d.filename === 'textures/blocks/leaves_oak_opaque.png')?.status).toBe('skipped');
+
+    const grassOrderA = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': manifest,
+          'textures/blocks/grass_side_carried.png': pngA,
+          'textures/blocks/grass_side.tga': encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4).fill(180)),
+        })
+      ),
+      'grass-a.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    const grassOrderB = await convertBuffer(
+      toArrayBuffer(
+        zipSync({
+          'manifest.json': manifest,
+          'textures/blocks/grass_side.tga': encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4).fill(180)),
+          'textures/blocks/grass_side_carried.png': pngA,
+        })
+      ),
+      'grass-b.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java' }
+    );
+    expect(grassOrderA.report.convertedCount).toBe(grassOrderB.report.convertedCount);
+    expect(grassOrderA.report.skippedCount).toBe(grassOrderB.report.skippedCount);
+    expect(unzipSync(grassOrderA.buffer)['assets/minecraft/textures/block/grass_block_side.png']).toBeDefined();
+    expect(unzipSync(grassOrderB.buffer)['assets/minecraft/textures/block/grass_block_side.png']).toBeDefined();
+  });
+
+  it('uses vanilla animation defaults and strips baked potion liquid (Faithful BE regression)', async () => {
+    const manifest = strToU8(JSON.stringify({
+      format_version: 2,
+      header: { name: 'FaithfulLike', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 26, 70] },
+      modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+    }));
+    // Tall prismarine strip, no flipbook entry (pack relies on vanilla Bedrock flipbook defaults)
+    const prism = encodeRgbaToPngSync(16, 64, new Uint8Array(16 * 64 * 4).fill(200));
+    const seaLantern = encodeRgbaToPngSync(16, 80, new Uint8Array(16 * 80 * 4).fill(210));
+    // Bottle with opaque blue liquid baked in + grayscale overlay covering the liquid area
+    const bottleRgba = new Uint8Array(16 * 16 * 4);
+    const overlayRgba = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 16 * 16; i++) {
+      bottleRgba.set([44, 73, 156, 255], i * 4); // blue liquid everywhere
+      if (i % 16 >= 4 && i % 16 < 12 && Math.floor(i / 16) >= 6) {
+        overlayRgba.set([197, 197, 197, 255], i * 4); // liquid area
+      }
+    }
+    const { buffer, report } = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/blocks/prismarine_rough.png': prism,
+        'textures/blocks/sea_lantern.png': seaLantern,
+        'textures/items/potion_bottle_drinkable.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+        'textures/items/potion_bottle_splash.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+        'textures/items/potion_bottle_lingering.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+        'textures/items/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlayRgba),
+        'textures/items/potion_bottle_heal.png': encodeRgbaToPngSync(16, 16, bottleRgba),
+      })),
+      'faithful-like.mcpack',
+      { ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '26.3.0', bedrockVersionId: '1.26.60' }
+    );
+    const out = unzipSync(buffer);
+    const prismMcmeta = JSON.parse(strFromU8(out['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(prismMcmeta.animation.frametime).toBe(300);
+    expect(prismMcmeta.animation.interpolate).toBe(true);
+    const seaMcmeta = JSON.parse(strFromU8(out['assets/minecraft/textures/block/sea_lantern.png.mcmeta']));
+    expect(seaMcmeta.animation.frametime).toBe(5);
+    for (const name of ['potion', 'splash_potion', 'lingering_potion']) {
+      const decoded = decodePngToRgbaSync(out[`assets/minecraft/textures/item/${name}.png`]);
+      expect(decoded).not.toBeNull();
+      // Liquid area (overlay-covered) must be transparent so Java tint shows; glass area stays opaque
+      const liquidIdx = (10 * 16 + 8) * 4;
+      const glassIdx = (2 * 16 + 2) * 4;
+      expect(decoded!.rgba[liquidIdx + 3]).toBe(0);
+      expect(decoded!.rgba[glassIdx + 3]).toBe(255);
+    }
+    // Per-effect Bedrock bottles cannot be restored in Java base+overlay form: warn explicitly
+    expect(report.details.some(d => d.warning && /potion/i.test(d.reason ?? ''))).toBe(true);
+    expect(out['assets/minecraft/textures/item/potion_bottle_heal.png']).toBeUndefined();
+  });
+
+  it('clamps vanilla fallback frames to the actual strip and prefers explicit flipbook', async () => {
+    const manifest = strToU8(JSON.stringify({
+      format_version: 2,
+      header: { name: 'Anim', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 26, 70] },
+      modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+    }));
+    const strip = (frames: number) => encodeRgbaToPngSync(16, 16 * frames, new Uint8Array(16 * 16 * frames * 4).fill(200));
+    const opts = { ...baseOptions, direction: 'bedrock-to-java' as const, javaVersionId: '26.3.0', bedrockVersionId: '1.26.60' };
+
+    // 2-frame prismarine: vanilla sequence references indices 2/3 -> removed + warning
+    const two = await convertBuffer(
+      toArrayBuffer(zipSync({ 'manifest.json': manifest, 'textures/blocks/prismarine_rough.png': strip(2) })),
+      'anim.mcpack', opts
+    );
+    const twoMcmeta = JSON.parse(strFromU8(unzipSync(two.buffer)['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(twoMcmeta.animation.frametime).toBe(300);
+    expect(Math.max(...twoMcmeta.animation.frames)).toBeLessThan(2);
+    expect(two.report.details.some(d => d.warning && /out-of-range/.test(d.reason ?? ''))).toBe(true);
+
+    // 4-frame prismarine: full vanilla sequence kept, no warning
+    const four = await convertBuffer(
+      toArrayBuffer(zipSync({ 'manifest.json': manifest, 'textures/blocks/prismarine_rough.png': strip(4) })),
+      'anim.mcpack', opts
+    );
+    const fourMcmeta = JSON.parse(strFromU8(unzipSync(four.buffer)['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(fourMcmeta.animation.frames).toContain(3);
+    expect(four.report.details.some(d => /out-of-range/.test(d.reason ?? ''))).toBe(false);
+
+    // Explicit flipbook entry wins over the vanilla fallback
+    const explicit = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/blocks/prismarine_rough.png': strip(4),
+        'textures/flipbook_textures.json': strToU8(JSON.stringify([
+          { flipbook_texture: 'textures/blocks/prismarine_rough', atlas_tile: 'prismarine', ticks_per_frame: 7 },
+        ])),
+      })),
+      'anim.mcpack', opts
+    );
+    const explicitMcmeta = JSON.parse(strFromU8(unzipSync(explicit.buffer)['assets/minecraft/textures/block/prismarine.png.mcmeta']));
+    expect(explicitMcmeta.animation.frametime).toBe(7);
+  });
+
+  it('warns when potion liquid cannot be stripped and preserves semi-transparent pixels', async () => {
+    const manifest = strToU8(JSON.stringify({
+      format_version: 2,
+      header: { name: 'Potion', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 26, 70] },
+      modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
+    }));
+    const opts = { ...baseOptions, direction: 'bedrock-to-java' as const, javaVersionId: '26.3.0', bedrockVersionId: '1.26.60' };
+    const bottleRgba = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 16 * 16; i++) bottleRgba.set([44, 73, 156, 255], i * 4);
+    const bottle = encodeRgbaToPngSync(16, 16, bottleRgba);
+
+    // No overlay at all -> warning, bottle left as-is
+    const noOverlay = await convertBuffer(
+      toArrayBuffer(zipSync({ 'manifest.json': manifest, 'textures/items/potion_bottle_drinkable.png': bottle })),
+      'potion.mcpack', opts
+    );
+    expect(noOverlay.report.details.some(d => d.warning && /No potion_overlay/.test(d.reason ?? ''))).toBe(true);
+
+    // Splash/lingering only, no overlay -> still warns for each bottle
+    const splashOnly = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/items/potion_bottle_splash.png': bottle,
+        'textures/items/potion_bottle_lingering.png': bottle,
+      })),
+      'potion.mcpack', opts
+    );
+    const splashWarnings = splashOnly.report.details.filter(d => d.warning && /No potion_overlay/.test(d.reason ?? ''));
+    expect(splashWarnings.length).toBe(2);
+
+    // Size mismatch -> warning
+    const smallOverlay = encodeRgbaToPngSync(8, 8, new Uint8Array(8 * 8 * 4).fill(255));
+    const mismatch = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/items/potion_bottle_drinkable.png': bottle,
+        'textures/items/potion_overlay.png': smallOverlay,
+      })),
+      'potion.mcpack', opts
+    );
+    expect(mismatch.report.details.some(d => d.warning && /sizes differ/.test(d.reason ?? ''))).toBe(true);
+
+    // Semi-transparent overlay pixel: bottle pixel underneath is preserved
+    const overlayRgba = new Uint8Array(16 * 16 * 4);
+    overlayRgba.set([197, 197, 197, 128], 0); // pixel (0,0) semi-transparent
+    overlayRgba.set([197, 197, 197, 255], 4); // pixel (1,0) opaque
+    const semi = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'manifest.json': manifest,
+        'textures/items/potion_bottle_drinkable.png': bottle,
+        'textures/items/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlayRgba),
+      })),
+      'potion.mcpack', opts
+    );
+    const decoded = decodePngToRgbaSync(unzipSync(semi.buffer)['assets/minecraft/textures/item/potion.png']);
+    expect(decoded!.rgba[3]).toBe(255); // under semi-transparent overlay: kept
+    expect(decoded!.rgba[7]).toBe(0); // under opaque overlay: cleared
+  });
+
+  it('generates per-effect Bedrock potion bottles from Java overlay', async () => {
+    const bottle = new Uint8Array(16 * 16 * 4);
+    const overlay = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 16 * 16; i++) {
+      bottle.set([200, 200, 200, 255], i * 4);
+      if (i % 16 >= 4 && i % 16 < 12 && Math.floor(i / 16) >= 6) {
+        bottle.set([0, 0, 0, 0], i * 4);
+        overlay.set([255, 255, 255, 255], i * 4);
+      }
+    }
+    const mcmeta = strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'P' } }));
+    const { buffer } = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'pack.mcmeta': mcmeta,
+        'assets/minecraft/textures/item/potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/splash_potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/lingering_potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlay),
+      })),
+      'potion.zip',
+      { ...baseOptions, direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId: '1.26.70' }
+    );
+    const out = unzipSync(buffer);
+    const idx = (10 * 16 + 8) * 4;
+    const heal = decodePngToRgbaSync(out['textures/items/potion_bottle_heal.png']);
+    expect(heal).not.toBeNull();
+    expect([heal!.rgba[idx], heal!.rgba[idx + 1], heal!.rgba[idx + 2], heal!.rgba[idx + 3]]).toEqual([0xf8, 0x24, 0x23, 255]);
+    expect(out['textures/items/potion_bottle_splash_heal.png']).toBeDefined();
+    expect(out['textures/items/potion_bottle_lingering_heal.png']).toBeDefined();
+    const old = await convertBuffer(
+      toArrayBuffer(zipSync({
+        'pack.mcmeta': mcmeta,
+        'assets/minecraft/textures/item/potion.png': encodeRgbaToPngSync(16, 16, bottle),
+        'assets/minecraft/textures/item/potion_overlay.png': encodeRgbaToPngSync(16, 16, overlay),
+      })),
+      'potion-old.zip',
+      { ...baseOptions, direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId: '1.12.0' }
+    );
+    const oldOut = unzipSync(old.buffer);
+    expect(oldOut['textures/items/potion_bottle_slowFall.png']).toBeUndefined();
+    expect(oldOut['textures/items/potion_bottle_heal.png']).toBeDefined();
+    const water = decodePngToRgbaSync(out['textures/items/potion_bottle_drinkable.png']);
+    expect([water!.rgba[idx], water!.rgba[idx + 1], water!.rgba[idx + 2]]).toEqual([0x38, 0x5d, 0xc6]);
+  });
+});
+
+it('keeps the PNG heart over TGA when composing a legacy Java sheet and preserves TGA alone', async () => {
+  const png = encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4).fill(96));
+  const tga = encodeRgbaToTgaSync(9, 9, new Uint8Array(9 * 9 * 4).fill(155));
+  for (const duplicate of [true, false]) {
+    const files = {
+      'textures/ui/heart.tga': tga,
+      ...(duplicate && { 'textures/ui/heart.png': png }),
+    };
+    for (const pack of [files, Object.fromEntries(Object.entries(files).reverse())]) {
+      const { buffer, report } = await convertBuffer(toArrayBuffer(zipSync(pack)), 'test.mcpack', {
+        ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '1.20.0',
+      });
+      const sheet = decodePngToRgbaSync(unzipSync(buffer)['assets/minecraft/textures/gui/icons.png'])!;
+      expect(sheet.rgba[52 * 4]).toBe(duplicate ? 96 : 155);
+      expect(report.details.filter(d => d.filename.endsWith('.tga') && d.status === 'skipped')).toHaveLength(duplicate ? 1 : 0);
+    }
+  }
 });

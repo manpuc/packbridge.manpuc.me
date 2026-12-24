@@ -16,6 +16,7 @@ const hubCopy = getConvertHubCopy(lang);
 const allPages = getAllVersionPages();
 const j2bPages = allPages.filter((p) => p.direction === "java-to-bedrock");
 const b2jPages = allPages.filter((p) => p.direction === "bedrock-to-java");
+const updatePages = allPages.filter((p) => p.direction === "java-to-java" || p.direction === "bedrock-to-bedrock");
 const hubHref = getConvertHubHref(lang);
 ---
 
@@ -59,6 +60,25 @@ const hubHref = getConvertHubHref(lang);
 						>
 							<span class="pill-main">
 								Bedrock {spec.slugFrom} → Java {spec.slugTo}
+							</span>
+						</a>
+					))
+				}
+			</div>
+		</div>
+
+		<div class="popular-group">
+			<div class="group-label">{hubCopy.updateHeading}</div>
+			<div class="pill-grid">
+				{
+					updatePages.map((spec) => (
+						<a
+							href={getVersionPageHref(lang, spec)}
+							class="version-pill"
+							data-astro-prefetch="tap"
+						>
+							<span class="pill-main">
+								{spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugTo}
 							</span>
 						</a>
 					))

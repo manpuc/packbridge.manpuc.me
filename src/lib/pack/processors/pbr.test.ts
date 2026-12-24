@@ -102,6 +102,9 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
     ]));
     const bHeight = await convertLabPbrNormalToBedrock(heightOnlyLabN);
     expect(bHeight!.kind).toBe('heightmap');
+    // PNG IHDR color type 0 is single-channel grayscale, as required by Bedrock.
+    expect(bHeight!.png[25]).toBe(0);
+    expect(bNorm!.png[25]).toBe(6);
     expect(Array.from(decodePngToRgbaSync(bHeight!.png)!.rgba)).toEqual([
       80, 80, 80, 255,
       200, 200, 200, 255,
@@ -339,6 +342,7 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
     expect(stoneTs.format_version).toBe('1.21.30');
     expect(stoneTs['minecraft:texture_set'].metalness_emissive_roughness_subsurface).toBe('stone_mer');
     expect(stoneTs['minecraft:texture_set'].heightmap).toBe('stone_heightmap');
+    expect(outMod['textures/blocks/stone_heightmap.png'][25]).toBe(0);
     expect(stoneTs['minecraft:texture_set'].normal).toBeUndefined();
     expect(outMod['textures/blocks/dirt_mer.png']).toBeUndefined();
     expect(outMod['textures/blocks/dirt.texture_set.json']).toBeUndefined();
@@ -467,4 +471,79 @@ describe('PBR / Shader Map Conversion (RTX <-> LabPBR)', () => {
     for (const p of parts) { rgbPng.set(p, off); off += p.length; }
     expect(Array.from(decodePngToRgbaSync(rgbPng)!.rgba)).toEqual([0, 0, 0, 255]);
   });
+});
+
+it('preserves independently used colors claimed by Bedrock PBR, even with PBR disabled', async () => {
+  const stone = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(41));
+  const dirt = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(90));
+  const files = {
+    'textures/blocks/stone.png': stone,
+    'textures/blocks/dirt.png': dirt,
+    'textures/blocks/stone.texture_set.json': strToU8(JSON.stringify({
+      'minecraft:texture_set': { color: 'stone', heightmap: 'stone', metalness_emissive_roughness: 'dirt' },
+    })),
+  };
+  for (const enablePbrConversion of [false, true]) {
+    const result = await convertBuffer(toArrayBuffer(zipSync(files)), 'test.mcpack', {
+      ...baseOptions, direction: 'bedrock-to-java', enablePbrConversion,
+    });
+    const out = unzipSync(result.buffer);
+    const block = 'assets/minecraft/textures/block/';
+    expect(out[block + 'stone.png']).toEqual(stone);
+    expect(out[block + 'dirt.png']).toEqual(dirt);
+    expect(Boolean(out[block + 'stone_n.png'])).toBe(enablePbrConversion);
+    expect(Boolean(out[block + 'stone_s.png'])).toBe(enablePbrConversion);
+    expect(result.report.details.filter(d => d.filename.endsWith('.png') && d.status === 'skipped')).toEqual([]);
+  }
+});
+
+it('does not emit a detached PBR layer for a Bedrock UI sprite', async () => {
+  const { report, buffer } = await convertBuffer(toArrayBuffer(zipSync({
+    'textures/ui/heart.png': make1x1Png(220, 10, 40, 255),
+    'textures/ui/heart.texture_set.json': strToU8(JSON.stringify({
+      'minecraft:texture_set': { color: 'heart', metalness_emissive_roughness: [0, 0, 254] },
+    })),
+  })), 'ui.mcpack', { ...baseOptions, direction: 'bedrock-to-java', enableGuiConversion: false });
+  const out = unzipSync(buffer);
+  expect(out['assets/minecraft/textures/gui/sprites/hud/heart/full.png']).toBeDefined();
+  expect(out['assets/minecraft/textures/gui/heart_s.png']).toBeUndefined();
+  expect(report.details.find(d => d.filename.endsWith('texture_set.json'))).toMatchObject({ status: 'skipped', warning: true });
+});
+
+it('skips only private auxiliary maps referenced by Bedrock UI materials', async () => {
+  const rock = 'textures/blocks/stone';
+  const heart = 'textures/ui/heart';
+  const privateMap = 'textures/blocks/custom_mask';
+  const sharedMap = 'textures/blocks/common';
+  const set = (fields: object) => strToU8(JSON.stringify({ 'minecraft:texture_set': fields }));
+  const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(215));
+  const entries = Object.entries({
+    [heart + '.png']: png,
+    [heart + '.texture_set.json']: set({
+      color: 'heart', metalness_emissive_roughness: privateMap, heightmap: sharedMap,
+    }),
+    'textures/ui/heart_half.texture_set.json': set({ color: 'heart_half', normal: rock }),
+    [privateMap + '.png']: png,
+    [privateMap + '.tga']: encodeRgbaToTgaSync(1, 1, new Uint8Array([80, 50, 30, 255])),
+    [sharedMap + '.png']: png,
+    [rock + '.png']: png,
+    [rock + '.texture_set.json']: set({ color: 'stone', heightmap: sharedMap }),
+  });
+  for (const enablePbrConversion of [true, false]) {
+    for (const input of [entries, [...entries].reverse()]) {
+      const { buffer, report } = await convertBuffer(toArrayBuffer(zipSync(Object.fromEntries(input))), 'ui.mcpack', {
+        ...baseOptions, direction: 'bedrock-to-java', enablePbrConversion,
+      });
+      const out = unzipSync(buffer);
+      const java = 'assets/minecraft/textures/';
+      expect(out[java + 'block/custom_mask.png']).toBeUndefined();
+      expect(out[java + 'block/stone.png']).toEqual(png);
+      expect(out[java + 'gui/sprites/hud/heart/full.png']).toBeDefined();
+      expect(Boolean(out[java + 'block/stone_n.png'])).toBe(enablePbrConversion);
+      expect(report.details.filter(d => d.filename.startsWith(privateMap)).map(d => [d.status, d.warning]))
+        .toEqual([['skipped', true], ['skipped', true]]);
+      expect(report.details.filter(d => d.filename === sharedMap + '.png')).toHaveLength(1);
+      expect(report.details.filter(d => d.filename === rock + '.png' && d.status === 'skipped')).toHaveLength(0);
+    }
+  }
 });

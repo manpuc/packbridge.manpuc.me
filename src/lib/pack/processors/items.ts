@@ -167,6 +167,10 @@ export function sliceDialAtlas(
   return { frames, stripPng, iconPng: frames[iconIdx] };
 }
 
+const BEDROCK_ITEM_KEY_ALIASES: Record<string, string> = {
+  music_disc_flurry: 'record_flurry',
+};
+
 /**
  * Generates Bedrock Edition item_texture.json content
  * based on the items encountered during conversion.
@@ -185,8 +189,15 @@ export function generateItemTexture(
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
     if (bedrockPath && bedrockPath.startsWith('textures/items/')) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, '');
-      const shortName = texturePath.split('/').pop() || '';
+      const rawShortName = texturePath.split('/').pop() || '';
+      const shortName = Object.hasOwn(BEDROCK_ITEM_KEY_ALIASES, rawShortName)
+        ? BEDROCK_ITEM_KEY_ALIASES[rawShortName]
+        : rawShortName;
       if (!shortName || isUnsafeObjectKey(shortName)) continue;
+      // Potion keys use ordered vanilla arrays per effect; a single-string
+      // entry would erase effect indices. Omit them so Bedrock inherits the
+      // vanilla atlas entries pointing at the generated same-name PNGs.
+      if (shortName.startsWith('potion_bottle_') || shortName.startsWith('tipped_arrow')) continue;
 
       itemTexture.texture_data[shortName] = {
         textures: texturePath
@@ -197,6 +208,7 @@ export function generateItemTexture(
   if (extraEntries) {
     for (const [key, texturePath] of Object.entries(extraEntries)) {
       if (!key || isUnsafeObjectKey(key)) continue;
+      if (key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) continue;
       itemTexture.texture_data[key] = {
         textures: texturePath
       };
@@ -204,4 +216,80 @@ export function generateItemTexture(
   }
 
   return JSON.stringify(itemTexture, null, 2);
+}
+
+/**
+ * Bedrock potion bottle textures bake the (blue) liquid into the bottle sprite,
+ * while Java renders a tinted potion_overlay underneath a mostly-transparent
+ * bottle. Copying the Bedrock bottle as-is covers the tinted overlay, so every
+ * potion looks blue. Clear base pixels where the overlay is opaque.
+ */
+export function stripPotionLiquid(
+  baseBytes: Uint8Array,
+  overlayBytes: Uint8Array
+): { bytes: Uint8Array | null; warning?: string } {
+  const base = decodeImageToRgbaSync(baseBytes);
+  const overlay = decodeImageToRgbaSync(overlayBytes);
+  if (!base || !overlay) {
+    return { bytes: null, warning: 'Potion bottle or overlay could not be decoded; baked liquid may remain and cover the Java tint' };
+  }
+  if (base.width !== overlay.width || base.height !== overlay.height) {
+    return { bytes: null, warning: `Potion bottle (${base.width}x${base.height}) and potion_overlay (${overlay.width}x${overlay.height}) sizes differ; baked liquid may remain and cover the Java tint` };
+  }
+  const rgba = new Uint8Array(base.rgba);
+  let changed = false;
+  for (let i = 0; i < rgba.length; i += 4) {
+    // Only clear fully opaque bottle pixels under fully opaque overlay.
+    // Semi-transparent overlay/decoration pixels are left untouched so
+    // glass shading and bottle details are not destroyed.
+    if (overlay.rgba[i + 3] === 255 && rgba[i + 3] === 255) {
+      rgba[i + 3] = 0;
+      changed = true;
+    }
+  }
+  return { bytes: changed ? encodeRgbaToPngSync(base.width, base.height, rgba) : null };
+}
+
+/** Bedrock per-effect potion bottle suffixes with vanilla liquid colors. */
+export const BEDROCK_POTION_EFFECTS: Array<[string, number]> = [
+  ['nightVision', 0xc2ff66], ['invisibility', 0xf6f6f6], ['jump', 0xfdff84],
+  ['fireResistance', 0xff9900], ['moveSpeed', 0x33ebff], ['moveSlowdown', 0x8bafe0],
+  ['turtleMaster', 0x8b80e3], ['waterBreathing', 0x98dac0], ['heal', 0xf82423],
+  ['harm', 0xa9656a], ['poison', 0x87a363], ['regeneration', 0xcd5cab],
+  ['damageBoost', 0xffc700], ['weakness', 0x484d48], ['wither', 0x736156],
+  ['slowFall', 0xfeead6], ['windCharged', 0xbdc9ff], ['weaving', 0x78695a],
+  ['oozing', 0x99ffa3], ['infested', 0x8c9b8c],
+];
+export const POTION_WATER_COLOR = 0x385dc6;
+
+/**
+ * Java renders potion_overlay tinted by effect color under a transparent
+ * bottle; Bedrock bakes each effect into its own bottle texture. Composite
+ * the tinted overlay under the bottle to bake one Bedrock texture.
+ */
+export function composePotionBottle(
+  bottleBytes: Uint8Array,
+  overlayBytes: Uint8Array,
+  color: number
+): { bytes: Uint8Array | null; warning?: string } {
+  const bottle = decodeImageToRgbaSync(bottleBytes);
+  const overlay = decodeImageToRgbaSync(overlayBytes);
+  if (!bottle || !overlay) return { bytes: null, warning: 'Potion bottle or overlay could not be decoded; per-effect Bedrock potion textures were not generated' };
+  if (bottle.width !== overlay.width || bottle.height !== overlay.height) {
+    return { bytes: null, warning: `Potion bottle (${bottle.width}x${bottle.height}) and potion_overlay (${overlay.width}x${overlay.height}) sizes differ; per-effect Bedrock potion textures were not generated` };
+  }
+  const tr = (color >> 16) & 255, tg = (color >> 8) & 255, tb = color & 255;
+  const rgba = new Uint8Array(bottle.rgba.length);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const oa = overlay.rgba[i + 3] / 255;
+    const lr = overlay.rgba[i] * tr / 255, lg = overlay.rgba[i + 1] * tg / 255, lb = overlay.rgba[i + 2] * tb / 255;
+    const ba = bottle.rgba[i + 3] / 255;
+    const outA = ba + oa * (1 - ba);
+    if (outA === 0) continue;
+    rgba[i] = Math.round((bottle.rgba[i] * ba + lr * oa * (1 - ba)) / outA);
+    rgba[i + 1] = Math.round((bottle.rgba[i + 1] * ba + lg * oa * (1 - ba)) / outA);
+    rgba[i + 2] = Math.round((bottle.rgba[i + 2] * ba + lb * oa * (1 - ba)) / outA);
+    rgba[i + 3] = Math.round(outA * 255);
+  }
+  return { bytes: encodeRgbaToPngSync(bottle.width, bottle.height, rgba) };
 }

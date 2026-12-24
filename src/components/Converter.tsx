@@ -5,7 +5,7 @@ import { Upload } from 'lucide-react';
 import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
-import { JAVA_VERSIONS, BEDROCK_VERSIONS, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
+import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
 import { parseJsonc } from '@/lib/pack/metadata';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { Bug } from 'lucide-react';
@@ -45,14 +45,18 @@ interface ConverterProps {
   initialDirection?: ConversionDirection;
   initialJavaVersion?: string;
   initialBedrockVersion?: string;
+  initialSourceJavaVersion?: string;
+  initialSourceBedrockVersion?: string;
 }
 
 export default function Converter({
   t,
   lang: initialLang,
   initialDirection = 'java-to-bedrock',
-  initialJavaVersion = JAVA_VERSIONS[0].id,
-  initialBedrockVersion = BEDROCK_VERSIONS[0].id,
+  initialJavaVersion = DEFAULT_JAVA_VERSION_ID,
+  initialBedrockVersion = DEFAULT_BEDROCK_VERSION_ID,
+  initialSourceJavaVersion,
+  initialSourceBedrockVersion,
 }: ConverterProps) {
   const [direction, setDirection] = useState<ConversionDirection>(initialDirection);
   const [file, setFile] = useState<File | null>(null);
@@ -62,8 +66,8 @@ export default function Converter({
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [selectedJavaVersion, setSelectedJavaVersion] = useState(initialJavaVersion);
   const [selectedBedrockVersion, setSelectedBedrockVersion] = useState(initialBedrockVersion);
-  const [sourceJavaVersion, setSourceJavaVersion] = useState(initialJavaVersion);
-  const [sourceBedrockVersion, setSourceBedrockVersion] = useState(initialBedrockVersion);
+  const [sourceJavaVersion, setSourceJavaVersion] = useState(initialSourceJavaVersion ?? initialJavaVersion);
+  const [sourceBedrockVersion, setSourceBedrockVersion] = useState(initialSourceBedrockVersion ?? initialBedrockVersion);
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
@@ -74,21 +78,14 @@ export default function Converter({
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
   const [enablePbrConversion, setEnablePbrConversion] = useState(false);
   const [enableModelConversion, setEnableModelConversion] = useState(false);
+  const [enableFontConversion, setEnableFontConversion] = useState(false);
   const [dropOrigin, setDropOrigin] = useState<{ x: number; y: number; seq: number } | null>(null);
 
-  const hasTrackedInteractRef = useRef(false);
   const lastInputMethodRef = useRef<'drop' | 'file_picker'>('drop');
   const fileBufferRef = useRef<ArrayBuffer | null>(null);
   const autoSwitchedFileRef = useRef<File | null>(null);
-
-  const trackUploadInteract = useCallback((action: 'picker_open' | 'drag_enter') => {
-    if (hasTrackedInteractRef.current) return;
-    hasTrackedInteractRef.current = true;
-    trackEvent('upload_interact', {
-      action,
-      ui_lang: initialLang,
-    });
-  }, [initialLang]);
+  const manualJavaVersionRef = useRef(false);
+  const manualBedrockVersionRef = useRef(false);
 
   const BETA_KEY_PREFIX = 'pb_beta_v2_';
 
@@ -104,8 +101,12 @@ export default function Converter({
       const savedPbr = localStorage.getItem(`${BETA_KEY_PREFIX}pbr`);
       if (savedPbr !== null) setEnablePbrConversion(savedPbr === 'true');
 
-      const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model`);
+      // model_v2: new key so model conversion starts OFF once after the
+      // broken-rendering warning was added; other BETA settings are kept.
+      const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model_v2`);
       if (savedModel !== null) setEnableModelConversion(savedModel === 'true');
+
+      setEnableFontConversion(localStorage.getItem(`${BETA_KEY_PREFIX}font`) === 'true');
     } catch (e) {
       // Ignore localStorage errors (e.g., in incognito mode)
     }
@@ -137,8 +138,8 @@ export default function Converter({
       setReport(null);
       setDownloadUrl(null);
       setError(null);
-      setSourceJavaVersion(initialJavaVersion);
-      setSourceBedrockVersion(initialBedrockVersion);
+      setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
+      setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
       setIsAutoDetected(false);
 
       if (selectedFile.size > LARGE_FILE_WARN_THRESHOLD_BYTES) {
@@ -193,24 +194,7 @@ export default function Converter({
   const { isDragging } = useFileDrop({
     onDrop: onFileDrop,
     onEmptyDrop: handleEmptyDrop,
-    onDragStartFiles: () => trackUploadInteract('drag_enter'),
   });
-
-  // Track abandonment on page unload if file is loaded but not converted
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (file && !report && !isProcessing) {
-        trackEvent('file_abandoned', {
-          reason: 'page_unload',
-          has_warning: !!warning,
-        });
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [file, report, isProcessing, warning]);
 
   // Load ZIP once when file changes (with safety limits against Zip Bombs)
   useEffect(() => {
@@ -401,11 +385,9 @@ export default function Converter({
               const detected = getJavaVersionByPackFormat(rawFormat);
               if (detected) {
                 setSourceJavaVersion(detected);
-                if (direction === 'java-to-bedrock') {
-                  setSelectedJavaVersion(detected);
-                } else if (direction === 'java-to-java') {
-                  setSelectedJavaVersion(JAVA_VERSIONS[0].id);
-                }
+                setSelectedJavaVersion((current) =>
+                  resolveTargetVersionAfterDetect(direction, 'java', detected, current, manualJavaVersionRef.current)
+                );
                 setIsAutoDetected(true);
               }
             }
@@ -415,11 +397,9 @@ export default function Converter({
               const detected = getBedrockVersionByEngineVersion(json.header.min_engine_version);
               if (detected) {
                 setSourceBedrockVersion(detected);
-                if (direction === 'bedrock-to-java') {
-                  setSelectedBedrockVersion(detected);
-                } else if (direction === 'bedrock-to-bedrock') {
-                  setSelectedBedrockVersion(BEDROCK_VERSIONS[0].id);
-                }
+                setSelectedBedrockVersion((current) =>
+                  resolveTargetVersionAfterDetect(direction, 'bedrock', detected, current, manualBedrockVersionRef.current)
+                );
                 setIsAutoDetected(true);
               }
             }
@@ -478,12 +458,13 @@ export default function Converter({
         direction,
         javaVersionId: selectedJavaVersion,
         bedrockVersionId: selectedBedrockVersion,
-        sourceJavaVersionId: isAutoDetected && direction.startsWith('java') ? sourceJavaVersion : undefined,
-        sourceBedrockVersionId: isAutoDetected && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
+        sourceJavaVersionId: (isAutoDetected || (initialSourceJavaVersion && direction === initialDirection)) && direction.startsWith('java') ? sourceJavaVersion : undefined,
+        sourceBedrockVersionId: (isAutoDetected || (initialSourceBedrockVersion && direction === initialDirection)) && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
         enableGuiConversion,
         enableAudioReencode,
         enablePbrConversion,
-        enableModelConversion
+        enableModelConversion,
+        enableFontConversion
       };
       const preloadedBuffer = fileBufferRef.current;
       fileBufferRef.current = null;
@@ -662,8 +643,9 @@ export default function Converter({
     setDownloadUrl(null);
     setError(null);
     setWarning(null);
-    setSourceJavaVersion(initialJavaVersion);
-    setSourceBedrockVersion(initialBedrockVersion);
+    setDirection(initialDirection);
+    setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
+    setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
     setIsAutoDetected(false);
   };
 
@@ -714,9 +696,15 @@ export default function Converter({
             setDirection(d);
           }}
           selectedJavaVersion={selectedJavaVersion}
-          setSelectedJavaVersion={setSelectedJavaVersion}
+          setSelectedJavaVersion={(v) => {
+            manualJavaVersionRef.current = true;
+            setSelectedJavaVersion(v);
+          }}
           selectedBedrockVersion={selectedBedrockVersion}
-          setSelectedBedrockVersion={setSelectedBedrockVersion}
+          setSelectedBedrockVersion={(v) => {
+            manualBedrockVersionRef.current = true;
+            setSelectedBedrockVersion(v);
+          }}
           sourceJavaVersion={sourceJavaVersion}
           sourceBedrockVersion={sourceBedrockVersion}
           isAutoDetected={isAutoDetected}
@@ -728,7 +716,9 @@ export default function Converter({
           enablePbrConversion={enablePbrConversion}
           setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
           enableModelConversion={enableModelConversion}
-          setEnableModelConversion={persistBeta('model', setEnableModelConversion)}
+          setEnableModelConversion={persistBeta('model_v2', setEnableModelConversion)}
+          enableFontConversion={enableFontConversion}
+          setEnableFontConversion={persistBeta('font', setEnableFontConversion)}
           t={t}
         />
 
@@ -745,7 +735,6 @@ export default function Converter({
               dropOrigin={dropOrigin}
               onFileSelect={handleFile}
               onEmptyDrop={handleEmptyDrop}
-              onPickerOpen={() => trackUploadInteract('picker_open')}
               onConvert={startConversion}
               onReset={reset}
               t={t}

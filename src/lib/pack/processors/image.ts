@@ -227,18 +227,26 @@ function makePngChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 export function encodeRgbaToPngSync(width: number, height: number, rgba: Uint8Array): Uint8Array {
+  return encodePng8(width, height, rgba, 4);
+}
+
+export function encodeGrayscaleToPngSync(width: number, height: number, gray: Uint8Array): Uint8Array {
+  return encodePng8(width, height, gray, 1);
+}
+
+function encodePng8(width: number, height: number, pixels: Uint8Array, channels: 1 | 4): Uint8Array {
   if (width <= 0 || height <= 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION || width * height > MAX_IMAGE_PIXELS) {
     throw new Error(`Invalid PNG dimensions: ${width}x${height}`);
   }
-  if (rgba.length < width * height * 4) {
-    throw new Error(`RGBA buffer too small for ${width}x${height} PNG`);
+  if (pixels.length < width * height * channels) {
+    throw new Error(`${channels === 4 ? 'RGBA' : 'Grayscale'} buffer too small for ${width}x${height} PNG`);
   }
-  const stride = width * 4;
+  const stride = width * channels;
   const rawScanlines = new Uint8Array((stride + 1) * height);
   for (let y = 0; y < height; y++) {
     const rowStart = y * (stride + 1);
     rawScanlines[rowStart] = 0; // Filter type 0 (None)
-    rawScanlines.set(rgba.subarray(y * stride, (y + 1) * stride), rowStart + 1);
+    rawScanlines.set(pixels.subarray(y * stride, (y + 1) * stride), rowStart + 1);
   }
 
   const compressed = zlibSync(rawScanlines, { level: 6 });
@@ -249,7 +257,7 @@ export function encodeRgbaToPngSync(width: number, height: number, rgba: Uint8Ar
   ihdrView.setUint32(0, width, false);
   ihdrView.setUint32(4, height, false);
   ihdrData[8] = 8; // Bit depth 8
-  ihdrData[9] = 6; // Color type 6 (RGBA)
+  ihdrData[9] = channels === 4 ? 6 : 0; // RGBA or grayscale
   ihdrData[10] = 0;
   ihdrData[11] = 0;
   ihdrData[12] = 0;
