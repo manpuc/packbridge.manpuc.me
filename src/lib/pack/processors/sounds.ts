@@ -402,7 +402,12 @@ export function javaToBedrockSounds(
       } else if (lookupKey.startsWith('entity.zombie_pigman.')) {
         lookupKey = `entity.zombified_piglin.${lookupKey.slice('entity.zombie_pigman.'.length)}`;
       }
-      mappedEvent = lookupJavaToBedrockEvent(lookupKey) || lookupKey;
+      // Mojang bedrock-samples v1.26.70.3, resource_pack/sounds.json:
+      // xp_bottle.throw and egg.throw reference different events.
+      mappedEvent = lookupKey === 'entity.experience_bottle.throw' &&
+        options?.targetBedrockMinEngine && compareBedrockVersion(options.targetBedrockMinEngine, [1, 26, 70]) >= 0
+        ? 'entity.potion.throw'
+        : lookupJavaToBedrockEvent(lookupKey) || lookupKey;
     }
 
     if (isUnsafeObjectKey(mappedEvent) || /[\r\n\0]/.test(mappedEvent)) continue;

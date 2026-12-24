@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import minecraftData from 'minecraft-data';
+import { writeMappingFiles } from './mapping-files.ts';
 import { minRequiredCount, retentionGuardPasses } from './mapping-guard.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -9,6 +10,24 @@ const __dirname = path.dirname(__filename);
 
 const AUTHORITATIVE_SOUND_J2B_OVERRIDES: Record<string, string> = {
   'block.grass.break': 'dig.grass',
+};
+
+// Geyser's optional resource pack is not distributed with standalone Bedrock
+// packs. Preserve the existing vanilla aliases when the upstream target is
+// only available through that pack. Do not invent targets for new events.
+const VANILLA_SOUND_ALIASES: Record<string, string> = {
+  'block.bell.resonate': 'block.bell.hit',
+  'entity.boat.paddle_water': 'random.swim',
+  'entity.player.splash.high_speed': 'random.splash',
+  'entity.skeleton_horse.ambient_water': 'mob.horse.skeleton.idle',
+  'entity.skeleton_horse.gallop_water': 'mob.horse.gallop',
+  'entity.skeleton_horse.jump_water': 'mob.horse.jump',
+  'entity.skeleton_horse.step_water': 'mob.horse.soft',
+  'entity.small_sulfur_cube.eat': 'random.eat',
+  'entity.zombie.attack_iron_door': 'mob.zombie.wood',
+  'item.armor.equip_turtle': 'armor.equip_generic',
+  'item.crop.plant': 'hit.grass',
+  'ui.toast.challenge_complete': 'random.toast',
 };
 
 const AUTHORITATIVE_SOUND_B2J_OVERRIDES: Record<string, string> = {
@@ -135,6 +154,17 @@ const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export function buildSoundMappings(rawJ2b: Record<string, string>): SoundMappings {
   const j2b: Record<string, string> = { ...rawJ2b, ...AUTHORITATIVE_SOUND_J2B_OVERRIDES };
+  for (const [key, value] of Object.entries(j2b)) {
+    if (value.startsWith('geyseropt:')) {
+      if (Object.hasOwn(VANILLA_SOUND_ALIASES, key)) j2b[key] = VANILLA_SOUND_ALIASES[key];
+      else delete j2b[key];
+    }
+  }
+  // Older packs and the fallback table use the arrow sound for bottles.
+  // Bedrock 1.26.70+ selects its dedicated potion event at conversion time.
+  if (j2b['entity.experience_bottle.throw'] === 'entity.egg.throw') {
+    j2b['entity.experience_bottle.throw'] = 'random.bow';
+  }
   const groups = new Map<string, string[]>();
   for (const [javaEvent, bedrockEvent] of Object.entries(j2b)) {
     let arr = groups.get(bedrockEvent);
@@ -988,8 +1018,15 @@ const AUTHORITATIVE_B2J_ONLY_OVERRIDES: Record<string, string> = {
 };
 
 function applyTextureOverrides(content: any, isFallback = false) {
-  if (!content.java_to_bedrock) content.java_to_bedrock = {};
-  if (!content.bedrock_to_java) content.bedrock_to_java = {};
+  for (const name of ['java_to_bedrock', 'bedrock_to_java']) {
+    const table = content?.[name];
+    if (!isPlainRecord(table)) throw new Error(`Invalid texture table ${name}: expected an object`);
+    for (const [key, value] of Object.entries(table)) {
+      if (!key.trim() || UNSAFE_KEYS.has(key) || typeof value !== 'string' || !value.trim() || UNSAFE_KEYS.has(value)) {
+        throw new Error(`Invalid texture mapping in ${name} for "${key}"`);
+      }
+    }
+  }
 
   delete content.java_to_bedrock['assets/minecraft/textures/block/grass_block_side_overlay.png'];
   delete content.java_to_bedrock['assets/minecraft/textures/blocks/grass_side_overlay.png'];
@@ -1070,8 +1107,10 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
   const baseMappingPath = options.baseMappingPath ?? path.join(__dirname, '../src/lib/pack/mappings.json');
   const fetchFn = options.fetchFn ?? fetch;
   const getLangMappingsFn = options.getLangMappingsFn ?? getPrismarineLanguageMappings;
-  const minRetentionNumerator = options.minRetentionNumerator ?? MIN_RETENTION_NUMERATOR;
-  const minRetentionDenominator = options.minRetentionDenominator ?? MIN_RETENTION_DENOMINATOR;
+  const {
+    minRetentionNumerator = MIN_RETENTION_NUMERATOR,
+    minRetentionDenominator = MIN_RETENTION_DENOMINATOR,
+  } = options;
 
   if (Object.hasOwn(options, 'minRetentionRatio')) {
     throw new Error(
@@ -1218,8 +1257,8 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
   stagedWrites.push({ filePath: baseMappingPath, label: baseLabel, content: baseContent });
 
   // 3. Commit all validated outputs
-  for (const { filePath, label, content } of stagedWrites) {
-    await fs.writeFile(filePath, JSON.stringify(content, null, 2));
+  await writeMappingFiles(stagedWrites);
+  for (const { label, content } of stagedWrites) {
     console.log(
       `  Updated ${label} with Geyser sounds (j2b: ${Object.keys(content.sounds_java_to_bedrock || {}).length}, b2j: ${Object.keys(content.sounds_bedrock_to_java || {}).length}) and Prismarine lang (${Object.keys(content.lang_java_to_bedrock || {}).length})`
     );
