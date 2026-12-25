@@ -1302,3 +1302,45 @@ it('refuses different riding map resolutions and unresolved shared material conf
     expect(report.details.some(d => d.warning && d.reason?.includes('saddle'))).toBe(true);
   }
 });
+
+it.each(['1.20.0', '1.20.80', '1.21.50', '1.26.60', '1.26.70'])('does not map the unused saddle to camel husk in %s', async bedrock => {
+  const files = {
+    [be + 'saddle.png']: sheet(64, 32, 62),
+    [be + 'saddle.tga']: sheet(64, 32, 24, 255, true),
+    [be + 'saddle.texture_set.json']: json({ 'minecraft:texture_set': { color: 'saddle', normal: 'sign_normal' } }),
+    [be + 'sign.png']: sheet(64, 32, 80),
+    [be + 'sign_normal.png']: sheet(64, 32, 96),
+  };
+  for (const order of orders(files)) {
+    const { out, report } = await convert(false, order, { java: '26.3.0', bedrock });
+    expect(Object.keys(out).filter(k => k.includes('saddle'))).toHaveLength(0);
+    same(out, je + 'signs/oak.png', files[be + 'sign.png']);
+    expect(out[je + 'signs/oak_n.png']).toBeDefined();
+    expect(report.skippedCount).toBe(3);
+    for (const p of Object.keys(files).filter(k => k.includes('saddle'))) {
+      expect(report.details.filter(d => d.filename === p && d.warning && d.status === 'skipped')).toHaveLength(1);
+    }
+  }
+});
+
+it('uses the white wither armor and never substitutes an unsupported state or empty overlay', async () => {
+  const path = je + 'wither/wither_armor.png';
+  const white = be + 'wither_boss/wither_armor_white.png';
+  const armor = sheet(192, 192, 18);
+  const forward = await convert(true, { [path]: armor });
+  same(forward.out, white, armor);
+  expect(forward.out[be + 'wither_boss/wither_armor_blue.png']).toBeUndefined();
+  const extras = [
+    'wither_boss/wither_armor_blue', 'warden/warden_tendrils', 'copper_golem/copper_golem_flower',
+    'sulfur_cube/sulfur_cube_tnt', 'iron_golem/cracked_none', 'horse2/horse_markings_none',
+    'horse2/armor/horse_armor_none', 'llama/decor/decor_none', 'villager2/professions/unskilled',
+    'zombie_villager2/professions/unskilled',
+  ];
+  const other = Object.fromEntries(extras.map(k => [be + k + '.png', sheet(64, 32, 17)]));
+  for (const files of orders({ [white]: armor, ...other })) {
+    const { out, report } = await convert(false, files);
+    same(out, path, armor);
+    expect(report.details.filter(d => d.status === 'skipped' && d.warning)).toHaveLength(extras.length);
+    expect(report.convertedCount).toBe(2);
+  }
+});

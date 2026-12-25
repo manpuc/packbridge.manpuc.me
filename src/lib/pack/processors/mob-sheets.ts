@@ -143,6 +143,28 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   }
   unpaired('sniffer', folders, babies, 'sniffer/snifflet', 'sniffer/snifflet', 128);
 
+  // The legacy loose saddle has no matching renderer. Newer pigs use
+  // saddle_v2, older ones have a separate fully saddled skin. Preserve the
+  // dedicated accounting of the original 26.4 / 1.26.70 guard.
+  if (!(current && bedrock === '1.26.70')) {
+    add('saddle', undefined, 'saddle', 64, 32, undefined, undefined, 'Legacy shared saddle is not a camel husk equipment layer');
+  }
+  if (format >= 75 && !babies) add('camel_husk', 'equipment/camel_husk_saddle/saddle', undefined, 128, 128);
+  if (hasRenderers) {
+    add('wither', 'wither/wither_armor', 'wither_boss/wither_armor_white', 64, 64);
+    add('wither', undefined, 'wither_boss/wither_armor_blue', 64, 32);
+    add('iron_golem', undefined, 'iron_golem/cracked_none', 16, 16);
+  }
+  add('warden', undefined, 'warden/warden_tendrils', 128, 128);
+  if (babies) {
+    add('copper_golem', undefined, 'copper_golem/copper_golem_flower', 64, 64);
+    add('sulfur_cube', undefined, 'sulfur_cube/sulfur_cube_tnt', 128, 128);
+  }
+  add('mount', undefined, 'horse2/horse_markings_none', 16, 16);
+  add('mount', undefined, 'horse2/armor/horse_armor_none', 16, 16);
+  add('llama', undefined, 'llama/decor/decor_none', 16, 16);
+  for (const id of ['villager', 'zombie_villager']) add(id, undefined, id + '2/professions/unskilled', 64, 64);
+
   // Giant uses the regular zombie image, which retains its own mapping.
   if (format >= 4 || java.id === '1.12.2') {
     add('illusioner', format >= 4 ? 'illager/illusioner' : 'illager/illusionist', undefined, 64, 64);
