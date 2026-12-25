@@ -1,4 +1,4 @@
-import { chargeAlpha, copyDragonUnderside, hasPigOverlay, magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
+import { chargeAlpha, copyDragonUnderside, hasPigOverlay, convertMagmaSheet, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { getActiveMappings, getFallbackMappings, getTargetContext } from '../rules';
@@ -47,7 +47,7 @@ interface VanillaReference {
   companion?: string;
   copyWing?: boolean;
   swapSaddle?: boolean;
-  resizePig?: boolean;
+  changeHeight?: boolean;
   pigBody?: Uint8Array;
   legacyTrim?: boolean;
   shared?: boolean;
@@ -252,11 +252,12 @@ export function createVanillaReferences(
 
     const target = destination && toBedrock && material && !combinedPig ? destination.replace('.png', '.tga') : destination;
     const pig = model === 'pig' && (be === 'pig/pig' || be === 'pig/pig_v3' || be === 'saddle_v2' || combinedPig);
-    const changePigSheet = pig && versions.babies !== (versions.java.packFormat >= 55);
+    const javaHeight = pig ? (versions.java.packFormat >= 55 ? 64 : 32)
+      : material === 'magma' ? (versions.java.packFormat >= 46 ? 64 : 32) : height;
     const ref: VanillaReference = {
-      model, width, height: toBedrock && changePigSheet ? (versions.babies ? 32 : 64) : height, material, custom,
+      model, width, height: toBedrock ? javaHeight : height, material, custom,
       target: target ?? source, companion, pigBody: combinedPig ? pigBody : undefined,
-      resizePig: changePigSheet && !combinedPig,
+      changeHeight: javaHeight !== height && !combinedPig,
       shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
       swapSaddle: be === 'saddle_v2',
       legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
@@ -300,16 +301,17 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr 
   const dims = getPngDimensions(bytes);
   if (!dims || dims.width % ref.width !== 0 || dims.height !== dims.width / ref.width * ref.height ||
       dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
-  if (!ref.copyWing && !ref.shift && !ref.swapSaddle && !ref.resizePig && !ref.material && ref.model !== 'blaze') return bytes;
+  if (!ref.copyWing && !ref.shift && !ref.swapSaddle && !ref.changeHeight && !ref.material && ref.model !== 'blaze') return bytes;
   const sheet = decodePngToRgbaSync(bytes);
   if (!sheet) return null;
+  if (ref.material === 'magma') return convertMagmaSheet(sheet, !!ref.changeHeight, ref.target.endsWith('.tga'), pbr);
   if (ref.copyWing) {
     copyDragonUnderside(sheet);
     return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
   }
   // The upper half carries the same seven head, body and leg boxes.
   // The extra lower box on Bedrock is sampled only by the saddle pass.
-  if (ref.resizePig && ref.height === 32) {
+  if (ref.changeHeight && ref.height === 32) {
     if (sheet.width * sheet.width > MAX_IMAGE_PIXELS) return null;
     const expanded = new Uint8Array(sheet.rgba.length * 2);
     expanded.set(sheet.rgba);
@@ -330,14 +332,14 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr 
       sheet.rgba.set(row, next);
     }
   }
-  if (ref.resizePig && ref.height === 64) {
+  if (ref.changeHeight && ref.height === 64) {
     if (!pbr && hasPigOverlay(sheet)) return null;
     sheet.rgba = sheet.rgba.subarray(0, sheet.rgba.length / 2);
     sheet.height /= 2;
   }
-  if (ref.swapSaddle || ref.resizePig) return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
+  if (ref.swapSaddle || ref.changeHeight) return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
   if (ref.material === 'tga') return ref.target.endsWith('.tga') ? encodeRgbaToTgaSync(sheet.width, sheet.height, sheet.rgba) : bytes;
-  if (ref.model === 'blaze' || ref.material === 'glow' || ref.material === 'magma' || ref.material === 'charge') {
+  if (ref.model === 'blaze' || ref.material === 'glow' || ref.material === 'charge') {
     // Emissive values are material codes on Bedrock color sheets, never on the PBR maps.
     const toBedrock = ref.target.endsWith('.tga');
     const scale = sheet.width / ref.width;
@@ -348,8 +350,7 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr 
       const pixel = (i - 3) / 4;
       const x = Math.floor((pixel % sheet.width) / scale);
       const y = Math.floor(pixel / sheet.width / scale);
-      const code = ref.material === 'magma' ? magmaAlpha(x, y, ref.height === 64)
-        : ref.material === 'charge' ? chargeAlpha(x, y) : 90;
+      const code = ref.material === 'charge' ? chargeAlpha(x, y) : 90;
       if (code === 255) {
         if (alpha !== 255) return null;
         continue;

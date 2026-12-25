@@ -606,6 +606,7 @@ export async function convertBuffer(
   const unsupportedMaterialMaps = new Map<string, string>();
   const javaPaintings = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
   let unpackedPaintingAtlas = false;
+  const MAGMA_PBR_WARNING = 'Cannot align the magma cube PBR map to the shared target UV faces';
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   interface ClaimedPbrEntry {
     sharedColor?: boolean;
@@ -882,7 +883,7 @@ export async function convertBuffer(
   const targetFileDetails = new Map<string, ConversionResult>();
   // Only a committed vanilla crop/pad changes the input height. Custom models keep the color layout.
   const originalZombieHeights = new Map<string, number>();
-  const writtenColorLayout = (target: string, resizePig = false) => {
+  const writtenColorLayout = (target: string, changeHeight = false) => {
     const file = targetFiles[target];
     if (!Array.isArray(file) || !(file[0] instanceof Uint8Array)) return null;
     // Read our emitted TGA header without decoding the entire sheet again for each map.
@@ -892,7 +893,7 @@ export async function convertBuffer(
       : getPngDimensions(data);
     if (!dims) return null;
     const winner = targetFileWinners.get(target);
-    const sourceHeight = resizePig ? (dims.height === dims.width ? dims.width / 2 : dims.width)
+    const sourceHeight = changeHeight ? (dims.height === dims.width ? dims.width / 2 : dims.width)
       : winner ? originalZombieHeights.get(winner) : undefined;
     return { width: dims.width, height: dims.height, sourceHeight: sourceHeight ?? dims.height };
   };
@@ -1458,16 +1459,17 @@ export async function convertBuffer(
           }
           let labContent = content;
           if (reference || baseBedrock === 'textures/entity/shield.png' || (sharedAdultSheets && options.enableModelConversion && BE_ZOMBIE.test(baseBedrock))) {
-            const color = writtenColorLayout(baseBedrock, reference?.resizePig);
+            const color = writtenColorLayout(baseBedrock, reference?.changeHeight);
             const dims = getPngDimensions(content);
             if (!color || !dims || dims.width !== color.width || dims.height !== color.sourceHeight) {
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (reference?.copyWing || reference?.shift || reference?.swapSaddle || reference?.resizePig) {
+            if (reference?.copyWing || reference?.shift || reference?.swapSaddle || reference?.changeHeight) {
               const aligned = alignVanillaSheet(content, reference, true);
               if (!aligned) {
-                recordTrackedSkip(path, 'Failed to align Java model PBR map', 'FORMAT_OR_DECODE_FAILED', true);
+                if (reference.material === 'magma') recordTrackedSkip(path, MAGMA_PBR_WARNING, 'UNSUPPORTED_TARGET', true);
+                else recordTrackedSkip(path, 'Failed to align Java model PBR map', 'FORMAT_OR_DECODE_FAILED', true);
                 continue;
               }
               labContent = aligned;
@@ -2442,8 +2444,9 @@ export async function convertBuffer(
         if (reference && !reference.custom) {
           const aligned = alignVanillaSheet(finalBytes, reference);
           if (!aligned) {
-            const reason = reference.resizePig ? 'Invalid pig sheet size or painted pixels outside the target pig UVs'
-              : reference.material === 'glow' || reference.material === 'magma' || reference.material === 'charge'
+            const reason = reference.material === 'magma' ? 'Invalid magma cube dimensions, material alpha or conflicting shared face colors'
+              : reference.changeHeight ? 'Invalid pig sheet size or painted pixels outside the target pig UVs'
+              : reference.material === 'glow' || reference.material === 'charge'
               ? 'Unsupported ' + reference.model + ' dimensions or material alpha'
               : reference.model === 'blaze'
               ? 'Unsupported Blaze sheet. Expected a 64x32 multiple with transparent and uniformly painted pixels' +
@@ -3433,7 +3436,7 @@ export async function convertBuffer(
           deferTrackedSkip(group.colorAliasFile.sourcePath, 'Target base texture already present');
         }
 
-        const color = checkLayout ? writtenColorLayout(formattedBase, reference?.resizePig) : null;
+        const color = checkLayout ? writtenColorLayout(formattedBase, reference?.changeHeight) : null;
         // sourceFiles may already have been released. Only the actual winner, including
         // its active subpack, can identify the adult zombie villager material.
         const winner = villager ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
@@ -3461,7 +3464,7 @@ export async function convertBuffer(
           }
         }
         const alignEntityPbr = (png: Uint8Array | null, fill: number[]): Uint8Array | null => {
-          if (png && (reference?.shift || reference?.swapSaddle || reference?.resizePig)) return alignVanillaSheet(png, reference, true);
+          if (png && (reference?.shift || reference?.swapSaddle || reference?.changeHeight)) return alignVanillaSheet(png, reference, true);
           if (!png || !color || color.sourceHeight === color.height) return png;
           const img = decodePngToRgbaSync(png);
           if (!img) return null;
@@ -3487,7 +3490,9 @@ export async function convertBuffer(
             convertedMerCache.set(cacheKey, rawSpecPng);
           }
           const specPng = rawSpecPng ? alignEntityPbr(normalizeJavaBlockAtlasPng(specPath, rawSpecPng), [0, 0, 0, 0]) : null;
-          if (specPng && dimsMismatch(specPng)) {
+          if (rawSpecPng && !specPng && reference?.material === 'magma') {
+            deferTrackedSkip(group.merFile.sourcePath, MAGMA_PBR_WARNING, 'UNSUPPORTED_TARGET', true);
+          } else if (specPng && dimsMismatch(specPng)) {
             deferTrackedSkip(group.merFile.sourcePath, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
           } else if (specPng && isSafePath(specPath) && isValidJavaAssetPath(specPath)) {
             const alreadyWritten = Boolean(targetFiles[specPath]);
@@ -3532,9 +3537,11 @@ export async function convertBuffer(
           }
           const normBytes = rawNormBytes ? alignEntityPbr(normalizeJavaBlockAtlasPng(normPath, rawNormBytes), [128, 128, 255, 255]) : null;
           const primaryNormSrc = usedFallbackHeight ? group.heightmapFile!.sourcePath : (group.normalFile?.sourcePath || group.heightmapFile!.sourcePath);
-          if (normBytes && dimsMismatch(normBytes)) {
-            deferTrackedSkip(primaryNormSrc, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
-            if (group.normalFile && group.heightmapFile && !usedFallbackHeight) deferTrackedSkip(group.heightmapFile.sourcePath, DIMS_REASON, 'UNSUPPORTED_TARGET', true);
+          const mapMismatch = rawNormBytes && !normBytes && reference?.material === 'magma'
+            ? MAGMA_PBR_WARNING : normBytes && dimsMismatch(normBytes) ? DIMS_REASON : undefined;
+          if (mapMismatch) {
+            deferTrackedSkip(primaryNormSrc, mapMismatch, 'UNSUPPORTED_TARGET', true);
+            if (group.normalFile && group.heightmapFile && !usedFallbackHeight) deferTrackedSkip(group.heightmapFile.sourcePath, mapMismatch, 'UNSUPPORTED_TARGET', true);
           } else if (normBytes && isSafePath(normPath) && isValidJavaAssetPath(normPath)) {
             const alreadyWritten = Boolean(targetFiles[normPath]);
             targetFiles[normPath] = [normBytes, { level: getFileCompressionLevel(normPath) }];

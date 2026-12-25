@@ -905,3 +905,81 @@ it('does not crop custom pig body UVs or issue a saddle from a rejected skin', a
   expect(emitted).toHaveLength(1);
   same(custom.out, emitted[0], files[body]);
 });
+
+it.each([1, 2, 3, 4, 8, 16])('copies every shared and independent magma face at %ix', async scale => {
+  const w = 64 * scale;
+  function atlas(modern: boolean, tga: boolean) {
+    const height = modern ? w : w / 2;
+    const pixels = new Uint8Array(w * height * 4);
+    const lane = [[0, 0], [0, 1], [24, 10], [24, 19], [0, 4], [0, 5], [0, 6], [0, 7], [0, 16]];
+    const strip = [[0, 0], [0, 9], [0, 18], [0, 27], [32, 0], [32, 9], [32, 18], [32, 27], [24, 40]];
+    for (const [i, [a, b]] of lane.entries()) {
+      const [u, v] = modern ? strip[i] : [a, b];
+      const side = (i === 8 ? 4 : 8) * scale;
+      for (let y = 0; y < (i === 8 ? 8 : 9) * scale; y++) {
+        for (let x = 0; x < 4 * side; x++) {
+          if (y < side && (x < side || x >= 3 * side)) continue;
+          const srcX = a * scale + x, srcY = b * scale + y;
+          const p = ((v * scale + y) * w + u * scale + x) * 4;
+          pixels[p] = 10 + (srcX >> 8) + 4 * (srcY >> 8);
+          pixels[p + 1] = srcX;
+          pixels[p + 2] = srcY;
+          pixels[p + 3] = tga ? (i === 8 ? 29 : 126) : 255;
+        }
+      }
+    }
+    return (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(w, height, pixels);
+  }
+  const j = je + 'slime/magmacube.png';
+  for (const modern of [true, false]) {
+    const opts = modern ? { java: '1.21.4', bedrock: '1.21.0' } : { java: '1.21.2', bedrock: '1.26.60' };
+    const b = be + (modern ? 'slime/magmacube.tga' : 'slime/magmacube_v2.tga');
+    const javaSheet = atlas(modern, false), bedrockSheet = atlas(!modern, true);
+    same((await convert(true, { [j]: javaSheet }, opts)).out, b, bedrockSheet);
+    same((await convert(false, { [b]: bedrockSheet }, opts)).out, j, javaSheet);
+  }
+}, 20000);
+
+it('keeps all copies of magma PBR texels, rejects lossy overlap and ignores alpha on unused margins', async () => {
+  const j = je + 'slime/magmacube', b = be + 'slime/magmacube';
+  const opts = { java: '1.21.2', bedrock: '1.21.50' };
+  const legacy = sheet(64, 32, 71), normal = sheet(64, 32, 34);
+  const { out } = await convert(true, { [j + '_n.png']: normal, [j + '.png']: legacy }, opts);
+  const packed = decodeImageToRgbaSync(out[b + '.tga'])!;
+  const map = decodeImageToRgbaSync(out[b + '_normal.png'])!;
+  for (const y of [1, 9]) {
+    const i = (64 * y + 12) * 4;
+    expect([...packed.rgba.slice(i, i + 4)]).toEqual([71, 12, 1, 126]);
+    expect([...map.rgba.slice(i, i + 2)]).toEqual([34, 12]);
+  }
+  const bad = { [b + '.tga']: sheet(64, 64, 34, 255, true), [b + '_normal.png']: sheet(64, 64, 35) };
+  for (const order of orders(bad)) {
+    const reverse = await convert(false, order, opts);
+    expect(Object.keys(reverse.out).some(p => p.includes('magmacube'))).toBe(false);
+    expect(reverse.report.details.some(d => d.reason?.includes('shared'))).toBe(true);
+  }
+  const unused = sheet(64, 32, 25, (x, y) => {
+    if (y === 31) return 29;
+    if (y >= 16 && y < 24 && x < 16) return 29;
+    return 126;
+  }, true);
+  const original = await convert(false, { [b + '.tga']: unused }, { ...opts, bedrock: '1.21.0' });
+  expect(original.out[j + '.png']).toBeDefined();
+});
+
+it('keeps a compatible color atlas and reports the PBR conflict at shared magma faces', async () => {
+  const j = je + 'slime/magmacube', b = be + 'slime/magmacube';
+  const solid = encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(255));
+  for (const toBe of [true, false]) {
+    const [src, dst] = toBe ? [j, b] : [b, j];
+    const name = src + (toBe ? '_n.png' : '_normal.png');
+    const opts = toBe ? { java: '1.21.4', bedrock: '1.21.0' } : { java: '1.21.2', bedrock: '1.21.50' };
+    const normal = decodeImageToRgbaSync(sheet(64, 64, 19))!;
+    normal.rgba[4 * (64 * 9 + 12)] = 132;
+    const { out, report } = await convert(toBe, { [src + '.png']: solid, [name]: encodeRgbaToPngSync(64, 64, normal.rgba) }, opts);
+    expect(out[dst + (toBe ? '.tga' : '.png')]).toBeDefined();
+    expect(out[dst + (toBe ? '_normal.png' : '_n.png')]).toBeUndefined();
+    expect(out[dst + '.texture_set.json']).toBeUndefined();
+    expect(report.details.filter(d => d.filename === name && d.status === 'skipped' && d.warning && d.reason?.includes('shared'))).toHaveLength(1);
+  }
+});

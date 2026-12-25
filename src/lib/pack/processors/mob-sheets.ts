@@ -154,8 +154,7 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   add('ghast', 'ghast/ghast_shooting', 'ghast/ghast_shooting', 64, 32, babies ? undefined : 'charge');
   const modernCube = babies || bedrock === '1.21.50';
   add('magma_cube', 'slime/magmacube', babies ? 'slime/magmacube_v2' : 'slime/magmacube',
-    64, modernCube ? 64 : 32, 'magma', babies ? 'slime/magmacube' : undefined,
-    modernCube === (format >= 46) ? undefined : 'Magma cube sheets use different slice layouts in these versions');
+    64, modernCube ? 64 : 32, 'magma', babies ? 'slime/magmacube' : undefined);
 
   if (!since110) add('husk', undefined, 'zombie/husk', 64, 32);
   add('drowned', folders ? 'zombie/drowned_baby' : undefined,
@@ -244,13 +243,59 @@ export function chargeAlpha(x: number, y: number) {
   return y >= 27 && y <= 29 && dx < 2 ? 3 : 255;
 }
 
-// The central 4×4×4 cube uses a different material code from the eight slices.
-// Its net starts at (24,40) on the new sheet and (0,16) on the original.
-export function magmaAlpha(x: number, y: number, modern: boolean) {
-  const u = x - (modern ? 24 : 0);
-  const v = y - (modern ? 40 : 16);
-  const inside = v >= 0 && v < 8 && (v < 4 ? u >= 4 && u < 12 : u >= 0 && u < 16);
-  return inside ? 29 : 126;
+// geometry.lavaslime reuses top and bottom faces across slices. Its successor
+// separates them. Collapsing two different subtexels would corrupt both faces.
+const oldMagma = [[0, 0], [0, 1], [24, 10], [24, 19], [0, 4], [0, 5], [0, 6], [0, 7], [0, 16]];
+
+export function convertMagmaSheet(
+  image: DecodedRgbaImage, changeHeight: boolean, toBedrock: boolean, pbr: boolean,
+): Uint8Array | null {
+  const { width, height, rgba } = image;
+  const scale = width / 64;
+  const oldSource = height < width;
+  const oldTarget = changeHeight ? !oldSource : oldSource;
+  const rows = oldTarget ? width / 2 : width;
+  if (width * rows > MAX_IMAGE_PIXELS) return null;
+  const out = changeHeight ? new Uint8Array(width * rows * 4) : rgba.slice();
+  const written = changeHeight && oldTarget ? new Uint8Array(64 * 32) : undefined;
+  let encoded: boolean | undefined;
+  for (const [index, [u, v]] of oldMagma.entries()) {
+    const core = index === 8;
+    const mx = core ? 24 : index < 4 ? 0 : 32;
+    const my = core ? 40 : index % 4 * 9;
+    const edge = core ? 4 : 8;
+    const code = core ? 29 : 126;
+    for (let y = 0; y < (core ? 8 : 9); y++) {
+      const inset = y < edge ? edge : 0;
+      for (let x = inset; x < edge * 4 - inset; x++) {
+        const old = (v + y) * 64 + u + x;
+        const check = written?.[old];
+        if (written) written[old] = 1;
+        const from = ((oldSource ? v : my) + y) * width + (oldSource ? u : mx) + x;
+        const to = ((oldTarget ? v : my) + y) * width + (oldTarget ? u : mx) + x;
+        for (let dy = 0; dy < scale; dy++) {
+          let a = (from * scale + dy * width) * 4;
+          let b = (to * scale + dy * width) * 4;
+          for (let dx = 0; dx < scale; dx++, a += 4, b += 4) {
+            let alpha = rgba[a + 3];
+            if (!pbr && alpha) {
+              if (alpha !== 255 && (toBedrock || alpha !== code)) return null;
+              if (encoded !== undefined && encoded !== (alpha !== 255)) return null;
+              encoded = alpha !== 255;
+              alpha = toBedrock ? code : 255;
+            }
+            if (check && (out[b] !== rgba[a] || out[b + 1] !== rgba[a + 1] ||
+                out[b + 2] !== rgba[a + 2] || out[b + 3] !== alpha)) return null;
+            out[b] = rgba[a];
+            out[b + 1] = rgba[a + 1];
+            out[b + 2] = rgba[a + 2];
+            out[b + 3] = alpha;
+          }
+        }
+      }
+    }
+  }
+  return (toBedrock && !pbr ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, rows, out);
 }
 
 // Java 1.15+ samples a single plane for each wing membrane. The Bedrock
