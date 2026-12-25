@@ -39,6 +39,9 @@ function image({ path, width, height }, index) {
   // Compatible companion inputs. Shared fox faces must agree, and the
   // lamb's second half is unused. Vary masks independently of filenames.
   const fox = /\/fox\/(?:snow_)?fox(?:_snow)?(?:_sleep)?\.png$/.test(path);
+  const pig = /\/pig\/(?:pig|temperate_pig|pig_temperate|pig_v3)\.png$/.test(path);
+  const saddle = /\/(?:pig\/pig_saddle|equipment\/pig_saddle\/saddle|saddle_v2)\.png$/.test(path);
+  const worn = path === 'textures/entity/pig/pig_saddle.png';
   const lamb = /\/sheep\/sheep(?:_wool)?_baby\./.test(path);
   const overlay = /_(?:eyes|collar|collar_baby|overlay)\.png$/.test(path);
   const shared = /\/wolf\/wolf(?:_\w+)?_tame(?:_baby)?\.tga$/.test(path);
@@ -49,6 +52,11 @@ function image({ path, width, height }, index) {
     rgba[p + 1] = x;
     rgba[p + 2] = y;
     let a = 255;
+    if (pig || saddle) {
+      const strap = saddle && x === 39 && y === (path.endsWith('saddle_v2.png') ? 47 : 23);
+      rgba[p] = strap ? 97 : 76;
+      if (saddle ? !worn && !strap : y >= 32) a = 0;
+    }
     if (overlay && !marked) a = 0;
     if (lamb) {
       if (path.endsWith('.tga')) a = x < 15 ? 1 : 255;

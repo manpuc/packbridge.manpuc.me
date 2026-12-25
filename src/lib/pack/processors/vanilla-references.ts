@@ -1,4 +1,4 @@
-import { chargeAlpha, copyDragonUnderside, magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
+import { chargeAlpha, copyDragonUnderside, hasPigOverlay, magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { getActiveMappings, getFallbackMappings, getTargetContext } from '../rules';
@@ -47,6 +47,8 @@ interface VanillaReference {
   companion?: string;
   copyWing?: boolean;
   swapSaddle?: boolean;
+  resizePig?: boolean;
+  pigBody?: Uint8Array;
   legacyTrim?: boolean;
   shared?: boolean;
   model?: string;
@@ -94,9 +96,14 @@ export function createVanillaReferences(
     if (/^(?:minecraft:)?cow(?:$|[0-9]|_temperate)/i.test(id)) overridden.add('cow');
     if (/^(?:minecraft:)?turtle_(?:helmet|scute)(?:$|[.0-9])/i.test(id)) overridden.add('helmet');
   }
+  const pigBodyPath = versions && !versions.babies ? (toBedrock
+    ? java + 'entity/pig/' + (versions.folders ? 'pig_temperate' : versions.java.packFormat >= 55 ? 'temperate_pig' : 'pig') + '.png'
+    : 'textures/entity/pig/pig.png') : undefined;
+  let pigBody: Uint8Array | undefined;
   for (const [path, bytes] of entries) {
     if (/^(?:assets\/minecraft\/)?textures\/entity\/.+\.(?:png|tga)$/i.test(path)) {
       const png = path.toLowerCase().replace(/\.tga$/, '.png');
+      if (png === pigBodyPath && (toBedrock ? /\.png$/i.test(path) : !pigBody || /\.tga$/i.test(path))) pigBody = bytes;
       present.add(png);
       if (/\.tga$/i.test(path)) tga.add(png);
     }
@@ -223,7 +230,9 @@ export function createVanillaReferences(
     const destination = toBedrock ? b : j;
     const direction = toBedrock ? 'java-to-bedrock' : 'bedrock-to-java';
     const spider = model === 'spider' || model === 'cave_spider';
-    const companion = material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
+    const combinedPig = material === 'saddled-pig';
+    const companion = combinedPig ? pigBodyPath
+      : material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
       : material === 'baby-drowned' ? java + 'entity/zombie/drowned_outer_layer_baby.png'
       : material === 'horse-leather' && j ? j.replace('.png', '_overlay.png')
       : material === 'collar' ? java + 'entity/wolf/wolf_collar' + (width === 32 ? '_baby' : '') + '.png'
@@ -234,25 +243,29 @@ export function createVanillaReferences(
     const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
       (model === 'horse' && !!be && overridden.has(be.split('horse_armor_').pop()!)) ||
       (material === 'horse-leather' && overridden.has('horse_leather')) ||
-      !!(toBedrock && companion && bindings.textures.has(companion.slice(0, -4)));
+      !!((toBedrock || combinedPig) && companion && bindings.textures.has(companion.slice(0, -4)));
     if (custom) {
       const original = getTargetContext(source, direction);
       if (original) references.set(source, { model, width, height, custom, target: original, shift: 0 });
       return;
     }
 
-    const target = destination && toBedrock && material ? destination.replace('.png', '.tga') : destination;
+    const target = destination && toBedrock && material && !combinedPig ? destination.replace('.png', '.tga') : destination;
+    const pig = model === 'pig' && (be === 'pig/pig' || be === 'pig/pig_v3' || be === 'saddle_v2' || combinedPig);
+    const changePigSheet = pig && versions.babies !== (versions.java.packFormat >= 55);
     const ref: VanillaReference = {
-      model, width, height, material, custom, target: target ?? source, companion,
+      model, width, height: toBedrock && changePigSheet ? (versions.babies ? 32 : 64) : height, material, custom,
+      target: target ?? source, companion, pigBody: combinedPig ? pigBody : undefined,
+      resizePig: changePigSheet && !combinedPig,
       shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
       swapSaddle: be === 'saddle_v2',
       legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
       shared: spider || material === 'collar',
-      preferTga: !toBedrock && !!material && tga.has(source),
+      preferTga: !toBedrock && (!!material || pig) && tga.has(source),
       blocked: blocked ?? (!target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
     };
     references.set(source, ref);
-    if (companion && toBedrock) {
+    if (companion && toBedrock && !combinedPig) {
       references.set(companion, { ...ref, blocked: model + ' layer requires its matching body and cannot use separate PBR maps' });
     }
     const inactive = { ...ref, blocked: 'Inactive model sheet. Expected ' + source };
@@ -272,7 +285,7 @@ export function createVanillaReferences(
       return { target: source, width: 64, height: 32, shift: 0, custom: false,
         blocked: 'Sheep PBR requires the same skin and wool composition as the color atlas' } as VanillaReference;
     }
-    if (pbr && !ref?.blocked && (ref?.material === 'baby-drowned' || ref?.material === 'horse-leather')) {
+    if (pbr && !ref?.blocked && (ref?.material === 'baby-drowned' || ref?.material === 'horse-leather' || ref?.material === 'saddled-pig')) {
       return { ...ref, blocked: 'PBR maps cannot be reconstructed from the combined model layers' };
     }
     if (pbr && !ref?.blocked && ref?.material === 'lamb') {
@@ -282,17 +295,26 @@ export function createVanillaReferences(
   };
 }
 
-export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uint8Array | null {
+export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr = false): Uint8Array | null {
   if (ref.custom) return bytes;
   const dims = getPngDimensions(bytes);
   if (!dims || dims.width % ref.width !== 0 || dims.height !== dims.width / ref.width * ref.height ||
       dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
-  if (!ref.copyWing && !ref.shift && !ref.swapSaddle && !ref.material && ref.model !== 'blaze') return bytes;
+  if (!ref.copyWing && !ref.shift && !ref.swapSaddle && !ref.resizePig && !ref.material && ref.model !== 'blaze') return bytes;
   const sheet = decodePngToRgbaSync(bytes);
   if (!sheet) return null;
   if (ref.copyWing) {
     copyDragonUnderside(sheet);
     return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
+  }
+  // The upper half carries the same seven head, body and leg boxes.
+  // The extra lower box on Bedrock is sampled only by the saddle pass.
+  if (ref.resizePig && ref.height === 32) {
+    if (sheet.width * sheet.width > MAX_IMAGE_PIXELS) return null;
+    const expanded = new Uint8Array(sheet.rgba.length * 2);
+    expanded.set(sheet.rgba);
+    sheet.rgba = expanded;
+    sheet.height *= 2;
   }
   if (ref.swapSaddle) {
     // Only the saddle uses the second 10×16×8 body box in geometry.pig.v3.
@@ -307,8 +329,13 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uin
       sheet.rgba.copyWithin(start, next, next + row.length);
       sheet.rgba.set(row, next);
     }
-    return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
   }
+  if (ref.resizePig && ref.height === 64) {
+    if (!pbr && hasPigOverlay(sheet)) return null;
+    sheet.rgba = sheet.rgba.subarray(0, sheet.rgba.length / 2);
+    sheet.height /= 2;
+  }
+  if (ref.swapSaddle || ref.resizePig) return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
   if (ref.material === 'tga') return ref.target.endsWith('.tga') ? encodeRgbaToTgaSync(sheet.width, sheet.height, sheet.rgba) : bytes;
   if (ref.model === 'blaze' || ref.material === 'glow' || ref.material === 'magma' || ref.material === 'charge') {
     // Emissive values are material codes on Bedrock color sheets, never on the PBR maps.

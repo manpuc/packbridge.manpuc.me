@@ -800,3 +800,108 @@ it('declines unrelated alpha on a legacy charging ghast even with a PNG fallback
     expect(report.details.some(d => d.reason?.includes('material alpha'))).toBe(true);
   }
 });
+
+
+it.each([
+  ['1.12.2', '1.20.0', 1], ['1.21.4', '1.26.60', 2], ['1.21.5', '1.21.50', 3],
+  ['1.21.11', '1.20.80', 4], ['26.4.0', '1.21.50', 8], ['1.21.4', '1.26.70', 16],
+] as const)('aligns the pig, its saddle and body normal at %s / %s, %ix', async (java, bedrock, scale) => {
+  const regional = JAVA_VERSIONS.find(v => v.id === java)!.packFormat >= 55;
+  const split = bedrock.startsWith('1.26.');
+  const j = je + (java === '26.4.0' ? 'pig/pig_temperate' : regional ? 'pig/temperate_pig' : 'pig/pig');
+  const saddle = je + (regional ? 'equipment/pig_saddle/saddle' : 'pig/pig_saddle') + '.png';
+  const b = be + (split ? 'pig/pig_v3' : 'pig/pig');
+  const worn = be + (split ? 'saddle_v2' : 'pig/pig_saddle') + '.png';
+  const width = 64 * scale, jh = regional ? width : width / 2, bh = split ? width : width / 2;
+  const skin = (h: number) => {
+    const rgb = new Uint8Array(width * h * 4);
+    for (let y = 0; y < width / 2; y++) {
+      for (let x = 0; x < width; x++) rgb.set([55, x, y, 255], (y * width + x) * 4);
+    }
+    return rgb;
+  };
+  const offset = ((23 * scale + 1) * width + 36 * scale - 1) * 4;
+  const mark = [91, 71, 41, 255];
+  const layer = new Uint8Array(width * jh * 4);
+  layer.set(mark, offset);
+  const packed = split ? new Uint8Array(width * bh * 4) : skin(bh);
+  packed.set(mark, offset + (split ? width * scale * 24 * 4 : 0));
+  const javaInput = { [j + '.png']: encodeRgbaToPngSync(width, jh, skin(jh)), [saddle]: encodeRgbaToPngSync(width, jh, layer) };
+  const bedrockInput = { [b + '.png']: encodeRgbaToPngSync(width, bh, skin(bh)), [worn]: encodeRgbaToPngSync(width, bh, packed) };
+  for (const forward of [true, false]) {
+    const src = forward ? j : b, dst = forward ? b : j;
+    const input = { ...forward ? javaInput : bedrockInput,
+      [src + (forward ? '_n.png' : '_normal.png')]: sheet(width, forward ? jh : bh, 83) };
+    for (const order of orders(input)) {
+      const { out, report } = await convert(forward, order, { java, bedrock });
+      for (const [path, expected] of Object.entries(forward ? bedrockInput : javaInput)) same(out, path, expected);
+      const normal = decodeImageToRgbaSync(out[dst + (forward ? '_normal.png' : '_n.png')])!;
+      expect([normal.width, normal.height]).toEqual([width, forward ? bh : jh]);
+      expect(normal.rgba[offset]).toBe(83 + ((36 * scale - 1) >> 8) + 8 * ((23 * scale + 1) >> 8));
+      expect(report.skippedCount).toBe(0);
+    }
+  }
+}, 30000);
+
+it('requires the matching pig body and neither copies an unrecognized outfit nor leaks its PBR', async () => {
+  const settings = { java: '1.21.5', bedrock: '1.21.50' };
+  const j = je + 'equipment/pig_saddle/saddle', b = be + 'pig/pig_saddle';
+  const body = be + 'pig/pig.png', skin = sheet(64, 32, 58);
+  for (const forward of [true, false]) {
+    const src = forward ? j : b;
+    const { out, report } = await convert(forward, {
+      [src + '.png']: sheet(64, forward ? 64 : 32, 72),
+      [src + (forward ? '_n.png' : '_normal.png')]: sheet(64, forward ? 64 : 32, 99),
+    }, settings);
+    expect(Object.keys(out).some(k => k.includes('saddle'))).toBe(false);
+    expect(report.details.some(d => d.reason?.includes('body'))).toBe(true);
+  }
+  for (const overlay of [sheet(64, 32, 92), skin, sheet(128, 64, 84)]) {
+    const { out, report } = await convert(false, { [body]: skin, [b + '.png']: overlay }, settings);
+    expect(out[je + 'pig/temperate_pig.png']).toBeDefined();
+    expect(out[j + '.png']).toBeUndefined();
+    expect(report.skippedCount).toBe(1);
+  }
+});
+
+
+it('takes both old pig skins from the selected TGA pair, refuses mixed scales and preserves unrelated pixels', async () => {
+  const settings = { java: '1.21.5', bedrock: '1.20.80' };
+  const stem = be + 'pig/pig', base = je + 'pig/temperate_pig', saddle = je + 'equipment/pig_saddle/saddle.png';
+  const mask = decodeImageToRgbaSync(sheet(128, 64, 34))!;
+  mask.rgba.set([91, 55, 12, 255], 4 * (128 * 44 + 81));
+  const files = {
+    [stem + '.png']: sheet(128, 64, 111),
+    [stem + '.tga']: sheet(128, 64, 34, 255, true),
+    [stem + '_saddle.png']: sheet(128, 64, 117),
+    [stem + '_saddle.tga']: encodeRgbaToTgaSync(128, 64, mask.rgba),
+    [stem + '_normal.png']: sheet(256, 128, 80),
+    [stem + '_saddle_mer.png']: sheet(128, 64, 39),
+    ['textures/blocks/stone.png']: sheet(16, 16, 22),
+  };
+  for (const order of orders(files)) {
+    const { out, report } = await convert(false, order, settings);
+    expect(decodeImageToRgbaSync(out[base + '.png'])!.rgba[0]).toBe(34);
+    expect(decodeImageToRgbaSync(out[saddle])!.rgba[4 * (128 * 44 + 81)]).toBe(91);
+    expect(out[base + '_n.png'] ?? out[saddle.replace('.png', '_s.png')]).toBeUndefined();
+    expect(report.skippedCount).toBe(4);
+    const off = await convert(false, order, { ...settings, beta: null });
+    expect(Object.keys(off.out).filter(p => p.includes('pig'))).toEqual([]);
+    same(off.out, 'assets/minecraft/textures/block/stone.png', files['textures/blocks/stone.png']);
+  }
+});
+
+it('does not crop custom pig body UVs or issue a saddle from a rejected skin', async () => {
+  const settings = { java: '26.4.0', bedrock: '1.20.80' };
+  const body = je + 'pig/pig_temperate.png', saddle = je + 'equipment/pig_saddle/saddle.png';
+  const files = { [body]: sheet(64, 64, 3), [saddle]: sheet(64, 64, 23, (x, y) => x === 32 && y === 25 ? 255 : 0) };
+  const { out, report } = await convert(true, files, settings);
+  expect(Object.keys(out).filter(p => p.includes('pig'))).toEqual([]);
+  expect(report.details.some(d => d.reason?.includes('outside'))).toBe(true);
+  const custom = await convert(true, {
+    [body]: files[body], 'assets/minecraft/optifine/cem/pig.jem': json({ texture: 'minecraft:entity/pig/pig_temperate' }),
+  }, settings);
+  const emitted = Object.keys(custom.out).filter(k => k.includes('pig') && k.endsWith('.png'));
+  expect(emitted).toHaveLength(1);
+  same(custom.out, emitted[0], files[body]);
+});

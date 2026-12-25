@@ -882,7 +882,7 @@ export async function convertBuffer(
   const targetFileDetails = new Map<string, ConversionResult>();
   // Only a committed vanilla crop/pad changes the input height. Custom models keep the color layout.
   const originalZombieHeights = new Map<string, number>();
-  const writtenColorLayout = (target: string) => {
+  const writtenColorLayout = (target: string, resizePig = false) => {
     const file = targetFiles[target];
     if (!Array.isArray(file) || !(file[0] instanceof Uint8Array)) return null;
     // Read our emitted TGA header without decoding the entire sheet again for each map.
@@ -892,7 +892,8 @@ export async function convertBuffer(
       : getPngDimensions(data);
     if (!dims) return null;
     const winner = targetFileWinners.get(target);
-    const sourceHeight = winner ? originalZombieHeights.get(winner) : undefined;
+    const sourceHeight = resizePig ? (dims.height === dims.width ? dims.width / 2 : dims.width)
+      : winner ? originalZombieHeights.get(winner) : undefined;
     return { width: dims.width, height: dims.height, sourceHeight: sourceHeight ?? dims.height };
   };
   let pendingPackIcon: { path: string; iconName: string; content: Uint8Array; isRoot: boolean } | null = null;
@@ -1250,7 +1251,8 @@ export async function convertBuffer(
         const allowVanillaEntity = vanillaPair || adultSheet ||
           (isBedrock26ZombieSheepToJava264 && /^textures\/entity\/sheep\/sheep_baby\.(?:png|tga)$/i.test(relativePath));
         const layered = reference?.companion && !reference.blocked && (!toBedrock || relativePath.endsWith('.png'))
-          ? convertMobLayer(content, reference, reference.companion, toBedrock, toBedrock && !reference.legacyTrim ? readPeer(reference.companion) : undefined)
+          ? convertMobLayer(content, reference, reference.companion, toBedrock, reference.material === 'saddled-pig' ? reference.pigBody
+              : toBedrock && !reference.legacyTrim ? readPeer(reference.companion) : undefined)
           : undefined;
         const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && !reference?.blocked && options.enableModelConversion &&
           reference?.model !== 'pig' && reference?.model !== 'nautilus' && !reference?.companion ? convertVanillaEntityTexture(
@@ -1456,14 +1458,14 @@ export async function convertBuffer(
           }
           let labContent = content;
           if (reference || baseBedrock === 'textures/entity/shield.png' || (sharedAdultSheets && options.enableModelConversion && BE_ZOMBIE.test(baseBedrock))) {
-            const color = writtenColorLayout(baseBedrock);
+            const color = writtenColorLayout(baseBedrock, reference?.resizePig);
             const dims = getPngDimensions(content);
             if (!color || !dims || dims.width !== color.width || dims.height !== color.sourceHeight) {
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (reference?.copyWing || reference?.shift || reference?.swapSaddle) {
-              const aligned = alignVanillaSheet(content, reference);
+            if (reference?.copyWing || reference?.shift || reference?.swapSaddle || reference?.resizePig) {
+              const aligned = alignVanillaSheet(content, reference, true);
               if (!aligned) {
                 recordTrackedSkip(path, 'Failed to align Java model PBR map', 'FORMAT_OR_DECODE_FAILED', true);
                 continue;
@@ -2440,7 +2442,8 @@ export async function convertBuffer(
         if (reference && !reference.custom) {
           const aligned = alignVanillaSheet(finalBytes, reference);
           if (!aligned) {
-            const reason = reference.material === 'glow' || reference.material === 'magma' || reference.material === 'charge'
+            const reason = reference.resizePig ? 'Invalid pig sheet size or painted pixels outside the target pig UVs'
+              : reference.material === 'glow' || reference.material === 'magma' || reference.material === 'charge'
               ? 'Unsupported ' + reference.model + ' dimensions or material alpha'
               : reference.model === 'blaze'
               ? 'Unsupported Blaze sheet. Expected a 64x32 multiple with transparent and uniformly painted pixels' +
@@ -3430,7 +3433,7 @@ export async function convertBuffer(
           deferTrackedSkip(group.colorAliasFile.sourcePath, 'Target base texture already present');
         }
 
-        const color = checkLayout ? writtenColorLayout(formattedBase) : null;
+        const color = checkLayout ? writtenColorLayout(formattedBase, reference?.resizePig) : null;
         // sourceFiles may already have been released. Only the actual winner, including
         // its active subpack, can identify the adult zombie villager material.
         const winner = villager ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
@@ -3458,7 +3461,7 @@ export async function convertBuffer(
           }
         }
         const alignEntityPbr = (png: Uint8Array | null, fill: number[]): Uint8Array | null => {
-          if (png && (reference?.shift || reference?.swapSaddle)) return alignVanillaSheet(png, reference);
+          if (png && (reference?.shift || reference?.swapSaddle || reference?.resizePig)) return alignVanillaSheet(png, reference, true);
           if (!png || !color || color.sourceHeight === color.height) return png;
           const img = decodePngToRgbaSync(png);
           if (!img) return null;

@@ -19,7 +19,7 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
+export type Material = 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
 
 export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
@@ -46,8 +46,7 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
         64, babies ? 64 : 32, undefined, babies && basic ? 'cow/cow' : undefined, basic ? mixedCow : undefined);
     }
     add('pig', skin('pig'), babies ? 'pig/pig_' + (basic ? 'v3' : climate) : basic ? 'pig/pig' : undefined,
-      64, babies ? 64 : 32, undefined, babies && basic ? 'pig/pig' : undefined,
-      basic && regional !== babies ? 'These pig models use different body sheets' : undefined);
+      64, babies ? 64 : 32, undefined, babies && basic ? 'pig/pig' : undefined);
     for (const [mob, size] of [['cow', 64], ['chicken', 16], ['pig', 32]] as const) {
       const child = mob + '/' + mob + '_' + climate + '_baby';
       add(mob, folders ? child : undefined, babies ? child : undefined, size, size);
@@ -232,7 +231,9 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   }
   add('nautilus', format >= 75 ? 'equipment/nautilus_saddle/saddle' : undefined,
     babies ? 'nautilus/nautilus_saddle' : undefined, 128, 128);
-  if (format >= 55 && babies) add('pig', 'equipment/pig_saddle/saddle', 'saddle_v2', 64, 64);
+  add('pig', regional ? 'equipment/pig_saddle/saddle' : 'pig/pig_saddle',
+    babies ? 'saddle_v2' : 'pig/pig_saddle', 64, babies ? 64 : 32,
+    babies ? undefined : 'saddled-pig', babies ? 'pig/pig_saddle' : undefined);
 }
 
 // The five older Bedrock releases mark 24 texels on the charging face.
@@ -279,6 +280,7 @@ export function convertMobLayer(
   if (peer && (!overlay || overlay.width !== width || overlay.height !== height)) {
     return { files: [], warning: 'The material mask must match the body resolution' };
   }
+  if (material === 'saddled-pig') return convertSaddledPig(image, overlay ?? undefined, target, toBedrock);
   if (material === 'baby-drowned') return convertBabyDrownedTexture(image, target, companion, toBedrock, overlay ?? undefined);
   if (material === 'horse-leather') return convertHorseLeather(image, target, companion, toBedrock, !!ref.legacyTrim, overlay ?? undefined);
   const collar = material === 'collar';
@@ -328,6 +330,52 @@ export function convertMobLayer(
     warning: dragon ? 'The dragon has no separate Bedrock eyes mask. Only the visible colors can be transferred'
       : marked ? 'The mask shares a single Bedrock color with the body. Covered colors cannot be recovered'
       : 'No eye mask supplied. Only the body was converted',
+  };
+}
+
+
+export function hasPigOverlay(image: DecodedRgbaImage) {
+  for (let i = image.rgba.length / 2 + 3; i < image.rgba.length; i += 4) {
+    if (image.rgba[i]) return true;
+  }
+  return false;
+}
+
+// controller.render.pig selects the entire saddled skin, unlike the later
+// controller.render.saddle which draws a second body box. Only changes on
+// the 10×16×8 body net can be a separate Java saddle.
+function convertSaddledPig(
+  image: DecodedRgbaImage, body: DecodedRgbaImage | undefined, target: string, toBedrock: boolean,
+): TextureConversion {
+  if (!body) return { files: [], warning: 'Legacy pig saddle requires its matching body' };
+  const { width, height, rgba } = image;
+  const scale = width / 64;
+  if (toBedrock && height === width && hasPigOverlay(body)) {
+    return { files: [], warning: 'Artwork outside the legacy pig body UVs cannot be merged with a saddle' };
+  }
+  const rows = toBedrock || target.endsWith('/pig/pig_saddle.png') ? width / 2 : width;
+  if (width * rows > MAX_IMAGE_PIXELS) return { files: [], warning: 'Expanded saddle exceeds the image limit' };
+  const out = toBedrock ? body.rgba.slice(0, width * rows * 4) : new Uint8Array(width * rows * 4);
+  let found = false;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = (y * width + x) * 4;
+      const a = rgba[at + 3], b = body.rgba[at + 3];
+      if (toBedrock ? !a : a === b && (!a || (rgba[at] === body.rgba[at] &&
+          rgba[at + 1] === body.rgba[at + 1] && rgba[at + 2] === body.rgba[at + 2]))) continue;
+      const onBody = y >= 16 * scale ? y < 32 * scale && x >= 28 * scale
+        : y >= 8 * scale && x >= 36 * scale && x < 56 * scale;
+      if (!onBody || a !== 255 || b !== 255) {
+        return { files: [], warning: 'Saddle and pig body have incompatible opacity or differences outside the body UVs' };
+      }
+      out.set(rgba.subarray(at, at + 4), at);
+      found = true;
+    }
+  }
+  if (!found) return { files: [], warning: 'No separate pig saddle colors could be identified' };
+  return {
+    files: [{ path: target, bytes: encodeRgbaToPngSync(width, rows, out) }],
+    warning: toBedrock ? undefined : 'Only saddle pixels different from the unsaddled skin can be extracted',
   };
 }
 
