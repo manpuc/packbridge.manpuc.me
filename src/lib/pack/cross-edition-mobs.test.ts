@@ -408,3 +408,114 @@ it('keeps pre-husk renderers, older foxes and layered sheep free of orphan color
   expect(Object.keys(b.out).filter(p => p.startsWith(be) && !p.endsWith('/'))).toEqual([be + 'sheep/sheep.tga']);
   expect(b.report.details.filter(d => d.status === 'skipped' && d.warning)).toHaveLength(2);
 });
+
+it.each([
+  ['1.8.0', '1.20.0'], ['1.21.11', '1.20.80'], ['26.1.0', '1.26.50'], ['26.4.0', '1.26.70'],
+])('packs light masks and coalesces shared spider eyes once at %s / %s', async (java, bedrock) => {
+  const opts = { java, bedrock };
+  const shared = je + (java.startsWith('26.') ? 'spider/' : '') + 'spider_eyes.png';
+  const eyes = sheet(64, 32, 99, (x, y) => x === 7 && y === 8 ? 255 : 0);
+  const names = ['spider/cave_spider', 'spider/spider', 'enderman/enderman'];
+  const input: Files = { [shared]: eyes, [je + 'enderman/enderman_eyes.png']: eyes };
+  for (const [i, name] of names.entries()) input[je + name + '.png'] = sheet(64, 32, i + 1);
+  for (const files of orders(input)) {
+    const b = await convert(true, files, opts);
+    const reverse: Files = {};
+    for (const [i, name] of names.entries()) {
+      const p = be + name + '.tga';
+      expect(b.out[p], p).toBeDefined();
+      const { rgba } = decodeImageToRgbaSync(b.out[p])!;
+      const eye = 4 * (8 * 64 + 7);
+      expect(Array.from(rgba.slice(eye, eye + 4))).toEqual([99, 7, 8, 3]);
+      expect(Array.from(rgba.slice(0, 4))).toEqual([i + 1, 0, 0, 255]);
+      reverse[p] = b.out[p];
+    }
+    expect(b.report.skippedCount).toBe(0);
+    const j = await convert(false, reverse, opts);
+    expect(j.report.convertedCount).toBe(6);
+    expect(j.report.skippedCount).toBe(0);
+    expect(j.report.details.filter(d => d.outputPath === shared)).toHaveLength(1);
+    for (const name of names) expect(j.out[je + name + '.png']).toBeDefined();
+    for (const path of [shared, je + 'enderman/enderman_eyes.png']) {
+      expect(decodeImageToRgbaSync(j.out[path])!.rgba.filter((a, i) => i % 4 === 3 && a)).toHaveLength(1);
+    }
+  }
+});
+
+it.each([1, 2, 3, 4, 8, 16])('keeps the wolf collar separate from adult and puppy fur at %ix', async scale => {
+  const files: Files = {};
+  for (const age of ['', '_baby']) {
+    const width = (age ? 32 : 64) * scale;
+    for (const [id, tag] of [['wolf', 1], ['wolf_ashen', 2]] as const) {
+      files[je + 'wolf/' + id + '_tame' + age + '.png'] = sheet(width, 32 * scale, tag);
+    }
+    files[je + 'wolf/wolf_collar' + age + '.png'] = sheet(width, 32 * scale, age ? 6 : 5,
+      (x, y) => x < scale && y < scale ? 255 : 0);
+  }
+  const b = await convert(true, files);
+  const reverse: Files = {};
+  for (const age of ['', '_baby']) {
+    for (const [id, tag] of [['wolf', 1], ['wolf_ashen', 2]] as const) {
+      const path = be + 'wolf/' + id + '_tame' + age + '.tga';
+      expect(b.out[path], path).toBeDefined();
+      const image = decodeImageToRgbaSync(b.out[path])!;
+      expect(Array.from(image.rgba.slice(0, 4))).toEqual([age ? 6 : 5, 0, 0, 255]);
+      expect(Array.from(image.rgba.slice(scale * 4, scale * 4 + 4))).toEqual([tag, scale, 0, age || tag === 2 ? 1 : 4]);
+      reverse[path] = b.out[path];
+    }
+  }
+  expect(b.report.skippedCount).toBe(0);
+  expect(b.report.details.filter(d => d.filename.includes('wolf_collar'))).toHaveLength(2);
+  for (const input of orders(reverse)) {
+    const j = await convert(false, input);
+    expect(j.report.skippedCount).toBe(0);
+    for (const path of Object.keys(files)) expect(j.out[path], path).toBeDefined();
+    expect(j.report.convertedCount).toBe(7);
+    const marked = decodeImageToRgbaSync(j.out[je + 'wolf/wolf_collar.png'])!.rgba.filter((a, i) => i % 4 === 3 && a);
+    expect(marked).toHaveLength(scale * scale);
+  }
+}, 30000);
+
+it('retains both bodies but never picks an arbitrary shared mask when variants disagree', async () => {
+  for (const files of orders({
+    [be + 'spider/spider.tga']: sheet(64, 32, 1, x => x === 0 ? 3 : 255, true),
+    [be + 'spider/cave_spider.tga']: sheet(64, 32, 2, x => x === 0 ? 3 : 255, true),
+  })) {
+    const { out, report } = await convert(false, files);
+    expect(out[je + 'spider/spider_eyes.png']).toBeUndefined();
+    expect(report.details.some(d => d.warning && /conflicting shared/i.test(d.reason ?? ''))).toBe(true);
+    same(out, je + 'spider/spider.png', sheet(64, 32, 1));
+    same(out, je + 'spider/cave_spider.png', sheet(64, 32, 2));
+    expect(report.convertedCount).toBe(3);
+  }
+});
+
+it('keeps 1.14 two-sided dragon wings and fills the Bedrock underside of 1.15+ sheets at scaled coordinates', async () => {
+  for (const [java, scale] of [['1.14.0', 1], ['1.15.0', 1], ['26.4.0', 3]] as const) {
+    const n = 256 * scale;
+    const body = sheet(n, n, 4, (x, y) => java !== '1.14.0' &&
+      x >= 56 * scale && x < 112 * scale && y >= 88 * scale && y < 200 * scale ? 0 : 255);
+    const b = await convert(true, {
+      [je + 'enderdragon/dragon.png']: body,
+      [je + 'enderdragon/dragon_exploding.png']: body,
+      [je + 'enderdragon/dragon_eyes.png']: sheet(n, n, 9, (x, y) => x === 1 && y === 1 ? 255 : 0),
+    }, { java });
+    const back: Files = {};
+    for (const p of [be + 'dragon/dragon.tga', be + 'dragon/dragon_exploding.png']) {
+      expect(b.out[p], p).toBeDefined();
+      const { rgba } = decodeImageToRgbaSync(b.out[p])!;
+      for (const y of [87, 88, 143, 144, 199, 200]) {
+        const at = (y * scale * n + 56 * scale) * 4;
+        expect(rgba[at + 1]).toBe(java === '1.14.0' || y < 88 || y >= 200 ? 56 * scale : 0);
+        expect(rgba[at + 3]).toBe(255);
+      }
+      expect(rgba[(n + 1) * 4]).toBe(p.endsWith('tga') ? 9 : 4);
+      back[p] = b.out[p];
+    }
+    const j = await convert(false, back, { java });
+    expect(j.out[je + 'enderdragon/dragon.png']).toBeDefined();
+    expect(j.out[je + 'enderdragon/dragon_exploding.png']).toBeDefined();
+    expect(j.out[je + 'enderdragon/dragon_eyes.png']).toBeUndefined();
+    expect(j.report.details.some(d => d.warning && /eyes/i.test(d.reason ?? ''))).toBe(true);
+  }
+});

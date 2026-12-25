@@ -1,4 +1,4 @@
-import { magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
+import { copyDragonUnderside, magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { getActiveMappings, getFallbackMappings, getTargetContext } from '../rules';
@@ -45,6 +45,8 @@ interface VanillaReference {
   material?: Material;
   preferTga?: boolean;
   companion?: string;
+  copyWing?: boolean;
+  shared?: boolean;
   model?: string;
 }
 
@@ -74,6 +76,7 @@ export function createVanillaReferences(
   for (const id of bindings.identifiers) {
     const mob = id.replace(/^minecraft:/, '').replace(/(?:_baby|_v2)?[0-9]*$/, '');
     overridden.add(mob);
+    if (mob === 'dragon') overridden.add('ender_dragon');
     if (mob === 'trader_llama') overridden.add('llama');
     if (mob === 'zombie_nautilus') overridden.add('nautilus');
     if (/^(?:zombie_pigman|zombie_piglin|zombified_piglin)$/.test(mob)) overridden.add('piglin');
@@ -110,6 +113,8 @@ export function createVanillaReferences(
         overridden.add(name);
         if (/^villager_v\d+_/.test(name)) overridden.add('villager');
         if (/^zombie_villager_v\d+_/.test(name) || name === 'villagerzombie' || name === 'zombie') overridden.add('zombie_villager');
+        if (name === 'dragon') overridden.add('ender_dragon');
+        if (name === 'spider') overridden.add('cave_spider');
         if (name === 'saddle') overridden.add('pig');
         if (name === 'nautilus_saddle' || name === 'nautilus_armor') overridden.add('nautilus');
         if (name === 'skeleton' || name === 'bogged_clothes') overridden.add('bogged');
@@ -199,18 +204,25 @@ export function createVanillaReferences(
     if (!source) return;
     const destination = toBedrock ? b : j;
     const direction = toBedrock ? 'java-to-bedrock' : 'bedrock-to-java';
-    const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4));
+    const spider = model === 'spider' || model === 'cave_spider';
+    const companion = material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
+      : material === 'collar' ? java + 'entity/wolf/wolf_collar' + (width === 32 ? '_baby' : '') + '.png'
+      : spider ? java + 'entity/' + (versions.folders ? 'spider/' : '') + 'spider_eyes.png'
+      : material === 'phantom' || material === 'eyes' || material === 'dragon' ? j?.replace('.png', '_eyes.png')
+      : undefined;
+    const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
+      !!(toBedrock && companion && bindings.textures.has(companion.slice(0, -4)));
     if (custom) {
       const original = getTargetContext(source, direction);
       if (original) references.set(source, { model, width, height, custom, target: original, shift: 0 });
       return;
     }
 
-    const companion = material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
-      : material === 'phantom' && j ? j.replace('.png', '_eyes.png') : undefined;
     const target = destination && toBedrock && material ? destination.replace('.png', '.tga') : destination;
     const ref: VanillaReference = {
       model, width, height, material, custom, target: target ?? source, shift: 0, companion,
+      copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
+      shared: spider || material === 'collar',
       preferTga: !toBedrock && !!material && tga.has(source),
       blocked: blocked ?? (!target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
     };
@@ -247,9 +259,13 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uin
   const dims = getPngDimensions(bytes);
   if (!dims || dims.width % ref.width !== 0 || dims.height !== dims.width / ref.width * ref.height ||
       dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
-  if (!ref.shift && ref.model !== 'pig' && !ref.material && ref.model !== 'blaze') return bytes;
+  if (!ref.copyWing && !ref.shift && ref.model !== 'pig' && !ref.material && ref.model !== 'blaze') return bytes;
   const sheet = decodePngToRgbaSync(bytes);
   if (!sheet) return null;
+  if (ref.copyWing) {
+    copyDragonUnderside(sheet);
+    return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
+  }
   if (ref.model === 'pig') {
     // Only the saddle uses the second 10×16×8 body box in geometry.pig.v3.
     // Exchange the two nets so the reverse operation preserves unused pixels.

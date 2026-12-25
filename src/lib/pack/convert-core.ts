@@ -44,7 +44,7 @@ import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPac
 import {
   isBedrockPaintingColor, isPackedPainting, packPaintings, PAINTING_ATLAS, PAINTING_MAP_WARNING, unpackPaintings,
 } from './processors/paintings';
-import { convertLamb, convertPhantom, mobVersions } from './processors/mob-sheets';
+import { convertMobLayer, mobVersions } from './processors/mob-sheets';
 import { alignVanillaSheet, createVanillaReferences } from './processors/vanilla-references';
 import { createFontAssetFilter } from './processors/font-scope';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
@@ -572,6 +572,10 @@ export async function convertBuffer(
   const convertFox = createFoxTextureConverter(foxPairs, toBedrock, mobPair, path =>
     foxModelOverride || !!modelBindings?.textures.has(path.toLowerCase().replace(/\.(?:png|tga)$/, '')));
   const mergedVanillaTextures = new Map<string, string>();
+  // A Java collar or eye sheet may precede some of its users in the ZIP.
+  // In reverse, all users must agree before we emit that single shared file.
+  const sharedInputs = new Map<string, Uint8Array>();
+  const sharedOutputs = new Map<string, { source: string; bytes?: Uint8Array; conflict: boolean; owners: ConversionResult[] }>();
   const leatherOverlays = toBedrock && (vanillaPair || referencePair)
     ? getJavaLeatherOverlays(path => sourceFiles[packRoot + path]) : undefined;
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
@@ -1191,6 +1195,10 @@ export async function convertBuffer(
           recordTrackedSkip(path, 'Unused by the Java leather item model', 'UNSUPPORTED_TARGET');
           continue;
         }
+        if (toBedrock && reference?.shared && reference.companion === relativePath) {
+          sharedInputs.set(relativePath, content);
+          continue;
+        }
         const merged = mergedVanillaTextures.get(relativePath);
         if (merged) {
           report.details.push({ filename: path, status: 'converted', outputPath: merged, reason: 'Merged with the matching texture' });
@@ -1210,7 +1218,7 @@ export async function convertBuffer(
         }
         const readPeer = (peer: string) => {
           if (leatherOverlays?.has(peer)) return leatherOverlays.get(peer);
-          return sourceFiles[packRoot + peer] ??
+          return sharedInputs.get(peer) ?? sourceFiles[packRoot + peer] ??
             (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
         };
         const leather = convertLeather ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
@@ -1222,9 +1230,8 @@ export async function convertBuffer(
           : undefined;
         const allowVanillaEntity = vanillaPair || adultSheet ||
           (isBedrock26ZombieSheepToJava264 && /^textures\/entity\/sheep\/sheep_baby\.(?:png|tga)$/i.test(relativePath));
-        const convertLayers = reference?.material === 'lamb' ? convertLamb : convertPhantom;
         const layered = reference?.companion && !reference.blocked && (!toBedrock || relativePath.endsWith('.png'))
-          ? convertLayers(content, reference.target, reference.companion, toBedrock, toBedrock ? readPeer(reference.companion) : undefined)
+          ? convertMobLayer(content, reference, reference.companion, toBedrock, toBedrock ? readPeer(reference.companion) : undefined)
           : undefined;
         const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && !reference?.blocked && options.enableModelConversion &&
           reference?.model !== 'pig' && reference?.model !== 'nautilus' && !reference?.companion ? convertVanillaEntityTexture(
@@ -1242,6 +1249,8 @@ export async function convertBuffer(
             recordTrackedSkip(path, special.warning ?? 'Unsupported vanilla texture layout', 'UNSUPPORTED_TARGET', true);
             continue;
           }
+          const shared = !toBedrock && layered && reference?.shared && reference.companion;
+          const mask = shared && special.files.length === 2 ? special.files.pop() : undefined;
           const tgaReplacesPng = /\.tga$/i.test(path) && special.files.every(({ path: outputPath }) =>
             !targetFiles[outputPath] || /\.png$/i.test(targetFileWinners.get(outputPath) ?? ''));
           if (!tgaReplacesPng && special.files.some(({ path: outputPath }) => Boolean(targetFiles[outputPath]))) {
@@ -1265,6 +1274,17 @@ export async function convertBuffer(
               filename: path, status: 'converted', outputPath,
               ...(special.warning ? { warning: true, reason: special.warning } : {}),
             };
+            if (shared) {
+              const existing = sharedOutputs.get(shared);
+              if (!existing) sharedOutputs.set(shared, { source: path, bytes: mask?.bytes, conflict: false, owners: [detail] });
+              else {
+                const first = existing.bytes;
+                if (first && mask) {
+                  existing.conflict ||= mask.bytes.length !== first.length || !mask.bytes.every((v, i) => v === first[i]);
+                } else if (first || mask) existing.conflict = true;
+                existing.owners.push(detail);
+              }
+            }
             // A Bedrock drowned atlas may also be claimed by a PBR texture set.
             if ((drowned || layered) && !toBedrock) recordTrackedConverted(detail);
             else report.details.push(detail);
@@ -1423,10 +1443,10 @@ export async function convertBuffer(
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (reference?.shift || reference?.model === 'pig') {
+            if (reference?.copyWing || reference?.shift || reference?.model === 'pig') {
               const aligned = alignVanillaSheet(content, reference);
               if (!aligned) {
-                recordTrackedSkip(path, 'Failed to decode Java turtle PBR map', 'FORMAT_OR_DECODE_FAILED', true);
+                recordTrackedSkip(path, 'Failed to align Java model PBR map', 'FORMAT_OR_DECODE_FAILED', true);
                 continue;
               }
               labContent = aligned;
@@ -2685,6 +2705,22 @@ export async function convertBuffer(
       }
     }
     javaPaintings.clear();
+  }
+
+  for (const [peer] of sharedInputs) {
+    const filename = packRoot + peer;
+    const outputPath = mergedVanillaTextures.get(peer);
+    if (outputPath) report.details.push({ filename, status: 'converted', outputPath, reason: 'Merged with matching body textures' });
+    else recordTrackedSkip(filename, 'No compatible body for this shared material mask', 'UNSUPPORTED_TARGET', true);
+  }
+  for (const [peer, { source, bytes, conflict, owners }] of sharedOutputs) {
+    if (bytes && !conflict && !targetFiles[peer]) writeSlicedOutputs(source, { [peer]: bytes });
+    else if (conflict || targetFiles[peer]) {
+      for (const detail of owners) {
+        detail.warning = true;
+        detail.reason = 'Conflicting shared material masks. Only the body colors were retained';
+      }
+    }
   }
 
   if (pendingDonkeySaddle) {

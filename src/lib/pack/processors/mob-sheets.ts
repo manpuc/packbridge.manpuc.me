@@ -1,6 +1,6 @@
 import type { JavaVersion } from '../versions';
 import type { TextureConversion } from './vanilla-entity-textures';
-import { decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image';
+import { type DecodedRgbaImage, decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image';
 
 // Only samples with a pinned release and a resolved renderer are eligible.
 // The Java and Bedrock folder/layout transitions are independent.
@@ -18,7 +18,7 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'glow' | 'magma' | 'phantom' | 'tga' | 'lamb';
+export type Material = 'glow' | 'magma' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon';
 
 export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
@@ -42,6 +42,19 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     babies ? 'glow_squid/glow_squid_baby' : undefined, 32, 32, 'glow');
   add('phantom', folders ? 'phantom/phantom' : format >= 4 ? 'phantom' : undefined,
     'phantom', 64, 64, 'phantom');
+  add('enderman', 'enderman/enderman', 'enderman/enderman', 64, 32, 'eyes');
+  for (const spider of ['spider', 'cave_spider']) {
+    add(spider, 'spider/' + spider, 'spider/' + spider, 64, 32, 'eyes');
+  }
+  if (hasRenderers) {
+    add('ender_dragon', 'enderdragon/dragon', 'dragon/dragon', 256, 256, 'dragon');
+    add('ender_dragon', 'enderdragon/dragon_exploding', 'dragon/dragon_exploding', 256, 256);
+    for (const variant of ['', '_ashen', '_black', '_chestnut', '_rusty', '_snowy', '_spotted', '_striped', '_woods']) {
+      const stem = 'wolf/wolf' + variant + '_tame';
+      add('wolf', format >= 32 || !variant ? stem : undefined, stem, 64, 32, 'collar');
+      add('wolf', folders ? stem + '_baby' : undefined, babies ? stem + '_baby' : undefined, 32, 32, 'collar');
+    }
+  }
   const modernCube = babies || bedrock === '1.21.50';
   add('magma_cube', 'slime/magmacube', babies ? 'slime/magmacube_v2' : 'slime/magmacube',
     64, modernCube ? 64 : 32, 'magma', babies ? 'slime/magmacube' : undefined,
@@ -129,50 +142,86 @@ export function magmaAlpha(x: number, y: number, modern: boolean) {
   return inside ? 29 : 126;
 }
 
-export function convertPhantom(
-  bytes: Uint8Array, target: string, javaEyes: string, toBedrock: boolean, peer?: Uint8Array,
+// Java 1.15+ samples a single plane for each wing membrane. The Bedrock
+// dragon samples two neighboring 56x56 faces per plane, in the same order.
+export function copyDragonUnderside({ width, rgba }: DecodedRgbaImage) {
+  const scale = width / 256;
+  const bytes = 56 * scale * 4;
+  for (let y = 88 * scale; y < 200 * scale; y++) {
+    const start = 4 * width * y;
+    rgba.copyWithin(start + bytes, start, start + bytes);
+  }
+}
+
+export function convertMobLayer(
+  bytes: Uint8Array, ref: {
+    target: string; width: number; height: number; material?: Material; copyWing?: boolean;
+  }, companion: string, toBedrock: boolean, peer?: Uint8Array,
 ): TextureConversion {
+  const { target, material } = ref;
+  if (material === 'lamb') return convertLamb(bytes, target, companion, toBedrock, peer);
   const image = decodeImageToRgbaSync(bytes);
-  if (!image || image.width !== image.height || image.width % 64 !== 0) {
-    return { files: [], warning: 'Expected a 64x64 multiple for the Phantom' };
+  if (!image || image.width % ref.width || image.height !== image.width / ref.width * ref.height) {
+    return { files: [], warning: 'Body does not match the vanilla model atlas at integer scale' };
   }
   const { width, height, rgba } = image;
-  const eyes = peer && decodeImageToRgbaSync(peer);
-  if (peer && (!eyes || eyes.width !== width || eyes.height !== height)) {
-    return { files: [], warning: 'Phantom eyes must match the body resolution' };
+  const overlay = peer && decodeImageToRgbaSync(peer);
+  if (peer && (!overlay || overlay.width !== width || overlay.height !== height)) {
+    return { files: [], warning: 'The material mask must match the body resolution' };
   }
-  const layer = toBedrock ? eyes?.rgba : new Uint8Array(rgba.length);
+  const collar = material === 'collar';
+  const dragon = material === 'dragon';
+  // The pale adult wolf uses 4 for untinted fur. Other coats use 1.
+  const body = !collar ? 255 : /\/wolf_tame\./.test(target) ? 4 : 1;
+  const marker = collar || dragon ? 255 : material === 'phantom' ? 18 : 3;
+  if (toBedrock && collar && !overlay) {
+    return { files: [], warning: 'Tamed wolves require their matching collar mask' };
+  }
+  if (ref.copyWing) copyDragonUnderside(image);
+  const layer = toBedrock ? overlay?.rgba : dragon ? undefined : new Uint8Array(rgba.length);
   let marked = false;
+  let untinted = false;
   for (let p = 0; p < rgba.length; p += 4) {
     const a = rgba[p + 3];
-    if (a !== 0 && a !== 255 && (toBedrock || (a !== 18 && a !== 252 && a !== 253))) {
-      return { files: [], warning: 'Unrecognized Phantom material alpha' };
-    }
-    if (!layer) continue;
     if (toBedrock) {
-      if (!layer[p + 3]) continue;
-      if (layer[p + 3] !== 255) return { files: [], warning: 'Partial Phantom eye opacity cannot be packed' };
+      if (a && a !== 255 && !dragon) return { files: [], warning: 'Partial opacity cannot be encoded as a Bedrock material' };
+      if (!layer?.[p + 3]) {
+        if (a && collar) rgba[p + 3] = body;
+        continue;
+      }
+      if (layer[p + 3] !== 255) return { files: [], warning: 'Partial mask opacity cannot be packed' };
       rgba.set(layer.subarray(p, p + 3), p);
-      rgba[p + 3] = 18;
+      rgba[p + 3] = marker;
     } else {
-      if (a !== 18) continue;
+      if (!a || !layer) continue;
+      if (a === body) {
+        untinted = true;
+        rgba[p + 3] = 255;
+        continue;
+      }
+      if (material === 'phantom' && (a === 252 || a === 253)) continue;
+      if (a !== marker) return { files: [], warning: 'Unrecognized Bedrock material alpha' };
       rgba[p + 3] = 255;
       layer.set(rgba.subarray(p, p + 4), p);
     }
     marked = true;
   }
+  if (collar && (!marked || (!toBedrock && !untinted))) {
+    return { files: [], warning: 'Cannot distinguish dyed collar and untinted fur on this sheet' };
+  }
   const files = [{ path: target, bytes: (toBedrock ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, height, rgba) }];
-  if (!toBedrock && layer && marked) files.push({ path: javaEyes, bytes: encodeRgbaToPngSync(width, height, layer) });
+  if (!toBedrock && layer && marked) files.push({ path: companion, bytes: encodeRgbaToPngSync(width, height, layer) });
   return {
-    files, merged: peer ? [javaEyes] : undefined,
-    warning: marked ? 'Phantom eye pixels share a single Bedrock color with the body; the covered color cannot be recovered'
-      : 'No Phantom eye mask supplied; only the body was converted',
+    files, merged: peer ? [companion] : undefined,
+    warning: dragon ? 'The dragon has no separate Bedrock eyes mask. Only the visible colors can be transferred'
+      : marked ? 'The mask shares a single Bedrock color with the body. Covered colors cannot be recovered'
+      : 'No eye mask supplied. Only the body was converted',
   };
 }
 
 // geometry.sheep.baby samples one 32x32 sheet. Both Java layers use its
 // left half on a 64x32 atlas. Alpha 1 marks untinted skin and 255 dyed wool.
-export function convertLamb(
+function convertLamb(
   bytes: Uint8Array, target: string, woolPath: string, toBedrock: boolean, peer?: Uint8Array,
 ): TextureConversion {
   const image = decodeImageToRgbaSync(bytes);
