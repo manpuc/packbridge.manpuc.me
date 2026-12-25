@@ -81,6 +81,8 @@ interface DirectionSettingsProps {
   selectedBedrockVersion: string;
   setSelectedBedrockVersion: (v: string) => void;
   sourceJavaVersion?: string;
+  javaSourceChoices: typeof JAVA_VERSIONS;
+  setSourceJavaVersion: (v: string) => void;
   sourceBedrockVersion?: string;
   isAutoDetected?: boolean;
   hasFile?: boolean;
@@ -142,6 +144,8 @@ export function DirectionSettings({
   selectedBedrockVersion,
   setSelectedBedrockVersion,
   sourceJavaVersion,
+  javaSourceChoices,
+  setSourceJavaVersion,
   sourceBedrockVersion,
   isAutoDetected,
   hasFile,
@@ -174,6 +178,7 @@ export function DirectionSettings({
   // We determine the internal source edition based on the direction passed from Converter
   const sourceEdition = direction.startsWith('java') ? 'java' : 'bedrock';
   const isVersionUpdate = uiDirection === 'version-update';
+  const canChooseSource = direction === 'java-to-java' && javaSourceChoices.length > 1;
   const targetEdition = isVersionUpdate ? sourceEdition : (sourceEdition === 'java' ? 'bedrock' : 'java');
   const showEditionLabel = !isVersionUpdate || hasFile;
   const sourceValue = isVersionUpdate
@@ -227,16 +232,17 @@ export function DirectionSettings({
               {isAutoDetected && <span style={{ color: 'var(--color-primary)' }}>{t.autoDetected}</span>}
             </div>
           )}
-          <div className={`select-wrapper ${!isAutoDetected ? 'disabled' : ''}`}>
+          <div className={`select-wrapper ${!isAutoDetected && !canChooseSource ? 'disabled' : ''}`}>
             {hasFile ? (
               <select
                 id="source-version-select"
                 className="select-input"
                 value={sourceValue}
-                disabled={true}
+                disabled={!canChooseSource}
+                onChange={canChooseSource ? e => setSourceJavaVersion(e.target.value) : undefined}
               >
                 {sourceEdition === 'java'
-                  ? JAVA_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
+                  ? (canChooseSource ? javaSourceChoices : JAVA_VERSIONS).map(v => <option key={v.id} value={v.id}>{v.name}</option>)
                   : BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
                 }
               </select>

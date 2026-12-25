@@ -1,15 +1,12 @@
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image';
+import type { MobVersions } from './mob-sheets';
 import type { TextureConversion } from './vanilla-entity-textures';
 
 const java = 'assets/minecraft/textures/entity/fox/';
 const bedrock = 'textures/entity/fox/';
 const babies = new Set(['fox_baby', 'fox_sleep_baby', 'fox_snow_baby', 'fox_snow_sleep_baby']);
-const adultNames = [
-  { normal: 'fox', sleep: 'fox_sleep', bedrock: 'fox' },
-  { normal: 'fox_snow', sleep: 'fox_snow_sleep', bedrock: 'arctic_fox' },
-];
 
 export function isFoxTexturePath(path: string, toBedrock: boolean): boolean {
   const lower = path.toLowerCase();
@@ -106,9 +103,14 @@ const skipped = (warning: string): TextureConversion => ({ files: [], warning })
 export function createFoxTextureConverter(
   entries: Iterable<[string, Uint8Array]>,
   toBedrock: boolean,
-  verifiedPair: boolean,
+  versions: MobVersions | undefined,
   customModel: (path: string) => boolean,
 ): (path: string) => TextureConversion {
+  const snow = versions?.folders ? 'fox_snow' : 'snow_fox';
+  const adultNames = [
+    { normal: 'fox', sleep: 'fox_sleep', bedrock: 'fox' },
+    { normal: snow, sleep: snow + '_sleep', bedrock: 'arctic_fox' },
+  ];
   const inputs = new Map<string, { path: string; bytes: Uint8Array }[]>();
   for (const [path, bytes] of entries) {
     if (!isFoxTexturePath(path, toBedrock) || !/\.(?:png|tga)$/i.test(path)) continue;
@@ -119,7 +121,7 @@ export function createFoxTextureConverter(
   }
 
   return (path) => {
-    if (!verifiedPair) return skipped('Fox UV conversion requires Java 26.4 and Bedrock 1.26.70');
+    if (!versions?.since114) return skipped('Fox UV conversion requires Java 1.14+ and a verified Bedrock renderer');
     const root = toBedrock ? java : bedrock;
     const stem = path.toLowerCase().replace(/\.(?:png|tga)$/, '');
     if (!stem.startsWith(root) || stem === path.toLowerCase()) {
@@ -135,6 +137,7 @@ export function createFoxTextureConverter(
     const image = isTga ? decodeTgaToRgba(source.bytes) : decodePngToRgbaSync(source.bytes);
     if (!image) return skipped('Invalid fox texture image');
     if (babies.has(name)) {
+      if (!versions.folders || !versions.babies) return skipped('No separate baby fox sheet in this version pair');
       if (!scaleFor(image, 32, 32)) return skipped('Baby fox texture does not match the verified 32×32 atlas');
       const outputPath = (toBedrock ? bedrock : java) + name + '.png';
       return { files: [isTga ? resultFile(outputPath, image) : { path: outputPath, bytes: source.bytes }] };

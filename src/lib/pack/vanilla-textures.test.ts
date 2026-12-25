@@ -239,7 +239,7 @@ it('skips the 9 unsupported Java per-entity saddles and their LabPBR maps instea
   }
 });
 
-it('scopes the C1-0 saddle guard strictly to Java 26.4 <-> Bedrock 1.26.70', async () => {
+it('rejects the inactive 1.26.60 saddle while preserving unverified sources outside the sampled releases', async () => {
   const oldJeMeta = { 'pack.mcmeta': toJson({ pack: { pack_format: 103, description: 'Synthetic' } }) };
   const oldBeMeta = { 'manifest.json': toJson({ format_version: 2, header: { name: 'Synthetic', min_engine_version: [1, 26, 60] } }) };
 
@@ -248,7 +248,10 @@ it('scopes the C1-0 saddle guard strictly to Java 26.4 <-> Bedrock 1.26.70', asy
     direction: 'bedrock-to-java', javaVersionId: '26.3.0', bedrockVersionId: '1.26.60',
     enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: true, enablePbrConversion: true,
   });
-  expect(unzipSync(beRes.buffer)[`${jeEntity}equipment/camel_husk_saddle/saddle.png`]).toBeDefined();
+  expect(beRes.report.convertedCount).toBe(0);
+  expect(beRes.report.details).toEqual(expect.arrayContaining([expect.objectContaining({
+    filename: beEntity + 'saddle.png', status: 'skipped', warning: true,
+  })]));
 
   const jePack = zipSync({ ...oldJeMeta, [`${jeEntity}equipment/pig_saddle/saddle.png`]: texture(16, 16, 1, [[1, 1, rgba(100, 60, 30)]]) });
   const jeRes = await convertBuffer(jePack.slice().buffer, 'old-je.zip', {
