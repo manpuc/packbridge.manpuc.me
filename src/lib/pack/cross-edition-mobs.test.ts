@@ -1431,3 +1431,60 @@ it('rejects missing, mixed density or ambiguous secondary skins without changing
   const old = await convert(true, { [s]: hot.base, [saddle]: hot.layer }, { java: '1.16.0', bedrock: '1.20.0' });
   same(old.out, be + 'strider/strider_saddled.png', hot.worn);
 });
+
+for (const forward of [true, false]) {
+  it.each(['matched', 'missing', 'density'])('checks PBR against the emitted mob even on a direct path, %s, JE source=' + forward, async state => {
+    const stem = 'allay/allay';
+    const src = (forward ? je : be) + stem, dst = (forward ? be : je) + stem;
+    const normal = src + (forward ? '_n.png' : '_normal.png');
+    const spec = src + (forward ? '_s.png' : '_mer.png');
+    const color = sheet(96, 96, 17);
+    const w = state === 'density' ? 32 : 96;
+    const stone = (forward ? 'assets/minecraft/textures/block/' : 'textures/blocks/') + 'stone';
+    const stoneOut = (forward ? 'textures/blocks/' : 'assets/minecraft/textures/block/') + 'stone';
+    const input = {
+      [normal]: sheet(w, w, 117), [spec]: sheet(w, w, 29),
+      ...(state === 'missing' ? {} : { [src + '.png']: color }),
+      [stone + '.png']: sheet(16, 16, 52),
+      [stone + (forward ? '_n.png' : '_normal.png')]: sheet(16, 16, 129),
+    };
+    for (const files of orders(input)) {
+      const { out, report } = await convert(forward, files);
+      const good = state === 'matched';
+      expect(!!out[dst + (forward ? '_normal.png' : '_n.png')]).toBe(good);
+      expect(!!out[dst + (forward ? '_mer.png' : '_s.png')]).toBe(good);
+      if (forward) expect(!!out[dst + '.texture_set.json']).toBe(good);
+      if (state !== 'missing') same(out, dst + '.png', color);
+      else expect(out[dst + '.png']).toBeUndefined();
+      for (const path of [normal, spec]) {
+        const details = report.details.filter(d => d.filename === path);
+        expect(details).toHaveLength(1);
+        expect(details[0].status).toBe(good ? 'converted' : 'skipped');
+        if (!good) expect(details[0].warning).toBe(true);
+      }
+      expect(out[stoneOut + (forward ? '_normal.png' : '_n.png')]).toBeDefined();
+    }
+  });
+}
+
+it('uses the actual mob alias dimensions, never an invented uniform grid, and keeps a shared normal map', async () => {
+  const set = be + 'allay/allay.texture_set.json', color = be + 'allay/alternate.tga';
+  const stone = 'textures/blocks/stone', map = stone + '_normal.png';
+  const dest = je + 'allay/allay';
+  for (const uniform of [true, false]) {
+    const files = {
+      [set]: json({ 'minecraft:texture_set': { color: uniform ? [80, 90, 72, 255] : 'alternate', normal: stone + '_normal' } }),
+      ...(!uniform && { [color]: sheet(32, 32, 34, 255, true) }),
+      [map]: sheet(32, 32, 96), [stone + '.png']: sheet(32, 32, 28),
+      [stone + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'stone', normal: 'stone_normal' } }),
+    };
+    for (const input of orders(files)) {
+      const { out, report } = await convert(false, input);
+      expect(!!out[dest + '.png']).toBe(!uniform);
+      expect(!!out[dest + '_n.png']).toBe(!uniform);
+      expect(out['assets/minecraft/textures/block/stone_n.png']).toBeDefined();
+      expect(report.details.filter(d => d.filename === map && d.status === 'skipped')).toHaveLength(0);
+      if (uniform) expect(report.details.find(d => d.filename === set)).toMatchObject({ status: 'skipped', warning: true });
+    }
+  }
+});

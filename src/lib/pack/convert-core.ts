@@ -68,7 +68,7 @@ import {
   type CropBox
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
-import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } from './processors/model-texture-scope';
+import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings, isVanillaEntityTexture } from './processors/model-texture-scope';
 import {
   convertVanillaEntityTexture,
   mountMaterialMap,
@@ -1482,7 +1482,9 @@ export async function convertBuffer(
           }
           let labContent = content;
           let mergedMap: string | undefined;
-          if (reference || baseBedrock === 'textures/entity/shield.png' || (sharedAdultSheets && options.enableModelConversion && BE_ZOMBIE.test(baseBedrock))) {
+          // Direct mappings need a real color winner too, even without a UV rule.
+          if (reference || baseBedrock === 'textures/entity/shield.png' ||
+              (options.enableModelConversion && isVanillaEntityTexture(labPbrInfo.baseJavaTexturePath.toLowerCase()))) {
             const color = writtenColorLayout(baseBedrock, reference?.changeHeight);
             const dims = getPngDimensions(content);
             if (!color || !dims || dims.width !== color.width || dims.height !== color.sourceHeight) {
@@ -3442,7 +3444,8 @@ export async function convertBuffer(
         const formattedBase = formatTargetJavaPath(baseJava);
         const zombie = sharedAdultSheets && options.enableModelConversion === true && BE_ZOMBIE.test(group.baseBedrockTexturePath);
         const villager = BE_ZOMBIE_VILLAGER.test(group.baseBedrockTexturePath);
-        const checkLayout = !!reference || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
+        const entity = options.enableModelConversion && isVanillaEntityTexture(group.baseBedrockTexturePath.toLowerCase());
+        const checkLayout = !!reference || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
 
         // An explicit color alias must pass the same sheet checks as a direct
@@ -3466,7 +3469,7 @@ export async function convertBuffer(
               if (modelAlias) deferTrackedSkip(group.colorAliasFile.sourcePath, 'Unsupported model color alias layout or alpha', 'UNSUPPORTED_TARGET', true);
               else deferTrackedSkip(group.colorAliasFile.sourcePath, 'Failed to decode Bedrock PBR color texture');
             }
-          } else if (group.colorUniform) {
+          } else if (group.colorUniform && !entity) {
             const colorPng = synthesizeUniformColorPng(16, 16, group.colorUniform);
             if (colorPng) {
               targetFiles[formattedBase] = [colorPng, { level: getFileCompressionLevel(formattedBase) }];

@@ -25,6 +25,10 @@ function textureStem(path: string): string {
 function isVanillaModelTexture(path: string): boolean {
   if (/^assets\/minecraft\/(?:optifine|mcpatcher)\/(?:cem|random\/entity|mob)\//.test(path)) return true;
   if (/^(?:textures\/models\/armor|assets\/minecraft\/textures\/models\/armor)\//.test(path)) return true;
+  return isVanillaEntityTexture(path);
+}
+
+export function isVanillaEntityTexture(path: string): boolean {
   const relative = path.replace(/^(?:assets\/minecraft\/)?textures\/entity\//, '');
   if (relative === path) return false;
   if (/^equipment\/(?:humanoid(?:_leggings|_baby)?|wings|horse_body|wolf_body|llama_body|nautilus_body|happy_ghast_body|[a-z_]+_saddle)\//.test(relative)) return true;
