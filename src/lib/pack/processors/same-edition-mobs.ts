@@ -1,0 +1,400 @@
+import { strFromU8, strToU8 } from 'fflate';
+import { parseJsonc } from '../metadata';
+import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../versions';
+import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
+import { getBedrockModelBindings, getJavaCemBindings } from './model-texture-scope';
+import { extractBedrockGeometriesFromJson, isBedrockModelPath } from './models';
+import { parseTextureSetJson } from './pbr';
+import { bedrockMobSlots, javaMobSlots } from './same-edition-mob-paths';
+
+type Change = { target: string; bytes?: Uint8Array; warning?: string; skip?: string };
+type Entry = { path: string; stem: string; suffix: string; bytes: Uint8Array };
+type Family = { from: string; to: string; files: Entry[]; magmaUV: boolean };
+
+const missing = 'No compatible mob slot in the target version; original file kept';
+const layout = 'Mob model or UV layout changed; original file kept for manual conversion';
+const custom = 'Custom model or material reference; original files kept together';
+const subpack = /^subpacks\/[^/]+\//;
+const javaTexture = /^(assets\/minecraft\/textures\/)(entity\/|models\/armor\/)(.+?)((?:_[ns])?\.png(?:\.mcmeta)?)$/;
+const bedrockTexture = /^((?:subpacks\/[^/]+\/)?textures\/)(entity\/|models\/armor\/)(.+?)((?:_(?:normal|heightmap|mers?))?\.(?:png|tga)|\.texture_set\.json)$/;
+
+function stem(root: string, name: string) {
+  return root + (name.startsWith('models/') ? name : 'entity/' + name);
+}
+
+// 1.21.5 added 32 empty rows below these two sheets. No interpolation, and
+// never crop a painted row or an animation strip. Treat companions as a unit.
+function pigCanvas(files: Entry[], upgrade: boolean, changes: Map<string, Uint8Array>): boolean {
+  let width = 0;
+  try {
+    for (const { path, bytes } of files) {
+      if (path.endsWith('.mcmeta')) {
+        const meta = parseJsonc(strFromU8(bytes));
+        if (!meta || typeof meta !== 'object' || 'animation' in meta) return false;
+        continue;
+      }
+      const size = getPngDimensions(bytes);
+      if (!size || size.width % 64 || (width && width !== size.width) ||
+          size.height !== (upgrade ? size.width / 2 : size.width) || size.width ** 2 > MAX_IMAGE_PIXELS ||
+          bytes[24] > 8) return false;
+      width = size.width;
+      const image = decodePngToRgbaSync(bytes);
+      if (!image || image.width !== width || image.height !== size.height) return false;
+      const half = width * width * 2;
+      if (!upgrade && image.rgba.subarray(half).some(value => value !== 0)) return false;
+      const rgba = upgrade ? new Uint8Array(half * 2) : image.rgba.subarray(0, half);
+      if (upgrade) rgba.set(image.rgba);
+      changes.set(path, encodeRgbaToPngSync(width, upgrade ? width : width / 2, rgba));
+    }
+    return width !== 0;
+  } catch {
+    return false;
+  }
+}
+
+// The same nine unmirrored boxes are used on both sides of BE 1.21.50.
+// Old top/bottom faces overlap; a downgrade is only possible when all
+// samples targeting the same texel agree, including material channels.
+function magmaCube(file: Entry, upgrade: boolean, width: number) {
+  const { bytes, suffix } = file;
+  const tga = suffix.endsWith('.tga');
+  const size = tga && bytes.length >= 18
+    ? { width: bytes[12] | bytes[13] << 8, height: bytes[14] | bytes[15] << 8 }
+    : getPngDimensions(bytes);
+  if (!size || !size.width || (width && width !== size.width) || size.width % 64 || size.width ** 2 > MAX_IMAGE_PIXELS ||
+      size.height !== (upgrade ? size.width / 2 : size.width) || (!tga && bytes[24] > 8)) return null;
+  const image = tga ? decodeTgaToRgba(bytes) : decodePngToRgbaSync(bytes);
+  if (!image || image.width !== size.width || image.height !== size.height) return null;
+  const scale = image.width / 64;
+  const height = (upgrade ? 64 : 32) * scale;
+  const src = new Uint32Array(image.rgba.buffer, image.rgba.byteOffset, image.width * image.height);
+  const out = new Uint32Array(image.width * height);
+  const written = upgrade ? null : new Uint8Array(out.length);
+  for (let layer = 0; layer <= 8; layer++) {
+    const core = layer === 8;
+    const [u, v] = core ? [0, 16] : layer === 2 || layer === 3 ? [24, layer === 2 ? 10 : 19] : [0, layer];
+    const [x, y] = core ? [24, 40] : [layer < 4 ? 0 : 32, 9 * (layer % 4)];
+    const side = (core ? 4 : 8) * scale;
+    const rows = side + (core ? 4 : 1) * scale;
+    for (let row = 0; row < rows; row++) {
+      // Two cap faces above the continuous four-face side strip.
+      const margin = row < side ? side : 0;
+      for (let col = margin; col < 4 * side - margin; col++) {
+        const oldIndex = (v * scale + row) * image.width + u * scale + col;
+        const modernIndex = (y * scale + row) * image.width + x * scale + col;
+        const index = upgrade ? modernIndex : oldIndex;
+        const pixel = src[upgrade ? oldIndex : modernIndex];
+        if (written?.[index] && out[index] !== pixel) return null;
+        if (written) written[index] = 1;
+        out[index] = pixel;
+      }
+    }
+  }
+  return { width: image.width, bytes: (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(image.width, height, new Uint8Array(out.buffer)) };
+}
+
+// The legacy 64×64 geometry body, its bones, render controller and animation
+// bindings are identical in 1.21.50 and 1.26.50–70. Only a standalone override
+// can follow the new ID. null means a custom dependency blocks the whole move.
+function magmaOverride(models: [string, Uint8Array][], upgrade: boolean, compatible: boolean) {
+  const old = 'models/entity/magma_cube.geo.json';
+  const next = 'models/entity/magma_cube_v2.geo.json';
+  const id = upgrade ? 'geometry.lavaslime' : 'geometry.magma_cube_v2';
+  const targetId = upgrade ? 'geometry.magma_cube_v2' : 'geometry.lavaslime';
+  let result: { path: string; change: Change } | undefined;
+  for (const [path, bytes] of models) {
+    const raw = strFromU8(bytes);
+    let refs = raw;
+    if (raw.includes('\\u')) {
+      try {
+        refs = JSON.stringify(parseJsonc(raw));
+      } catch {
+        return null;
+      }
+    }
+    if (!/\/magma_cube(?:_v2)?\.geo\.json$/i.test(path) && !/geometry\.(?:lavaslime|magma_cube_v2)/i.test(refs)) continue;
+    if (!compatible || path !== (upgrade ? old : next) || result) return null;
+    const [geo, other] = extractBedrockGeometriesFromJson(raw);
+    if (!geo || other || geo.identifier !== id || geo.explicitTextureWidth !== 64 || geo.explicitTextureHeight !== 64 ||
+        !geo.bones.length || geo.bones.some(b => typeof b?.name !== 'string') ||
+        refs.match(/geometry\./gi)?.length !== 1 || !raw.includes('"' + id + '"') || raw.includes('\uFFFD')) return null;
+    result = { path, change: { target: upgrade ? next : old, bytes: strToU8(raw.replace(id, targetId)) } };
+  }
+  return result;
+}
+
+function readMaterial(path: string, bytes: Uint8Array, shared: Set<string>) {
+  const data = parseTextureSetJson(strFromU8(bytes));
+  if (!data || (!data.color && !data.colorUniform)) return null;
+  const owner = path.slice(0, -'.texture_set.json'.length);
+  for (const value of [data.color, data.normal, data.mer, data.heightmap]) {
+    if (!value) continue;
+    const absolute = value.startsWith('textures/') ? value : path.slice(0, path.lastIndexOf('/') + 1) + value;
+    const name = absolute.replace(/_(?:normal|heightmap|mers?)$/, '');
+    if (owner !== name) shared.add(name);
+  }
+  return data;
+}
+
+function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean) {
+  try {
+    const json = parseJsonc(strFromU8(bytes)) as Record<string, Record<string, unknown>>;
+    const set = json?.['minecraft:texture_set'];
+    if (!set || Array.isArray(set) || typeof set !== 'object') return null;
+    const old = from.replace(subpack, '');
+    const next = to.replace(subpack, '');
+    const before = old.slice(old.lastIndexOf('/') + 1);
+    const after = next.slice(next.lastIndexOf('/') + 1);
+    let changed = false;
+    for (const key of ['color', 'normal', 'heightmap', 'metalness_emissive_roughness', 'metalness_emissive_roughness_subsurface']) {
+      const ref = set[key];
+      if (typeof ref !== 'string' || ref.startsWith('#')) continue;
+      const name = ref.replace(/^\.\//, '').replace(/(?:_(?:normal|heightmap|mers?))?(?:\.(?:png|tga))?$/, '');
+      if (name === old) set[key] = ref.replace(old, next);
+      else if (name === before) set[key] = ref.replace(before, after);
+      else if (remapUV || (!ref.startsWith('textures/') && old.slice(0, -before.length) !== next.slice(0, -after.length))) return null;
+      if (ref !== set[key]) changed = true;
+    }
+    return changed ? strToU8(JSON.stringify(json, null, 2)) : bytes;
+  } catch {
+    return null;
+  }
+}
+
+// Java 1.21.2 stores equipment definitions under models/. The 26 base
+// definitions are byte-identical in 1.21.4, but later layers are not readable
+// by older engines. Keep a mixed or malformed model intact, never strip layers.
+const equipmentLayers = new Map([
+  ...['wolf_body', 'llama_body', 'horse_body', 'humanoid', 'humanoid_leggings', 'wings']
+    .map(name => [name, '1.21.2'] as const),
+  ...['camel', 'donkey', 'horse', 'mule', 'pig', 'skeleton_horse', 'strider', 'zombie_horse']
+    .map(name => [name + '_saddle', '1.21.5'] as const),
+  ['happy_ghast_body', '1.21.6'], ['nautilus_body', '1.21.11'], ['camel_husk_saddle', '1.21.11'],
+  ['nautilus_saddle', '1.21.11'], ['humanoid_baby', '26.1.0'],
+] as const);
+
+function equipmentIssue(bytes: Uint8Array, oldest: number, rank: Map<string, number>) {
+  const invalid = 'Invalid equipment definition; original file kept';
+  try {
+    const layers = (parseJsonc(strFromU8(bytes)) as { layers?: Record<string, unknown> })?.layers;
+    if (!layers || typeof layers !== 'object' || Array.isArray(layers) || !Object.keys(layers).length) return invalid;
+    for (const [slot, values] of Object.entries(layers)) {
+      const since = equipmentLayers.get(slot);
+      if (!since || oldest > rank.get(since)!) return missing;
+      if (!Array.isArray(values) || !values.length || values.some(item =>
+        typeof item?.texture !== 'string' || !item.texture)) return invalid;
+    }
+  } catch {
+    return invalid;
+  }
+}
+
+// Some public Bedrock releases only expose a spawn egg or a partial
+// controller. File presence alone cannot establish that the slot is active.
+function incompleteReference(id: string, name: string) {
+  switch (id) {
+    case '1.12.0':
+    case '1.14.0':
+    case '1.16.0':
+      return /^(?:horse2\/|squid$|dragon\/dragon_eyes$)/.test(name) ||
+        (id !== '1.16.0' && /^(?:npc\/|zombie\/drowned$)/.test(name)) ||
+        (id === '1.12.0' && /^guardian(?:_elder)?$/.test(name)) ||
+        (id !== '1.12.0' && name.startsWith('bee/')) ||
+        (id === '1.16.0' && /^(?:piglin\/|pig\/pigzombie$|hoglin\/|zoglin\/|strider\/|models\/armor\/netherite_)/.test(name));
+    case '1.20.0':
+    case '1.20.50':
+      return /^(?:iron_golem(?:\/|$)|dragon\/|polarbear$|snow_golem$|wither_boss\/)/.test(name) ||
+        (id === '1.20.50' && /^bat(?:_v2)?$/.test(name));
+    default:
+      return false;
+  }
+}
+
+/** Resolve the source slot while all color, model and material files still exist. */
+export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string | undefined, target: string,
+  entries: () => Iterable<[string, Uint8Array]>, enableModelConversion = false) {
+  const plan = new Map<string, Change>();
+  if (!source) return plan;
+  const java = edition === 'java';
+  const slots = java ? javaMobSlots : bedrockMobSlots;
+  const versions = java ? JAVA_VERSIONS : BEDROCK_VERSIONS;
+  const rank = new Map(versions.map((v, i) => [v.id, i]));
+  const src = rank.get(source);
+  const dst = rank.get(target);
+  if (src === undefined || dst === undefined) return plan;
+  const crosses = (id: string) => (src <= rank.get(id)!) !== (dst <= rank.get(id)!);
+  const nearby = !java && [source, target].some(id => id === '1.17.0' || id === '1.26.71');
+  const unverified = 'Exact Bedrock model reference unavailable; verify the target slot in game';
+  const families = new Map<string, Family>();
+  const lists = new Map<string, Uint8Array>();
+  const models: [string, Uint8Array][] = [];
+  const shared = new Set<string>();
+  const invalidSets = new Set<string>();
+  for (const [path, bytes] of entries()) {
+    const m = (java ? javaTexture : bedrockTexture).exec(path);
+    if (src === dst) {
+      // Legacy armor normalization must not collapse two distinct names on a no-op.
+      if (java && m) plan.set(path, { target: path });
+      continue;
+    }
+    if (!java && path.endsWith('.texture_set.json')) {
+      const data = readMaterial(path.replace(subpack, ''), bytes, shared);
+      if (!data) invalidSets.add(path);
+      // The first selectable versions after 1.16.100 (texture sets) and
+      // 1.21.30 (subsurface scattering) are 1.17.0 and 1.21.50 respectively.
+      if (m && (dst > rank.get('1.17.0')! || (data?.hasSubsurface && dst > rank.get('1.21.50')!))) {
+        plan.set(path, { target: path, warning: 'Target version does not support this texture set format' });
+      }
+    }
+    if (!m) {
+      const equipment = java && /^(assets\/[a-z0-9_.-]+\/)(models\/)?(equipment\/.+\.json)$/.exec(path);
+      if (equipment && src <= rank.get('1.21.2')! && !!equipment[2] === (source === '1.21.2')) {
+        const warning = equipmentIssue(bytes, Math.max(src, dst), rank);
+        const next = equipment[1] + (target === '1.21.2' ? 'models/' : '') + equipment[3];
+        if (warning) plan.set(path, { target: path, warning });
+        else if (next !== path) {
+          plan.set(path, { target: next });
+          plan.set(next, { target: next, skip: 'Primary equipment definition for the source version is already present' });
+        }
+        continue;
+      }
+      const local = java ? path : path.replace(subpack, '');
+      if (!java && local === 'textures/textures_list.json') lists.set(path, bytes);
+      if (!java && isBedrockModelPath(local) && !/^models\/entity\//i.test(local)) {
+        // A geometry under any models/ folder may inherit an entity ID.
+        models.push([path, bytes]);
+        continue;
+      }
+      if (java ? /^assets\/[^/]+\/(?:optifine|mcpatcher)\/cem\/.+\.j[ep]m$/i.test(path)
+        : /^(?:entity|attachables|models\/entity|render_controllers)\/.+\.json$/i.test(local)) {
+        models.push([path, bytes]);
+        plan.set(path, { target: path, warning: 'Custom model kept; target version compatibility is unverified' });
+      }
+      continue;
+    }
+    const [, root, dir, file, suffix] = m;
+    const name = dir === 'entity/' ? file : dir + file;
+    const stages = slots.get(name);
+    const from = stages?.findLast(([id]) => src <= rank.get(id)!)?.[1];
+    const to = stages?.findLast(([id]) => dst <= rank.get(id)!)?.[1];
+    const changed = java
+      ? (crosses('1.21.5') && /^cow\/(?:cow|(?:red|brown)_mooshroom|mooshroom_(?:red|brown)|(?:temperate_cow|cow_temperate))$/.test(name)) ||
+        (crosses('1.13.0') && (name.startsWith('horse/') || name.startsWith('equipment/horse_body/'))) ||
+        (crosses('1.14.0') && /^(?:villager\/villager|zombie_villager\/zombie_villager)$/.test(name)) ||
+        (crosses('1.19.3') && /^illager\/vex(?:_charging)?$/.test(name)) ||
+        (crosses('1.20.3') && (name === 'bat' || name === 'bat/bat'))
+      : (crosses('1.26.50') && /^(?:cow\/(?:cow|mooshroom|brown_mooshroom)|pig\/(?:pig|pig_saddle)|rabbit\/(?:blackrabbit|brown|gold|salt|toast|white|white_splotched)|saddle)$/.test(name)) ||
+        (crosses('1.20.0') && /^vex\/vex(?:_charging)?$/.test(name)) ||
+        (crosses('1.26.50') && name === 'ghast/ghast_shooting') ||
+        (crosses('1.20.50') && (name === 'bat' || name === 'bat_v2')) ||
+        (crosses('1.16.0') && (name === 'pig/pigzombie' || name === 'piglin/zombie_piglin'));
+    if (changed || (stages && from === name && !to)) {
+      plan.set(path, { target: path, warning: changed ? layout : missing });
+      continue;
+    }
+    if (!java && crosses('1.26.50') && /^cat\/(?:blackcat|red|siamese)$/.test(name)) {
+      plan.set(path, { target: path, warning: missing });
+      continue;
+    }
+    const magmaUV = !java && crosses('1.21.50') && (from === 'slime/magmacube' || from === 'slime/magmacube_v2');
+    if (!java && (incompleteReference(source, from ?? name) || incompleteReference(target, to ?? name) || (nearby && (magmaUV || from !== to)))) {
+      plan.set(path, { target: path, warning: unverified });
+      continue;
+    }
+    if (!from || !to || (from === to && !magmaUV)) continue;
+    const key = stem(root, from);
+    const group = families.get(key) ?? { from: key, to: stem(root, to), files: [], magmaUV };
+    group.files.push({ path, stem: stem(root, name), suffix, bytes });
+    families.set(key, group);
+  }
+  const magmaBoundary = !java && (crosses('1.21.50') || crosses('1.26.50'));
+  if (!families.size && !(magmaBoundary && models.length)) return plan;
+
+  const bindings = java ? getJavaCemBindings(models)
+    : getBedrockModelBindings(models.map(([path, bytes]) => [path.replace(subpack, ''), bytes]));
+  let override = magmaBoundary
+    ? magmaOverride(models, src > dst, enableModelConversion && !nearby && !crosses('1.21.50')) : undefined;
+  if (bindings.identifiers.has('minecraft:magma_cube') ||
+      (override && [...families.keys()].some(k => subpack.test(k) && k.includes('/slime/magmacube')))) override = null;
+  const moves = new Map<string, string | null>();
+  for (const { from, to, files, magmaUV } of families.values()) {
+    const primary = files.filter(f => f.stem === from);
+    const hasColor = primary.some(f => f.suffix === '.png' || f.suffix === '.tga');
+    const protectedRef = [from, to, ...files.map(f => f.stem)].some(s =>
+      bindings.textures.has(s.replace(subpack, '')) || shared.has(s.replace(subpack, '')));
+    let warning = protectedRef ? custom : undefined;
+    const changes = new Map<string, Uint8Array>();
+    if (!warning && java && crosses('1.21.5') &&
+        (from.endsWith('/pig/pig') || to.endsWith('/pig/pig') || from.endsWith('/pig/pig_saddle') || to.endsWith('/pig/pig_saddle'))) {
+      if (bindings.identifiers.has('pig') || bindings.identifiers.has('pig_saddle')) warning = custom;
+      else if (!pigCanvas(primary, src > dst, changes)) warning = layout;
+    }
+    const magma = magmaBoundary && /\/slime\/magmacube(?:_v2)?$/.test(from);
+    if (magma && override === null) warning = custom;
+    let width = 0;
+    for (const file of primary) {
+      if (warning) break;
+      if (file.suffix === '.texture_set.json') {
+        const updated = !invalidSets.has(file.path) && material(file.bytes, from, to, magmaUV);
+        if (updated) changes.set(file.path, updated);
+        else warning = custom;
+      } else if (magmaUV) {
+        try {
+          const image = magmaCube(file, src > dst, width);
+          if (!image) warning = layout;
+          else {
+            width = image.width;
+            changes.set(file.path, image.bytes);
+          }
+        } catch {
+          warning = layout;
+        }
+      }
+    }
+    if (!hasColor && primary.length !== files.length) warning ??= 'Source mob color missing; alternate names kept';
+    if (magma && warning) override = null;
+    const suffixes = new Set(primary.map(f => f.suffix));
+    for (const { path, stem, suffix } of files) {
+      if (warning) {
+        plan.set(path, { target: path, warning });
+        continue;
+      }
+      if (stem !== from) {
+        plan.set(path, { target: path, skip: 'Primary mob texture for the source version is already present' });
+      } else {
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), warning: plan.get(path)?.warning });
+      }
+      if (!java && lists.size) {
+        // Bedrock lists allow both a file name and an extensionless reference.
+        // Rewrite only actual input entries, including removed aliases.
+        const other = suffix.replace(/\.(png|tga)$/, (_, ext) => ext === 'png' ? '.tga' : '.png');
+        const dest = suffixes.has(suffix) ? to + suffix : suffixes.has(other) ? to + other : null;
+        moves.set(path, dest);
+        if (other !== suffix) moves.set(path.slice(0, -4), dest && dest.slice(0, -4));
+      }
+    }
+  }
+  if (override) plan.set(override.path, override.change);
+  for (const [path, bytes] of lists) {
+    if (!moves.size) break;
+    const prefix = path.match(subpack)?.[0] ?? '';
+    try {
+      const list = parseJsonc(strFromU8(bytes));
+      if (!Array.isArray(list) || list.some(s => typeof s !== 'string')) throw new Error();
+      const seen = new Set<string>();
+      const updated: string[] = [];
+      for (const name of list) {
+        const moved = moves.get(prefix + name);
+        if (moved === undefined) updated.push(name);
+        else if (moved && !seen.has(moved)) {
+          seen.add(moved);
+          updated.push(moved.slice(prefix.length));
+        }
+      }
+      if (updated.length !== list.length || updated.some((s, i) => s !== list[i])) plan.set(path, { target: path, bytes: strToU8(JSON.stringify(updated, null, 2)) });
+    } catch {
+      plan.set(path, { target: path, warning: 'Invalid Bedrock texture list; original file kept' });
+    }
+  }
+  return plan;
+}

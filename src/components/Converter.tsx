@@ -422,6 +422,12 @@ export default function Converter({
     };
   }, [downloadUrl]);
 
+  // A pack format can identify several Java releases with different mob slots.
+  const sourceFormat = direction === 'java-to-java' && isAutoDetected
+    ? JAVA_VERSIONS.find(v => v.id === sourceJavaVersion)?.packFormat : undefined;
+  const sourceChoices = JAVA_VERSIONS.filter(v => v.packFormat === sourceFormat);
+  const automaticSource = isAutoDetected && (!sourceChoices.length || sourceChoices[0].id === sourceJavaVersion);
+
   const startConversion = async () => {
     if (!file || isProcessing) return;
     setIsProcessing(true);
@@ -442,7 +448,7 @@ export default function Converter({
       java_version: selectedJavaVersion,
       bedrock_version: selectedBedrockVersion,
       ...sameEditionSourceVersions,
-      detection: isAutoDetected ? 'auto_detected' : 'manual_changed',
+      detection: automaticSource ? 'auto_detected' : 'manual_changed',
       opt_gui: enableGuiConversion,
       opt_audio_reencode: enableAudioReencode,
       user_type: prevCount === 0 ? 'first_time' : 'repeat',
@@ -707,7 +713,9 @@ export default function Converter({
           }}
           sourceJavaVersion={sourceJavaVersion}
           sourceBedrockVersion={sourceBedrockVersion}
-          isAutoDetected={isAutoDetected}
+          isAutoDetected={automaticSource}
+          javaSourceChoices={sourceChoices}
+          setSourceJavaVersion={setSourceJavaVersion}
           hasFile={!!file}
           enableGuiConversion={enableGuiConversion}
           setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
