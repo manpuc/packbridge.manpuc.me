@@ -1,6 +1,6 @@
 import { convertBabyDrownedTexture } from './drowned-textures';
 import type { JavaVersion } from '../versions';
-import type { TextureConversion } from './vanilla-entity-textures';
+import { convertMountLayers, type TextureConversion } from './vanilla-entity-textures';
 import { type DecodedRgbaImage, decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image';
 
 // Only samples with a pinned release and a resolved renderer are eligible.
@@ -19,7 +19,7 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
+export type Material = 'tack' | 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
 
 export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
@@ -130,7 +130,14 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   for (const kind of ['horse_black', 'horse_brown', 'horse_chestnut', 'horse_creamy', 'horse_darkbrown',
     'horse_gray', 'horse_white', 'horse_skeleton', 'horse_zombie', 'mule', 'donkey']) {
     child('mount', 'horse/' + kind, 'horse2/' + kind);
+    if (format >= 55) {
+      const species = kind === 'horse_zombie' ? 'zombie_horse' : kind === 'horse_skeleton' ? 'skeleton_horse'
+        : kind.startsWith('horse_') ? 'horse' : kind;
+      add(species, 'horse/' + kind, 'horse2/' + kind, 64, 64, 'tack', 'horse/' + kind);
+    }
   }
+  if (format >= 55) add('camel', 'camel/camel', 'camel/camel', 128, 128, 'tack');
+  if (format >= 75 && babies) add('camel_husk', 'camel/camel_husk', 'camel_husk/camel_husk', 128, 128, 'tack');
   for (const path of ['squid/squid', 'strider/strider', 'strider/strider_cold', 'cat/ocelot']) {
     child(path === 'cat/ocelot' ? 'ocelot' : path.split('/')[0], path, path, 32);
   }
@@ -453,6 +460,7 @@ export function convertMobLayer(
   }
   const { width, height, rgba } = image;
   const overlay = peer && decodeImageToRgbaSync(peer);
+  if (material === 'tack') return convertMountLayers(image, target, companion, toBedrock, overlay);
   if (peer && (!overlay || overlay.width !== width || overlay.height !== height)) {
     return { files: [], warning: 'The material mask must match the body resolution' };
   }

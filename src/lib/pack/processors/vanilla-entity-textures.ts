@@ -1,4 +1,4 @@
-import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_PIXELS } from './image';
+import { type DecodedRgbaImage, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_PIXELS } from './image';
 
 export interface TextureConversion {
   files: Array<{ path: string; bytes: Uint8Array }>;
@@ -26,22 +26,94 @@ export function isUnsupportedSaddlePath(path: string, toBedrock: boolean): boole
   return toBedrock ? UNSUPPORTED_JAVA_SADDLE_RE.test(path) : LEGACY_BEDROCK_SADDLE_RE.test(path);
 }
 
-// The 26.70 adult donkey uses the saddle, reins, bridle and bit boxes in
-// geometry.horse.v3. Those six box nets do not intersect the body's UV faces.
-const donkeySaddleBoxes = [
+// geometry.horse.v3, geometry.camel and geometry.camel_husk use the same
+// saddle and bridle UVs as the separate Java equipment layers. Their
+// saddle faces do not intersect body faces. Two reins can share a net.
+const horseTack = [
   [26, 0, 10, 9, 9], [32, 2, 0, 3, 16], [19, 0, 4, 5, 2],
   [0, 0, 6, 5, 7], [29, 5, 1, 2, 2],
 ] as const;
+const camelTack = [
+  [74, 64, 9, 5, 11], [92, 114, 7, 3, 11], [0, 89, 15, 12, 27], [60, 87, 7, 8, 19],
+  [21, 64, 7, 14, 7], [50, 64, 5, 5, 6], [74, 70, 1, 2, 2],
+] as const;
 
-function visitDonkeySaddlePixels(width: number, visit: (offset: number) => void) {
-  const scale = width / 64;
-  for (const [u, v, w, h, d] of donkeySaddleBoxes) {
-    for (const [x, y, faceWidth, faceHeight] of [[u + d, v, 2 * w, d], [u, v + d, 2 * (w + d), h]]) {
-      for (let row = y * scale; row < (y + faceHeight) * scale; row++) {
-        for (let col = x * scale; col < (x + faceWidth) * scale; col++) visit((row * width + col) * 4);
-      }
+function visitTackRows(width: number, camel: boolean, visit: (first: number, end: number) => void) {
+  const scale = width / (camel ? 128 : 64);
+  function rectangle(x: number, y: number, w: number, h: number) {
+    if (!w) return;
+    for (let row = y * scale; row < (y + h) * scale; row++) {
+      const first = (row * width + x * scale) * 4;
+      visit(first, first + w * scale * 4);
     }
   }
+  for (const [u, v, w, h, d] of camel ? camelTack : horseTack) {
+    rectangle(u + d, v, 2 * w, d);
+    rectangle(u, v + d, 2 * (w + d), h);
+  }
+  // One planar rein covers [84,98.8), the others [98,128).
+  if (camel) rectangle(84, 57, 44, 7);
+}
+
+// LabPBR alpha stores height or emission. Every channel on a sampled face
+// matters, including RGB when the corresponding diffuse texel is transparent.
+export function mountMaterialMap(body: Uint8Array, path: string, tack?: Uint8Array): Uint8Array | null {
+  const camel = path.includes('/equipment/camel');
+  const side = camel ? 128 : 64;
+  const base = decodePngToRgbaSync(body);
+  if (!base || !hasScale(base.width, base.height, side, side)) return null;
+  const { width, height, rgba } = base;
+  const layer = tack ? decodePngToRgbaSync(tack) : undefined;
+  if (tack && (layer?.width !== width || layer.height !== height)) return null;
+  const out = layer ? rgba : new Uint8Array(rgba.length);
+  if (!layer && path.endsWith('_n.png')) {
+    for (let i = 0; i < out.length; i += 4) out.set([128, 128, 255, 255], i);
+  }
+  const source = layer?.rgba ?? rgba;
+  visitTackRows(width, camel, (start, end) => out.set(source.subarray(start, end), start));
+  return encodeRgbaToPngSync(width, height, out);
+}
+
+export function sameVisibleSaddle(first: Uint8Array, second: Uint8Array): boolean {
+  const a = decodePngToRgbaSync(first), b = decodePngToRgbaSync(second);
+  if (!a || !b || a.width !== b.width || a.height !== b.height) return false;
+  for (let p = 0; p < a.rgba.length; p += 4) {
+    if (!a.rgba[p + 3] && !b.rgba[p + 3]) continue;
+    for (let c = 0; c < 4; c++) if (a.rgba[p + c] !== b.rgba[p + c]) return false;
+  }
+  return true;
+}
+
+export function convertMountLayers(
+  image: DecodedRgbaImage, target: string, equipment: string, toBedrock: boolean, saddle?: DecodedRgbaImage | null,
+): TextureConversion {
+  const { width, height, rgba } = image;
+  const camel = equipment.includes('/equipment/camel');
+  const file = (path: string, pixels: Uint8Array) => ({ path, bytes: encodeRgbaToPngSync(width, height, pixels) });
+  const bodyOnly = (warning: string) => ({ files: [file(target, rgba)], warning });
+  if (toBedrock && (!saddle || saddle.width !== width || saddle.height !== height)) {
+    return bodyOnly('Matching saddle is missing or has a different resolution. Only the body was converted');
+  }
+  const body = rgba.slice();
+  // On import, check for visible pixels not accounted for by the saddle UVs.
+  // On export, split out those same faces. Always read from the immutable source.
+  const layer = toBedrock ? saddle!.rgba.slice() : new Uint8Array(rgba.length);
+  visitTackRows(width, camel, (start, end) => {
+    if (toBedrock) {
+      body.set(saddle!.rgba.subarray(start, end), start);
+      layer.fill(0, start, end);
+    } else {
+      layer.set(rgba.subarray(start, end), start);
+      body.fill(0, start, end);
+    }
+  });
+  if (toBedrock) {
+    if (layer.some((a, i) => i % 4 === 3 && a !== 0)) {
+      return bodyOnly('Unexpected artwork outside the saddle faces. Only the body was converted');
+    }
+    return { files: [file(target, body)], merged: [equipment] };
+  }
+  return { files: [file(target, body), file(equipment, layer)] };
 }
 
 // The selected Java and sampled Bedrock adult zombies use the same box nets:
@@ -124,33 +196,8 @@ export function convertVanillaEntityTexture(
     if (donkey[2] === 'donkey_baby') {
       return { files: [{ path: targetPath, bytes: /\.tga$/i.test(path) ? encodeRgbaToPngSync(width, height, rgba) : bytes }] };
     }
-    const original = rgba.slice();
-    const secondary = new Uint8Array(rgba.length);
-    if (toBedrock) {
-      const saddleBytes = readPeer(JAVA_DONKEY_SADDLE);
-      const saddle = saddleBytes && decodePngToRgbaSync(saddleBytes);
-      if (!saddle || saddle.width !== width || saddle.height !== height) {
-        return {
-          files: [{ path: targetPath, bytes }],
-          warning: 'Donkey saddle is absent or uses a different scale; only the body UVs were converted',
-        };
-      }
-      // Source and target faces have the same coordinates. The Java saddle
-      // supplies the separate texture fetched from the same-model UVs.
-      visitDonkeySaddlePixels(width, (offset) => original.set(saddle.rgba.subarray(offset, offset + 4), offset));
-      return { files: [{ path: targetPath, bytes: encodeRgbaToPngSync(width, height, original) }], merged: [JAVA_DONKEY_SADDLE] };
-    }
-    // The nets overlap each other in a few pixels. Read the immutable source.
-    visitDonkeySaddlePixels(width, (offset) => {
-      secondary.set(rgba.subarray(offset, offset + 4), offset);
-      original.fill(0, offset, offset + 4);
-    });
-    return {
-      files: [
-        { path: targetPath, bytes: encodeRgbaToPngSync(width, height, original) },
-        { path: JAVA_DONKEY_SADDLE, bytes: encodeRgbaToPngSync(width, height, secondary) },
-      ],
-    };
+    const saddle = toBedrock ? readPeer(JAVA_DONKEY_SADDLE) : undefined;
+    return convertMountLayers(image, targetPath, JAVA_DONKEY_SADDLE, toBedrock, saddle && decodePngToRgbaSync(saddle));
   }
 
   if (name === sheep + '_baby') return unsupported('Baby sheep has a separate model; its face mapping is not verified');

@@ -1097,3 +1097,208 @@ it('keeps explicit model bindings for non-vanilla backports and the separate nau
   same(out, je + 'nautilus/nautilus_baby.png', files[name]);
   same(out, je + 'zombie/zombie_baby.png', files[be + 'zombie/zombie_baby.png']);
 });
+
+// Independent row unions of the rendered saddle, bridle, bits and reins.
+// Position, color, partial alpha and the last subtexel of each face are checked.
+function mountFixture(scale: number, camel: boolean, tag = 29) {
+  const table = camel ? [
+    [57,64,84,128], [64,70,28,42,56,66,85,103], [70,71,28,42,50,72,76,78,85,103],
+    [71,72,21,49,50,72,76,78,85,103], [72,74,21,49,50,72,74,80,85,103],
+    [74,75,21,49,50,72,85,103], [75,80,21,49,74,114], [80,85,21,49], [87,89,79,93],
+    [89,106,27,57,79,93], [106,114,27,57,60,112], [114,116,27,57,103,117],
+    [116,125,0,84,103,117], [125,128,0,84,92,128],
+  ] : [
+    [0,2,7,19,21,29,35,55], [2,5,7,31,35,55], [5,7,7,33,35,55],
+    [7,9,0,26,29,55], [9,12,0,64], [12,18,26,64], [18,21,32,64],
+  ];
+  const side = (camel ? 128 : 64) * scale;
+  const full = decodeImageToRgbaSync(sheet(side, side, 7))!.rgba;
+  const saddle = new Uint8Array(full.length);
+  const body = full.slice();
+  let pixels = 0;
+  for (const [y0, y1, ...xs] of table) {
+    for (let y = y0 * scale; y < y1 * scale; y++) {
+      for (let n = 0; n < xs.length; n += 2) {
+        for (let x = xs[n] * scale; x < xs[n + 1] * scale; x++) {
+          const i = (y * side + x) * 4;
+          full[i] = tag + (x >> 8) + 8 * (y >> 8);
+          full[i + 3] = (x + y) % 3 ? 255 : 157;
+          saddle.set(full.subarray(i, i + 4), i);
+          body.fill(0, i, i + 4);
+          pixels++;
+        }
+      }
+    }
+  }
+  expect(pixels).toBe((camel ? 4144 : 924) * scale * scale);
+  const png = (bytes: Uint8Array) => encodeRgbaToPngSync(side, side, bytes);
+  return { body: png(body), saddle: png(saddle), full: png(full) };
+}
+
+for (const camel of [false, true]) {
+  it.each([1, 2, 3, 4, 8, 16])('places every riding face at %ix, camel=' + camel, async scale => {
+    const { body, saddle, full } = mountFixture(scale, camel);
+    const j = je + (camel ? 'camel/camel.png' : 'horse/horse_black.png');
+    const b = be + (camel ? 'camel/camel.png' : 'horse2/horse_black.png');
+    const equipment = je + 'equipment/' + (camel ? 'camel' : 'horse') + '_saddle/saddle.png';
+    const versions = scale === 1 ? { java: '1.21.5', bedrock: '1.20.0' } : {};
+    const toBE = await convert(true, { [equipment]: saddle, [j]: body }, versions);
+    same(toBE.out, b, full);
+    expect(toBE.report).toMatchObject({ convertedCount: 3, skippedCount: 0 });
+    expect(toBE.out[be + 'saddle.png']).toBeUndefined();
+    const toJE = await convert(false, { [b]: full }, versions);
+    same(toJE.out, j, body);
+    same(toJE.out, equipment, saddle);
+    expect(toJE.report).toMatchObject({ convertedCount: 3, skippedCount: 0 });
+  }, 30000);
+}
+
+it('resolves riding layers per species and a single shared horse saddle in either input order', async () => {
+  const inputs: Files = {}, expected: Files = {};
+  const horse = mountFixture(2, false);
+  for (const coat of ['black', 'white', 'creamy', 'chestnut', 'brown', 'gray', 'darkbrown']) {
+    inputs[je + 'horse/horse_' + coat + '.png'] = horse.body;
+    expected[be + 'horse2/horse_' + coat + '.png'] = horse.full;
+  }
+  inputs[je + 'equipment/horse_saddle/saddle.png'] = horse.saddle;
+  for (const [id, j, b] of [
+    ['donkey', 'horse/donkey', 'horse2/donkey'], ['mule', 'horse/mule', 'horse2/mule'],
+    ['skeleton_horse', 'horse/horse_skeleton', 'horse2/horse_skeleton'],
+    ['zombie_horse', 'horse/horse_zombie', 'horse2/horse_zombie'],
+    ['camel_husk', 'camel/camel_husk', 'camel_husk/camel_husk'],
+  ]) {
+    const images = mountFixture(2, id === 'camel_husk', 31 + Object.keys(inputs).length);
+    inputs[je + j + '.png'] = images.body;
+    inputs[je + 'equipment/' + id + '_saddle/saddle.png'] = images.saddle;
+    expected[be + b + '.png'] = images.full;
+  }
+  for (const forward of [false, true]) {
+    for (const order of orders(forward ? inputs : expected)) {
+      const { out, report } = await convert(forward, order, { java: '1.21.11', bedrock: '1.26.50' });
+      for (const [path, png] of Object.entries(forward ? expected : inputs)) same(out, path, png);
+      expect(report.skippedCount).toBe(0);
+      expect(report.convertedCount).toBe(forward ? 14 : 19);
+      expect(report.details.filter(d => d.filename === je + 'equipment/horse_saddle/saddle.png' ||
+        d.outputPath === je + 'equipment/horse_saddle/saddle.png')).toHaveLength(1);
+    }
+  }
+});
+
+it('never resolves conflicting riding faces by ZIP order, or uses a stale PNG over the selected TGA', async () => {
+  const { body, full } = mountFixture(1, false);
+  const other = mountFixture(1, false, 77).full;
+  const image = decodeImageToRgbaSync(full)!;
+  const name = be + 'horse2/horse_black';
+  for (const order of orders({
+    [name + '.tga']: encodeRgbaToTgaSync(64, 64, image.rgba),
+    [name + '.png']: other,
+    [be + 'horse2/horse_white.png']: other,
+  })) {
+    const { out, report } = await convert(false, order);
+    for (const c of ['black', 'white']) same(out, je + 'horse/horse_' + c + '.png', body);
+    expect(out[je + 'equipment/horse_saddle/saddle.png']).toBeUndefined();
+    expect(report.details.filter(d => d.warning && d.reason?.includes('Conflicting'))).toHaveLength(2);
+    expect(report).toMatchObject({ skippedCount: 1, convertedCount: 3 });
+  }
+});
+
+it('preserves a valid mount when separate riding equipment is missing, invalid or uses a custom layer', async () => {
+  const { body, full, saddle } = mountFixture(2, false);
+  const j = je + 'horse/mule.png', b = be + 'horse2/mule.png';
+  const path = je + 'equipment/mule_saddle/saddle.png';
+  for (const extra of [{}, { [path]: sheet(64, 64, 17) }, { [path]: sheet(128, 128, 31) },
+    { [path]: saddle, 'assets/minecraft/equipment/saddle.json': json({ layers: { mule_saddle: [{ texture: 'test:custom' }] } }) }]) {
+    const { out, report } = await convert(true, { [j]: body, ...extra });
+    same(out, b, body);
+    expect(out[be + 'saddle.png']).toBeUndefined();
+    expect(report.details.some(d => d.warning)).toBe(true);
+  }
+  const legacy = await convert(false, { [b]: full }, { java: '1.21.4' });
+  same(legacy.out, j, full);
+  expect(legacy.out[path]).toBeUndefined();
+  const custom = await convert(false, { [b]: full, 'entity/mule.entity.json': json({
+    'minecraft:client_entity': { description: { identifier: 'minecraft:mule', textures: { default: 'textures/entity/horse2/mule' } } },
+  }) });
+  same(custom.out, j, full);
+  expect(custom.out[path]).toBeUndefined();
+});
+
+it('compares shared riding colors by visible pixels and selects hidden RGB consistently', async () => {
+  const { full } = mountFixture(1, false);
+  const variant = (tag: number) => {
+    const { rgba } = decodeImageToRgbaSync(full)!;
+    rgba.set([tag, 4, 3, 0], 7 * 4);
+    return encodeRgbaToPngSync(64, 64, rgba);
+  };
+  for (const files of orders({ [be + 'horse2/horse_black.png']: variant(91), [be + 'horse2/horse_white.png']: variant(38) })) {
+    const { out, report } = await convert(false, files);
+    const path = je + 'equipment/horse_saddle/saddle.png';
+    expect(out[path]).toBeDefined();
+    expect(Array.from(decodeImageToRgbaSync(out[path])!.rgba.slice(28, 32))).toEqual([91, 4, 3, 0]);
+    expect(report.details.filter(d => d.outputPath === path)).toHaveLength(1);
+  }
+});
+
+for (const camel of [false, true]) {
+  it('uses the same riding faces for PBR maps and color in both orders, camel=' + camel, async () => {
+    const { body, saddle, full } = mountFixture(3, camel);
+    const j = je + (camel ? 'camel/camel' : 'horse/horse_gray');
+    const b = be + (camel ? 'camel/camel' : 'horse2/horse_gray');
+    const equipment = je + 'equipment/' + (camel ? 'camel' : 'horse') + '_saddle/saddle';
+    const w = (camel ? 128 : 64) * 3;
+    const offset = ((camel ? 63 : 9) * 3 * w + (camel ? 112 : 50) * 3 + 2) * 4;
+    const channel = (bytes: Uint8Array, index: number) => decodeImageToRgbaSync(bytes)!.rgba[index];
+    const input = {
+      [j + '.png']: body, [j + '_n.png']: sheet(w, w, 48), [j + '_s.png']: sheet(w, w, 53),
+      [equipment + '.png']: saddle, [equipment + '_n.png']: sheet(w, w, 61), [equipment + '_s.png']: sheet(w, w, 76),
+    };
+    for (const order of orders(input)) {
+      const { out, report } = await convert(true, order);
+      same(out, b + '.png', full);
+      expect(channel(out[b + '_normal.png'], offset)).toBe(camel ? 62 : 61);
+      expect(channel(out[b + '_normal.png'], 0)).toBe(48);
+      expect(channel(out[b + '_mer.png'], offset + 2)).toBe(255 - (camel ? 77 : 76));
+      expect(channel(out[b + '_mer.png'], 2)).toBe(202);
+      expect(report.skippedCount).toBe(0);
+      for (const suffix of ['_n.png', '_s.png']) {
+        expect(report.details.filter(d => d.filename === equipment + suffix && d.status === 'converted')).toHaveLength(1);
+      }
+      const bedrock = Object.fromEntries(Object.entries(out).filter(([path]) => path.startsWith(b)));
+      for (const reversed of orders(bedrock)) {
+        const back = await convert(false, reversed);
+        expect(channel(back.out[equipment + '_n.png'], offset)).toBe(camel ? 62 : 61);
+        expect(channel(back.out[equipment + '_s.png'], offset)).toBe(camel ? 77 : 76);
+        expect(channel(back.out[j + '_n.png'], 0)).toBe(48);
+        expect(channel(back.out[j + '_s.png'], 0)).toBe(53);
+        expect(back.report.details.filter(d => d.outputPath === equipment + '_n.png')).toHaveLength(1);
+      }
+    }
+    const off = await convert(true, input, { pbr: false });
+    same(off.out, b + '.png', full);
+    expect(Object.keys(off.out).filter(k => /_(?:normal|mer|heightmap)\.png$/.test(k))).toHaveLength(0);
+  });
+}
+
+it('refuses different riding map resolutions and unresolved shared material conflicts', async () => {
+  const { body, saddle, full } = mountFixture(1, false);
+  const j = je + 'horse/horse_gray', b = be + 'horse2/horse_gray', other = be + 'horse2/horse_white';
+  const equipment = je + 'equipment/horse_saddle/saddle';
+  const input = {
+    [j + '.png']: body, [j + '_n.png']: sheet(64, 64, 32),
+    [equipment + '.png']: saddle, [equipment + '_n.png']: sheet(128, 128, 57),
+  };
+  for (const order of orders(input)) {
+    const { out, report } = await convert(true, order);
+    same(out, b + '.png', full);
+    expect(report.details.filter(d => d.filename === equipment + '_n.png' && d.status === 'skipped' && d.warning)).toHaveLength(1);
+  }
+  for (const order of orders({
+    [b + '.png']: full, [b + '_normal.png']: sheet(64, 64, 32), [other + '.png']: full, [other + '_normal.png']: sheet(64, 64, 97),
+  })) {
+    const { out, report } = await convert(false, order);
+    same(out, equipment + '.png', saddle);
+    expect(out[equipment + '_n.png']).toBeUndefined();
+    expect(out[j + '_n.png']).toBeDefined();
+    expect(report.details.some(d => d.warning && d.reason?.includes('saddle'))).toBe(true);
+  }
+});

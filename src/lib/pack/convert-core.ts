@@ -71,6 +71,8 @@ import { decideCollisionAction } from '../../../scripts/collision-guard';
 import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } from './processors/model-texture-scope';
 import {
   convertVanillaEntityTexture,
+  mountMaterialMap,
+  sameVisibleSaddle,
   isUnsupportedSaddlePath,
   JAVA_DONKEY_BODY,
   JAVA_DONKEY_SADDLE,
@@ -573,6 +575,7 @@ export async function convertBuffer(
   const mergedVanillaTextures = new Map<string, string>();
   // A Java collar or eye sheet may precede some of its users in the ZIP.
   // In reverse, all users must agree before we emit that single shared file.
+  const saddledBodies = new Set<string>();
   const sharedInputs = new Map<string, Uint8Array>();
   const sharedOutputs = new Map<string, { source: string; bytes?: Uint8Array; conflict: boolean; owners: ConversionResult[] }>();
   const leatherOverlays = toBedrock && (vanillaPair || referencePair)
@@ -1301,7 +1304,12 @@ export async function convertBuffer(
               else {
                 const first = existing.bytes;
                 if (first && mask) {
-                  existing.conflict ||= mask.bytes.length !== first.length || !mask.bytes.every((v, i) => v === first[i]);
+                  const identical = mask.bytes.length === first.length && mask.bytes.every((v, i) => v === first[i]);
+                  existing.conflict ||= !identical && (reference.material !== 'tack' || !sameVisibleSaddle(first, mask.bytes));
+                  if (!existing.conflict && path < existing.source) {
+                    existing.source = path;
+                    existing.bytes = mask.bytes;
+                  }
                 } else if (first || mask) existing.conflict = true;
                 existing.owners.push(detail);
               }
@@ -1325,7 +1333,10 @@ export async function convertBuffer(
               });
               pendingDrownedOuter = undefined;
             } else {
-              mergedVanillaTextures.set(peer, special.files[0].path);
+              const output = special.files[0].path;
+              if (reference?.material === 'tack') saddledBodies.add(output);
+              const previous = mergedVanillaTextures.get(peer);
+              if (!previous || output < previous) mergedVanillaTextures.set(peer, output);
             }
           }
           continue;
@@ -1438,6 +1449,10 @@ export async function convertBuffer(
             continue;
           }
           const reference = referenceFor?.(labPbrInfo.baseJavaTexturePath, true);
+          if (reference?.material === 'tack' && reference.companion === labPbrInfo.baseJavaTexturePath) {
+            sharedInputs.set(relativePath, content);
+            continue;
+          }
           if (vanillaPair && options.enableModelConversion && !reference && isUnsupportedSaddlePath(labPbrInfo.baseJavaTexturePath, true)) {
             recordTrackedSkip(path, UNSUPPORTED_JAVA_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
             continue;
@@ -1457,6 +1472,7 @@ export async function convertBuffer(
             continue;
           }
           let labContent = content;
+          let mergedMap: string | undefined;
           if (reference || baseBedrock === 'textures/entity/shield.png' || (sharedAdultSheets && options.enableModelConversion && BE_ZOMBIE.test(baseBedrock))) {
             const color = writtenColorLayout(baseBedrock, reference?.changeHeight);
             const dims = getPngDimensions(content);
@@ -1464,7 +1480,15 @@ export async function convertBuffer(
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (reference?.copyWing || reference?.shift || reference?.swapSaddle || reference?.changeHeight) {
+            if (reference?.material === 'tack' && reference.companion && saddledBodies.has(baseBedrock)) {
+              const peer = reference.companion.replace(/\.png$/, labPbrInfo.type === 'specular' ? '_s.png' : '_n.png');
+              const bytes = sharedInputs.get(peer) ?? sourceFiles[packRoot + peer];
+              const joined = bytes && mountMaterialMap(content, peer, bytes);
+              if (joined) {
+                labContent = joined;
+                mergedMap = peer;
+              }
+            } else if (reference?.copyWing || reference?.shift || reference?.swapSaddle || reference?.changeHeight) {
               const aligned = alignVanillaSheet(content, reference, true);
               if (!aligned) {
                 if (reference.material === 'magma') recordTrackedSkip(path, MAGMA_PBR_WARNING, 'UNSUPPORTED_TARGET', true);
@@ -1511,6 +1535,7 @@ export async function convertBuffer(
               setMeta.hasSubsurface = setMeta.hasSubsurface || merRes.hasSubsurface;
               bedrockPbrSets.set(baseNoExt, setMeta);
               if (!alreadyWritten) report.convertedCount++;
+              if (mergedMap) mergedVanillaTextures.set(mergedMap, merPath);
               report.details.push({ filename: path, status: 'converted', outputPath: merPath });
             }
             continue;
@@ -1530,6 +1555,7 @@ export async function convertBuffer(
               else setMeta.hasNormal = true;
               bedrockPbrSets.set(baseNoExt, setMeta);
               if (!alreadyWritten) report.convertedCount++;
+              if (mergedMap) mergedVanillaTextures.set(mergedMap, outPbrPath);
               report.details.push({ filename: path, status: 'converted', outputPath: outPbrPath });
             }
             continue;
@@ -2735,7 +2761,9 @@ export async function convertBuffer(
     const filename = packRoot + peer;
     const outputPath = mergedVanillaTextures.get(peer);
     if (outputPath) report.details.push({ filename, status: 'converted', outputPath, reason: 'Merged with matching body textures' });
-    else recordTrackedSkip(filename, 'No compatible body for this shared material mask', 'UNSUPPORTED_TARGET', true);
+    else recordTrackedSkip(filename, /_[sn]\.png$/i.test(peer)
+      ? 'The saddle PBR map needs a matching body map and the same resolution'
+      : 'No compatible body for this shared material mask', 'UNSUPPORTED_TARGET', true);
   }
   for (const [peer, { source, bytes, conflict, owners }] of sharedOutputs) {
     if (bytes && !conflict && !targetFiles[peer]) writeSlicedOutputs(source, { [peer]: bytes });
@@ -3500,6 +3528,7 @@ export async function convertBuffer(
             const dims = getPngDimensions(specPng);
             if (dims) javaOutputPngDims.set(specPath, dims);
             if (!alreadyWritten) report.convertedCount++;
+            if (reference?.material === 'tack') targetFileWinners.set(specPath, group.merFile.sourcePath);
             recordTrackedConverted({ filename: group.merFile.sourcePath, status: 'converted', outputPath: specPath });
             producedAny = true;
           } else {
@@ -3516,6 +3545,7 @@ export async function convertBuffer(
             const dims = getPngDimensions(specPng);
             if (dims) javaOutputPngDims.set(specPath, dims);
             if (!alreadyWritten) report.convertedCount++;
+            if (reference?.material === 'tack' && group.textureSetSourcePath) targetFileWinners.set(specPath, group.textureSetSourcePath);
             recordTrackedConverted({ filename: group.textureSetSourcePath || specPath, status: 'converted', outputPath: specPath });
             producedAny = true;
           }
@@ -3548,6 +3578,7 @@ export async function convertBuffer(
             const dims = getPngDimensions(normBytes);
             if (dims) javaOutputPngDims.set(normPath, dims);
             if (!alreadyWritten) report.convertedCount++;
+            if (reference?.material === 'tack') targetFileWinners.set(normPath, primaryNormSrc);
             recordTrackedConverted({ filename: primaryNormSrc, status: 'converted', outputPath: normPath });
             if (group.normalFile && group.heightmapFile && !usedFallbackHeight) {
               recordTrackedConverted({ filename: group.heightmapFile.sourcePath, status: 'converted', outputPath: normPath });
@@ -3578,6 +3609,39 @@ export async function convertBuffer(
         console.warn(`Failed to process PBR group ${primaryGroupSrc}:`, e);
         report.errorCount++;
         report.details.push({ filename: primaryGroupSrc, status: 'error', reason: 'PBR texture processing failed' });
+      }
+    }
+    // PBR groups run after the color winners are final. A Java saddle can
+    // represent more than one Bedrock coat only when every map agrees.
+    for (const [peer, { source, bytes, owners, conflict }] of sharedOutputs) {
+      if (!peer.endsWith('_saddle/saddle.png') || !bytes || conflict || targetFileWinners.get(peer) !== source) continue;
+      for (const suffix of ['_n.png', '_s.png']) {
+        const map = peer.replace(/\.png$/, suffix);
+        if (targetFiles[map]) continue;
+        let common: Uint8Array | undefined;
+        let missing = false;
+        for (const owner of owners) {
+          const bodyFile = targetFiles[owner.outputPath!.replace(/\.png$/, suffix)];
+          if (!Array.isArray(bodyFile) || !(bodyFile[0] instanceof Uint8Array)) {
+            missing = true;
+            continue;
+          }
+          const candidate = mountMaterialMap(bodyFile[0], map);
+          if (!candidate || (common && (candidate.length !== common.length || !candidate.every((v, i) => v === common![i])))) {
+            missing = true;
+            break;
+          }
+          common = candidate;
+        }
+        if (!common) continue;
+        if (!missing) {
+          const body = owners.find(d => d.filename === source)?.outputPath;
+          const winner = body && targetFileWinners.get(body.replace(/\.png$/, suffix));
+          if (winner) writeSlicedOutputs(winner, { [map]: common });
+        } else for (const owner of owners) {
+          owner.warning = true;
+          owner.reason = 'Missing or conflicting shared saddle PBR maps. Only the body maps were retained';
+        }
       }
     }
     for (const skip of pendingTrackedSkips.values()) {

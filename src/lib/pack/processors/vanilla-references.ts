@@ -118,7 +118,7 @@ export function createVanillaReferences(
         overridden.add('horse_leather');
       }
       if (item === 'saddle') {
-        for (const type of ['nautilus', 'pig']) {
+        for (const type of ['nautilus', 'pig', 'camel', 'camel_husk', 'horse', 'mule', 'donkey', 'skeleton_horse', 'zombie_horse']) {
           if (!usesStandardLayer(bytes, type + '_saddle', 'saddle')) overridden.add(type);
         }
       }
@@ -235,9 +235,11 @@ export function createVanillaReferences(
     const destination = toBedrock ? b : j;
     const direction = toBedrock ? 'java-to-bedrock' : 'bedrock-to-java';
     const spider = model === 'spider' || model === 'cave_spider';
+    const tack = material === 'tack';
     const combinedPig = material === 'saddled-pig';
     const legacyCollar = material === 'collar' && legacyWolf;
-    const companion = combinedPig ? pigBodyPath
+    const companion = tack ? java + 'entity/equipment/' + model + '_saddle/saddle.png'
+      : combinedPig ? pigBodyPath
       : material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
       : material === 'baby-drowned' ? java + 'entity/zombie/drowned_outer_layer_baby.png'
       : material === 'horse-leather' && j ? j.replace('.png', '_overlay.png')
@@ -247,6 +249,7 @@ export function createVanillaReferences(
       : undefined;
     const legacyTrim = material === 'horse-leather' && versions.java.packFormat < 75;
     const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
+      (tack && !model.startsWith('camel') && overridden.has('mount')) ||
       (legacyCollar && !toBedrock && bindings.textures.has(wolfPath.slice(0, -4))) ||
       (model === 'horse' && !!be && overridden.has(be.split('horse_armor_').pop()!)) ||
       (material === 'horse-leather' && overridden.has('horse_leather')) ||
@@ -257,7 +260,7 @@ export function createVanillaReferences(
       return;
     }
 
-    const target = destination && toBedrock && material && !combinedPig ? destination.replace('.png', '.tga') : destination;
+    const target = destination && toBedrock && material && !combinedPig && !tack ? destination.replace('.png', '.tga') : destination;
     const pig = model === 'pig' && (be === 'pig/pig' || be === 'pig/pig_v3' || be === 'saddle_v2' || combinedPig);
     const javaHeight = pig ? (versions.java.packFormat >= 55 ? 64 : 32)
       : material === 'magma' ? (versions.java.packFormat >= 46 ? 64 : 32) : height;
@@ -269,7 +272,7 @@ export function createVanillaReferences(
       shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
       swapSaddle: be === 'saddle_v2',
       legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
-      shared: spider || material === 'collar',
+      shared: spider || material === 'collar' || tack,
       preferTga: !toBedrock && (!!material || pig) && tga.has(source),
       blocked: blocked ?? (!target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
     };
