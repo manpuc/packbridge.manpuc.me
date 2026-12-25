@@ -224,6 +224,7 @@ export function createVanillaReferences(
       : undefined;
     const legacyTrim = material === 'horse-leather' && versions.java.packFormat < 75;
     const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
+      (model === 'horse' && !!be && overridden.has(be.split('horse_armor_').pop()!)) ||
       (material === 'horse-leather' && overridden.has('horse_leather')) ||
       !!(toBedrock && companion && bindings.textures.has(companion.slice(0, -4)));
     if (custom) {
@@ -234,7 +235,8 @@ export function createVanillaReferences(
 
     const target = destination && toBedrock && material ? destination.replace('.png', '.tga') : destination;
     const ref: VanillaReference = {
-      model, width, height, material, custom, target: target ?? source, shift: 0, companion,
+      model, width, height, material, custom, target: target ?? source, companion,
+      shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
       legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
       shared: spider || material === 'collar',
       preferTga: !toBedrock && !!material && tga.has(source),

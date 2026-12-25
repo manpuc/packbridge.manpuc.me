@@ -619,3 +619,48 @@ it('uses pack 75 for separate horse trim, prioritizes the active TGA and rejects
     expect(invalid.report.details.some(d => d.warning)).toBe(true);
   }
 });
+
+for (const forward of [true, false]) {
+  it.each([
+    ['1.13.0', '1.20.0'], ['1.14.0', '1.20.0'], ['1.16.0', '1.20.50'], ['1.19.0', '1.20.80'], ['1.20.5', '1.21.0'],
+    ['1.21.11', '1.26.60'], ['26.3.0', '1.26.50'],
+  ])('resolves old body names and equipment paths at %s / %s, JE source=' + forward, async (java, bedrock) => {
+    const input: Files = {}, expected: Files = {};
+    const format = JAVA_VERSIONS.find(v => v.id === java)!.packFormat;
+    const folders = format >= 84;
+    const pair = (j: string, b: string, w = 64, h = 64, light = false) => {
+      const a = je + j + '.png', k = be + b + (light ? '.tga' : '.png');
+      const id = 40 + Object.keys(input).length;
+      input[forward ? a : k] = sheet(w, h, id, light && !forward ? 90 : 255, light && !forward);
+      expected[forward ? k : a] = sheet(w, h, id, light && forward ? 90 : 255);
+    };
+    for (const [id, h] of [['dolphin', 64], ['silverfish', 32], ['endermite', 32], ['witch', 128]] as const) {
+      pair(folders ? id + '/' + id : id, id, 64, h);
+    }
+    pair(folders ? 'guardian/guardian_elder' : 'guardian_elder', 'guardian_elder');
+    pair(folders ? 'blaze/blaze' : 'blaze', 'blaze', 64, 32, true);
+    pair(folders ? 'llama/llama_gray' : 'llama/gray', 'llama/llama_gray', 128, 64);
+    pair(format >= 7 ? 'squid/squid' : 'squid', 'squid', 64, 32);
+    pair(format >= 42 ? 'equipment/horse_body/iron' : 'horse/armor/horse_armor_iron', 'horse2/armor/horse_armor_iron');
+    if (format >= 5) {
+      pair('strider/strider_cold', 'strider/strider_suffocated', 64, 128);
+      pair('piglin/zombified_piglin', 'piglin/zombie_piglin');
+    }
+    if (format >= 9) pair(folders ? 'frog/frog_warm' : 'frog/warm_frog', 'frog/warm_frog', 48, 48);
+    if (format >= 22) pair(folders ? 'bat/bat' : 'bat', 'bat_v2', 32, 32);
+    if (format >= 32) pair(folders ? 'armadillo/armadillo' : 'armadillo', 'armadillo');
+    if (format >= 69) pair(folders ? 'copper_golem/copper_golem_eyes_exposed' : 'copper_golem/exposed_copper_golem_eyes', 'copper_golem/copper_golem_eyes_exposed');
+    const primary = folders ? 'turtle/turtle' : 'turtle/big_sea_turtle';
+    const j = je + primary, b = be + 'sea_turtle';
+    const src = forward ? j : b, dst = forward ? b : j;
+    input[src + '.png'] = sheet(384, 192, 41);
+    input[src + (forward ? '_n.png' : '_normal.png')] = sheet(384, 192, 113);
+    const { out } = await convert(forward, input, { java, bedrock });
+    for (const [p, bytes] of Object.entries(expected)) same(out, p, bytes);
+    for (const suffix of ['.png', forward ? '_normal.png' : '_n.png']) {
+      const image = decodeImageToRgbaSync(out[dst + suffix])!;
+      expect(image.width).toBe(384);
+      expect(image.rgba[4 * 17 + 1]).toBe(forward ? 20 : 14);
+    }
+  });
+}

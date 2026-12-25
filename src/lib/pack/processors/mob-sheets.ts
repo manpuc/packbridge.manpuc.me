@@ -27,6 +27,56 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
 ) => void) {
   const format = java.packFormat;
   const hasRenderers = bedrock !== '1.20.0' && bedrock !== '1.20.50';
+  const since116 = format >= 6 || java.id === '1.16.0';
+  const current = java.id === '26.4.0' && (bedrock === '1.26.60' || bedrock === '1.26.70');
+  // Single-sheet renderers. The Java folder migration did not change
+  // the active Bedrock texture ID. Watch 1.16.0, which still uses format 5.
+  for (const [name, height] of [['endermite', 32], ['silverfish', 32], ['witch', 128], ['guardian', 64]] as const) {
+    add(name, folders ? name + '/' + name : name, name, 64, height);
+  }
+  add('guardian', folders ? 'guardian/guardian_elder' : 'guardian_elder', 'guardian_elder', 64, 64);
+  add('dolphin', folders ? 'dolphin/dolphin' : format >= 4 ? 'dolphin' : undefined, 'dolphin', 64, 64);
+  add('armadillo', folders ? 'armadillo/armadillo' : format >= 32 ? 'armadillo' : undefined,
+    hasRenderers ? 'armadillo' : undefined, 64, 64);
+  add('squid', format >= 7 ? 'squid/squid' : 'squid', 'squid', 64, 32);
+  add('strider', since116 ? 'strider/strider_cold' : undefined, 'strider/strider_suffocated', 64, 128);
+  for (const variant of ['cold', 'temperate', 'warm']) {
+    const frog = 'frog/' + variant + '_frog';
+    add('frog', folders ? 'frog/frog_' + variant : format >= 9 ? frog : undefined, frog, 48, 48);
+  }
+  for (const state of ['exposed', 'weathered', 'oxidized']) {
+    for (const layer of ['copper_golem', 'copper_golem_eyes']) {
+      const target = 'copper_golem/' + layer + '_' + state;
+      add('copper_golem', folders ? target : format >= 69 ? 'copper_golem/' + state + '_' + layer : undefined,
+        babies ? target : undefined, 64, 64);
+    }
+  }
+  for (const color of ['white', 'brown', 'gray', 'creamy']) {
+    const name = 'llama/llama_' + color;
+    add('llama', format < 3 ? undefined : folders || format < 4 ? name : 'llama/' + color, name, 128, 64);
+  }
+  // Preserve the existing explicit-mapping checks on the reference pair.
+  if (!current) {
+    add('blaze', folders ? 'blaze/blaze' : 'blaze', 'blaze', 64, 32, 'glow');
+    add('turtle', folders ? 'turtle/turtle' : format >= 4 ? 'turtle/big_sea_turtle' : undefined, 'sea_turtle', 128, 64);
+    add('turtle', folders ? 'turtle/turtle_baby' : undefined, babies ? 'turtle/sea_turtle_baby' : undefined, 16, 16);
+    add('piglin', since116 ? 'piglin/zombified_piglin' : 'zombie_pigman', 'piglin/zombie_piglin', 64, 64,
+      undefined, 'pig/pigzombie', since116 ? undefined : 'Legacy zombie pigmen and zombified piglins have different head and limb UVs');
+    add('piglin', folders ? 'piglin/zombified_piglin_baby' : undefined,
+      babies ? 'piglin/zombie_piglin_baby' : undefined, 64, 64);
+    if (bedrock !== '1.20.50') {
+      const side = hasRenderers ? 32 : 64;
+      add('bat', folders ? 'bat/bat' : 'bat', hasRenderers ? 'bat_v2' : 'bat', side, side,
+        undefined, hasRenderers ? 'bat' : undefined,
+        (format >= 22) === hasRenderers ? undefined : 'The selected bat models use different geometry');
+    }
+    for (const [metal, first] of [['iron', 4], ['gold', 4], ['diamond', 4], ['copper', 69], ['netherite', 75]] as const) {
+      const file = 'armor/horse_armor_' + metal;
+      add('horse', first !== 4 && format < first ? undefined : format >= 42 ? 'equipment/horse_body/' + metal : 'horse/' + file,
+        first === 4 || babies ? 'horse2/' + file : undefined, 64, 64, undefined, 'horse/' + file,
+        format >= 4 ? undefined : 'This horse armor uses an older model and UV layout');
+    }
+  }
   if (hasRenderers) {
     const snow = folders ? 'snow_golem/snow_golem' : format >= 4 ? 'snow_golem' : 'snowman';
     add('snow_golem', snow, 'snow_golem', 64, 64);
@@ -96,7 +146,6 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   if (format >= 32 && !bedrock.startsWith('1.20.')) {
     add('bogged', 'skeleton/bogged_overlay', 'skeleton/bogged_clothes', 64, 32);
   }
-  if (format >= 6) add('strider', 'strider/strider_cold', 'strider/strider_suffocated', 64, 128);
   add('happy_ghast', format >= 63 ? 'ghast/happy_ghast_baby' : undefined,
     babies ? 'happy_ghast/ghastling' : undefined, 64, 64);
 
