@@ -10,7 +10,7 @@ const vite = await createViteServer({
 });
 const { convertBuffer } = await vite.ssrLoadModule('/src/lib/pack/convert-core.ts');
 const { JAVA_VERSIONS, BEDROCK_VERSIONS } = await vite.ssrLoadModule('/src/lib/pack/versions.ts');
-const { encodeRgbaToPngSync, encodeRgbaToTgaSync, decodeTgaToRgba, getPngDimensions } =
+const { encodeRgbaToPngSync, encodeRgbaToTgaSync, decodeTgaToRgba, decodePngToRgbaSync, getPngDimensions } =
   await vite.ssrLoadModule('/src/lib/pack/processors/image.ts');
 const prefixes = ['assets/minecraft/textures/entity/', 'textures/entity/'];
 const samples = ['1.20.0', '1.20.50', '1.20.80', '1.21.0', '1.21.50', '1.26.50', '1.26.60', '1.26.70'];
@@ -34,6 +34,19 @@ function slot(cell, id, ids, prefix) {
   }
 }
 
+// A path alone cannot distinguish the mount from the tack on the same sheet.
+// Use an independent, visible control point for each shared layer.
+function control(path) {
+  if (/\/cat\/(?:cat_collar|[^/]+_tame)(_baby)?\.(?:png|tga)$/.test(path)) {
+    return path.includes('_baby.') ? [7, 13, 92] : [26, 3, 92];
+  }
+  if (/\/(?:equipment\/strider_saddle\/saddle|strider\/strider_saddle|strider\/strider(?:_suffocated)?_saddled)\.png$/.test(path)) return [21, 6, 93];
+  if (/\/equipment\/(?:horse|donkey|mule|skeleton_horse|zombie_horse|camel|camel_husk)_saddle\/saddle\.png$/.test(path) ||
+      /^textures\/entity\/(?:horse2\/(?:donkey|mule|horse_(?:black|brown|chestnut|creamy|darkbrown|gray|white|skeleton|zombie))|camel\/camel|camel_husk\/camel_husk)\.png$/.test(path)) {
+    return path.includes('camel') ? [98, 59, 91] : [40, 12, 91];
+  }
+}
+
 function image({ path, width, height }, index, id) {
   const rgba = new Uint8Array(width * height * 4);
   // Compatible companion inputs. Shared fox faces must agree, and the
@@ -46,6 +59,8 @@ function image({ path, width, height }, index, id) {
   const overlay = /_(?:eyes|collar|collar_baby|overlay)\.png$/.test(path);
   const legacyWolf = id === '1.20.0' || id === '1.20.50';
   const shared = /\/wolf\/wolf(?:_\w+)?_tame(?:_baby)?\.tga$/.test(path);
+  const point = control(path);
+  const plain = /^textures\/entity\/(?:cat|strider)\//.test(path);
   for (let p = 0; p < rgba.length; p += 4) {
     const x = (p / 4) % width, y = Math.floor(p / 4 / width);
     const marked = x === 5 && y === 6;
@@ -67,6 +82,15 @@ function image({ path, width, height }, index, id) {
     if (path.endsWith('/phantom.tga') && marked) a = 18;
     if (/\/(?:enderman|spider|cave_spider)\.tga$/.test(path) && marked) a = 3;
     if (shared && !marked) a = legacyWolf ? 0 : path.endsWith('/wolf_tame.tga') ? 4 : 1;
+    if (plain || point) rgba[p] = 27;
+    if (point) {
+      const [u, v, tag] = point;
+      if (x === u && y === v) {
+        rgba[p] = tag;
+        a = 255;
+      } else if (path.startsWith(prefixes[0])) a = 0;
+      else if (tag === 92) a = width === 32 ? 1 : 4;
+    }
     rgba[p + 3] = a;
   }
   return (path.endsWith('.tga') ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, height, rgba);
@@ -112,7 +136,16 @@ async function check(java, bedrock, from, source, target) {
       return skipped.has(asset.path) ? 'S' : 'X';
     }
     const size = path.endsWith('.tga') ? decodeTgaToRgba(files[path]) : getPngDimensions(files[path]);
-    if (size?.width === width && size.height === height) return '=';
+    if (size?.width === width && size.height === height) {
+      const point = control((from ? expected : asset).path);
+      if (point) {
+        const [u, v, tag] = point;
+        const pixels = (path.endsWith('.tga') ? size : decodePngToRgbaSync(files[path]))?.rgba;
+        const p = (v * width + u) * 4;
+        if (!pixels || pixels[p] !== tag || pixels[p + 1] !== u || pixels[p + 2] !== v || pixels[p + 3] !== 255) return 'M';
+      }
+      return '=';
+    }
     if (rows[index][0] === 'ghast' && samples.includes(bedrock.id) &&
         size?.width === asset.width && size.height === asset.height &&
         size.width % 64 === 0 && size.width === 2 * size.height) return 'R';
