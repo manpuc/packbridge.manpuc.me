@@ -1,4 +1,4 @@
 interface:
   display_name: "PackBridge model conversion"
-  short_description: "Audit and fix Java and Bedrock mob textures, UVs and materials"
-  default_prompt: "Use $packbridge-model-conversion to trace the reported mob across both editions, reproduce it, and verify the smallest supported fix."
+  short_description: "Audit and fix Java and Bedrock mob textures, UVs and armor icons"
+  default_prompt: "Use $packbridge-model-conversion to trace the reported mob or item across both editions, reproduce it, and verify the smallest supported fix."
