@@ -19,7 +19,7 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'tack' | 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
+export type Material = 'tame-cat' | 'worn-strider' | 'tack' | 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
 
 export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
@@ -77,7 +77,8 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     add('hoglin', undefined, 'hoglin/hoglin', 128, 64);
     add('zoglin', undefined, 'zoglin/zoglin', 128, 64);
     add('piglin', undefined, 'piglin/piglin', 64, 64);
-    add('strider', undefined, 'strider/strider', 64, 128);
+    add('strider', undefined, 'strider/strider_saddled', 64, 128);
+    add('strider', undefined, 'strider/strider_suffocated_saddled', 64, 128);
   }
   if (format < 6) add('piglin_brute', undefined, 'piglin/piglin_brute', 64, 64);
   if (format < 7) add('goat', undefined, 'goat/goat', 64, 64);
@@ -227,7 +228,8 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   add('armadillo', folders ? 'armadillo/armadillo' : format >= 32 ? 'armadillo' : undefined,
     hasRenderers ? 'armadillo' : undefined, 64, 64);
   add('squid', format >= 7 ? 'squid/squid' : 'squid', 'squid', 64, 32);
-  add('strider', since116 ? 'strider/strider_cold' : undefined, 'strider/strider_suffocated', 64, 128);
+  add('strider', since116 ? 'strider/strider' : undefined, 'strider/strider', 64, 128, since116 ? 'worn-strider' : undefined);
+  add('strider', since116 ? 'strider/strider_cold' : undefined, 'strider/strider_suffocated', 64, 128, since116 ? 'worn-strider' : undefined);
   for (const variant of ['cold', 'temperate', 'warm']) {
     const frog = 'frog/' + variant + '_frog';
     add('frog', folders ? 'frog/frog_' + variant : format >= 9 ? frog : undefined, frog, 48, 48);
@@ -356,9 +358,17 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     tabby: 'tabby', white: 'white',
   };
   for (const [color, name] of Object.entries(cats)) {
-    if (!since114 && !['black', 'red', 'siamese'].includes(color)) add('cat', undefined, 'cat/' + name, 64, 32);
-    add('cat', folders ? 'cat/cat_' + color + '_baby' : undefined, babies ? 'cat/' + name + '_baby' : undefined, 32, 32);
+    const adult = 'cat/' + (color === 'siamese' ? 'siamesecat' : name);
+    if (since114) add('cat', 'cat/' + (folders ? 'cat_' : '') + color, adult, 64, 32, 'tame-cat');
+    else {
+      if (!['black', 'red', 'siamese'].includes(color)) add('cat', undefined, adult, 64, 32);
+      add('cat', undefined, adult + '_tame', 64, 32);
+    }
+    add('cat', folders ? 'cat/cat_' + color + '_baby' : undefined, babies ? 'cat/' + name + '_baby' : undefined,
+      32, 32, folders && babies ? 'tame-cat' : undefined);
+    if (babies && !folders) add('cat', undefined, 'cat/' + name + '_tame_baby', 32, 32);
   }
+  if (folders && !babies) add('cat', 'cat/cat_collar_baby', undefined, 32, 32);
   for (const state of ['aggressive', 'brown', 'lazy', 'playful', 'weak', 'worried']) {
     add('panda', since114 ? 'panda/' + (folders ? 'panda_' + state : state + '_panda') : undefined,
       'panda/panda_' + (state === 'weak' ? 'sneezy' : state), 64, 64);
@@ -469,9 +479,62 @@ export function copyDragonUnderside({ width, rgba }: DecodedRgbaImage) {
   }
 }
 
+// These controllers select a second whole skin. The ordinary skin must
+// survive even if its optional state cannot be represented on the other end.
+function convertExtraSkin(
+  image: DecodedRgbaImage, peer: DecodedRgbaImage | null | undefined, target: string,
+  alternate: string, companion: string, toBedrock: boolean, cat: boolean,
+): TextureConversion {
+  const { width, height, rgba } = image;
+  const ordinary = toBedrock ? [{ path: target, bytes: encodeRgbaToPngSync(width, height, rgba) }] : [];
+  const reject = (warning: string) => ({ files: ordinary, warning });
+  if (!peer || peer.width !== width || peer.height !== height) {
+    return reject('A matching base and secondary skin at the same resolution are required');
+  }
+  const base = toBedrock ? rgba : peer.rgba;
+  const extra = toBedrock ? peer.rgba : rgba;
+  const out = toBedrock ? base.slice() : new Uint8Array(base.length);
+  const scale = width / 64;
+  const fur = alternate.endsWith('_baby.tga') ? 1 : 4;
+  let marked = false, unmarked = false, changed = false;
+  for (let p = 0; p < out.length; p += 4) {
+    const a = extra[p + 3], b = base[p + 3];
+    const different = extra[p] !== base[p] || extra[p + 1] !== base[p + 1] || extra[p + 2] !== base[p + 2];
+    if (cat) {
+      if (toBedrock && b && b !== 255) return reject('Partial cat opacity cannot encode the collar material');
+      if (!a || (!toBedrock && a === fur)) {
+        if (toBedrock && b) out[p + 3] = fur;
+        if (!toBedrock && (!!a !== !!b || (a && different))) changed = true;
+        if (toBedrock ? b : a) unmarked = true;
+        continue;
+      }
+      if (a !== 255) return reject('Unrecognized cat fur or collar opacity');
+    } else {
+      if (toBedrock ? !a : a === b && (!a || !different)) continue;
+      // The 16×14×16 body is the only box covered by the Java saddle.
+      const x = p / 4 % width, y = Math.floor(p / 4 / width);
+      if (a !== 255 || b !== 255 || y >= 30 * scale || (y < 16 * scale && (x < 16 * scale || x >= 48 * scale))) {
+        return reject('Strider saddle needs opaque artwork on the body faces');
+      }
+    }
+    out.set(extra.subarray(p, p + 4), p);
+    marked = true;
+  }
+  if (!marked || (cat && !unmarked)) return reject('No distinct secondary skin mask could be identified');
+  if (toBedrock) {
+    const encoded = (cat ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, height, out);
+    return { files: [{ path: alternate, bytes: encoded }, ...ordinary], merged: [companion] };
+  }
+  return {
+    files: [{ path: companion, bytes: encodeRgbaToPngSync(width, height, out) }],
+    warning: changed ? 'Only the collar is shared in Java. Differences in tamed fur were not copied'
+      : cat ? undefined : 'Only visible saddle differences from the ordinary strider can be recovered',
+  };
+}
+
 export function convertMobLayer(
   bytes: Uint8Array, ref: {
-    target: string; width: number; height: number; material?: Material; copyWing?: boolean; legacyTrim?: boolean; legacyCollar?: boolean;
+    target: string; width: number; height: number; material?: Material; alternate?: string; copyWing?: boolean; legacyTrim?: boolean; legacyCollar?: boolean;
   }, companion: string, toBedrock: boolean, peer?: Uint8Array,
 ): TextureConversion {
   const { target, material } = ref;
@@ -482,6 +545,7 @@ export function convertMobLayer(
   }
   const { width, height, rgba } = image;
   const overlay = peer && decodeImageToRgbaSync(peer);
+  if (ref.alternate) return convertExtraSkin(image, overlay, target, ref.alternate, companion, toBedrock, material === 'tame-cat');
   if (material === 'tack') return convertMountLayers(image, target, companion, toBedrock, overlay);
   if (peer && (!overlay || overlay.width !== width || overlay.height !== height)) {
     return { files: [], warning: 'The material mask must match the body resolution' };

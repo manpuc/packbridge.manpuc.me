@@ -49,6 +49,7 @@ interface VanillaReference {
   swapSaddle?: boolean;
   changeHeight?: boolean;
   baseSkin?: Uint8Array;
+  alternate?: string;
   legacyCollar?: boolean;
   legacyTrim?: boolean;
   shared?: boolean;
@@ -102,11 +103,15 @@ export function createVanillaReferences(
     : 'textures/entity/pig/pig.png') : undefined;
   const legacyWolf = versions?.bedrock === '1.20.0' || versions?.bedrock === '1.20.50';
   const wolfPath = 'textures/entity/wolf/wolf.png';
+  const stateBases = new Map<string, Uint8Array>();
   let wolfBody: Uint8Array | undefined;
   let pigBody: Uint8Array | undefined;
   for (const [path, bytes] of entries) {
     if (/^(?:assets\/minecraft\/)?textures\/entity\/.+\.(?:png|tga)$/i.test(path)) {
       const png = path.toLowerCase().replace(/\.tga$/, '.png');
+      if (!toBedrock && /^textures\/entity\/(?:cat|strider)\//.test(png) && (!stateBases.has(png) || /\.tga$/i.test(path))) {
+        stateBases.set(png, bytes);
+      }
       if (png === pigBodyPath && (toBedrock ? /\.png$/i.test(path) : !pigBody || /\.tga$/i.test(path))) pigBody = bytes;
       if (legacyWolf && !toBedrock && png === wolfPath && (!wolfBody || /\.tga$/i.test(path))) wolfBody = bytes;
       present.add(png);
@@ -118,7 +123,7 @@ export function createVanillaReferences(
         overridden.add('horse_leather');
       }
       if (item === 'saddle') {
-        for (const type of ['nautilus', 'pig', 'camel', 'camel_husk', 'horse', 'mule', 'donkey', 'skeleton_horse', 'zombie_horse']) {
+        for (const type of ['nautilus', 'pig', 'strider', 'camel', 'camel_husk', 'horse', 'mule', 'donkey', 'skeleton_horse', 'zombie_horse']) {
           if (!usesStandardLayer(bytes, type + '_saddle', 'saddle')) overridden.add(type);
         }
       }
@@ -235,10 +240,15 @@ export function createVanillaReferences(
     const destination = toBedrock ? b : j;
     const direction = toBedrock ? 'java-to-bedrock' : 'bedrock-to-java';
     const spider = model === 'spider' || model === 'cave_spider';
+    const alternate = material === 'tame-cat' ? b?.replace(/(_baby)?\.png$/, '_tame$1.tga')
+      : material === 'worn-strider' ? b?.replace(/\.png$/, '_saddled.png') : undefined;
+    const state = alternate?.replace(/\.tga$/, '.png');
     const tack = material === 'tack';
     const combinedPig = material === 'saddled-pig';
     const legacyCollar = material === 'collar' && legacyWolf;
     const companion = tack ? java + 'entity/equipment/' + model + '_saddle/saddle.png'
+      : material === 'tame-cat' ? java + 'entity/cat/cat_collar' + (width === 32 ? '_baby' : '') + '.png'
+      : material === 'worn-strider' ? java + 'entity/' + (versions.java.packFormat >= 55 ? 'equipment/strider_saddle/saddle.png' : 'strider/strider_saddle.png')
       : combinedPig ? pigBodyPath
       : material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
       : material === 'baby-drowned' ? java + 'entity/zombie/drowned_outer_layer_baby.png'
@@ -247,8 +257,13 @@ export function createVanillaReferences(
       : spider ? java + 'entity/' + (versions.folders ? 'spider/' : '') + 'spider_eyes.png'
       : material === 'phantom' || material === 'eyes' || material === 'dragon' ? j?.replace('.png', '_eyes.png')
       : undefined;
+    // A standalone adult coat already uses the normal Java alias rules,
+    // including packs with non-vanilla dimensions. Only compose a pair.
+    if (material === 'tame-cat' && width === 64 && state && companion &&
+        !present.has(toBedrock ? companion : state)) return;
     const legacyTrim = material === 'horse-leather' && versions.java.packFormat < 75;
     const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
+      (!!state && bindings.textures.has(state.slice(0, -4))) ||
       (tack && !model.startsWith('camel') && overridden.has('mount')) ||
       (legacyCollar && !toBedrock && bindings.textures.has(wolfPath.slice(0, -4))) ||
       (model === 'horse' && !!be && overridden.has(be.split('horse_armor_').pop()!)) ||
@@ -260,23 +275,28 @@ export function createVanillaReferences(
       return;
     }
 
-    const target = destination && toBedrock && material && !combinedPig && !tack ? destination.replace('.png', '.tga') : destination;
+    const target = destination && toBedrock && material && !combinedPig && !tack && !alternate ? destination.replace('.png', '.tga') : destination;
     const pig = model === 'pig' && (be === 'pig/pig' || be === 'pig/pig_v3' || be === 'saddle_v2' || combinedPig);
     const javaHeight = pig ? (versions.java.packFormat >= 55 ? 64 : 32)
       : material === 'magma' ? (versions.java.packFormat >= 46 ? 64 : 32) : height;
     const ref: VanillaReference = {
       model, width, height: toBedrock ? javaHeight : height, material, custom,
-      target: target ?? source, companion, legacyCollar,
+      target: target ?? source, companion, legacyCollar, alternate,
       baseSkin: combinedPig ? pigBody : legacyCollar && !toBedrock ? wolfBody : undefined,
       changeHeight: javaHeight !== height && !combinedPig,
       shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
       swapSaddle: be === 'saddle_v2',
       legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
-      shared: spider || material === 'collar' || tack,
+      shared: spider || material === 'collar' || tack || !!alternate,
       preferTga: !toBedrock && (!!material || pig) && tga.has(source),
       blocked: blocked ?? (!target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
     };
-    references.set(source, ref);
+    if (state && !toBedrock && companion) {
+      // Keep the ordinary image independent. Only the secondary skin
+      // contributes to a shared Java collar or strider saddle.
+      references.set(state, { ...ref, target: companion, preferTga: tga.has(state), baseSkin: stateBases.get(source) });
+      references.set(source, { ...ref, companion: undefined, alternate: undefined, material: undefined });
+    } else references.set(source, ref);
     if (companion && toBedrock && !combinedPig) {
       references.set(companion, { ...ref, blocked: model + ' layer requires its matching body and cannot use separate PBR maps' });
     }
@@ -296,6 +316,9 @@ export function createVanillaReferences(
         !overridden.has('sheep') && !bindings.textures.has(source.slice(0, -4))) {
       return { target: source, width: 64, height: 32, shift: 0, custom: false,
         blocked: 'Sheep PBR requires the same skin and wool composition as the color atlas' } as VanillaReference;
+    }
+    if (pbr && !toBedrock && ref?.alternate && !ref.blocked) {
+      return { ...ref, blocked: 'A separate PBR map for a baked secondary skin cannot be recovered' };
     }
     if (pbr && !ref?.blocked && (ref?.material === 'baby-drowned' || ref?.material === 'horse-leather' || ref?.material === 'saddled-pig')) {
       return { ...ref, blocked: 'PBR maps cannot be reconstructed from the combined model layers' };

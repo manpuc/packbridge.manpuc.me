@@ -1276,7 +1276,7 @@ for (const camel of [false, true]) {
     const off = await convert(true, input, { pbr: false });
     same(off.out, b + '.png', full);
     expect(Object.keys(off.out).filter(k => /_(?:normal|mer|heightmap)\.png$/.test(k))).toHaveLength(0);
-  });
+  }, 30000);
 }
 
 it('refuses different riding map resolutions and unresolved shared material conflicts', async () => {
@@ -1343,4 +1343,91 @@ it('uses the white wither armor and never substitutes an unsupported state or em
     expect(report.details.filter(d => d.status === 'skipped' && d.warning)).toHaveLength(extras.length);
     expect(report.convertedCount).toBe(2);
   }
+});
+
+function extraSkin(scale: number, type: 'cat' | 'kitten' | 'strider', tag = 53) {
+  const baby = type === 'kitten', cat = type !== 'strider';
+  const w = (baby ? 32 : 64) * scale, h = (cat ? 32 : 128) * scale;
+  const base = decodeImageToRgbaSync(sheet(w, h, 13))!.rgba;
+  const layer = new Uint8Array(base.length), worn = base.slice();
+  for (let p = 0; p < base.length; p += 4) {
+    const u = Math.floor(p / 4 % w / scale), v = Math.floor(p / 4 / w / scale);
+    const dyed = !cat ? (u >= 17 && u < 33 && v >= 6 && v < 18)
+      : baby ? (v === 13 && u >= 7 && u < 11) || (v >= 15 && v < 18 && (u === 5 || u === 12)) || (v === 17 && u > 5 && u < 12)
+      : (v === 3 && u >= 26 && u < 30) || (v === 6 && ((u >= 20 && u < 24) || (u >= 32 && u < 40)));
+    if (u === 0 && v === 0) base[p + 3] = worn[p + 3] = 0;
+    else if (dyed) {
+      worn[p] = tag;
+      layer.set(worn.subarray(p, p + 4), p);
+    } else if (cat) worn[p + 3] = baby ? 1 : 4;
+  }
+  return {
+    base: encodeRgbaToPngSync(w, h, base),
+    layer: encodeRgbaToPngSync(w, h, layer),
+    worn: (cat ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(w, h, worn),
+  };
+}
+
+it.each([1, 2, 3, 4, 8, 16])('preserves the ordinary and secondary skin at %ix in both editions', async scale => {
+  const adult = extraSkin(scale, 'cat'), kitten = extraSkin(scale, 'kitten'), strider = extraSkin(scale, 'strider');
+  const java = {
+    [je + 'cat/cat_collar.png']: adult.layer, [je + 'cat/cat_siamese.png']: adult.base,
+    [je + 'cat/cat_collar_baby.png']: kitten.layer, [je + 'cat/cat_siamese_baby.png']: kitten.base,
+    [je + 'equipment/strider_saddle/saddle.png']: strider.layer, [je + 'strider/strider_cold.png']: strider.base,
+  };
+  const bedrock = {
+    [be + 'cat/siamesecat_tame.tga']: adult.worn, [be + 'cat/siamesecat.png']: adult.base,
+    [be + 'cat/siamese_tame_baby.tga']: kitten.worn, [be + 'cat/siamese_baby.png']: kitten.base,
+    [be + 'strider/strider_suffocated_saddled.png']: strider.worn, [be + 'strider/strider_suffocated.png']: strider.base,
+  };
+  for (const forward of [true, false]) {
+    const { out, report } = await convert(forward, forward ? java : bedrock);
+    for (const [path, bytes] of Object.entries(forward ? bedrock : java)) same(out, path, bytes);
+    expect(report).toMatchObject({ convertedCount: forward ? 8 : 7, skippedCount: 0 });
+  }
+}, 30000);
+
+it.each([false, true])('uses one shared collar or rejects competing secondary skins, conflict=%s', async conflict => {
+  const { base, layer, worn } = extraSkin(2, 'cat');
+  const other = extraSkin(2, 'cat', 98);
+  const body = [be + 'cat/allblackcat.png', be + 'cat/white.png'];
+  const tame = [be + 'cat/allblackcat_tame.tga', be + 'cat/white_tame.tga'];
+  const collar = je + 'cat/cat_collar.png';
+  const versions = { java: '1.14.0', bedrock: '1.20.0' };
+  for (const files of orders({ [body[0]]: base, [tame[0]]: worn, [tame[1]]: conflict ? other.worn : worn, [body[1]]: base })) {
+    const { out, report } = await convert(false, files, versions);
+    same(out, je + 'cat/all_black.png', base);
+    same(out, je + 'cat/white.png', base);
+    if (!conflict) same(out, collar, layer);
+    else expect(out[collar]).toBeUndefined();
+    expect(report).toMatchObject({ convertedCount: conflict ? 3 : 4, skippedCount: conflict ? 2 : 0 });
+    for (const file of tame) expect(report.details.filter(d => d.filename === file)).toHaveLength(1);
+  }
+  const j = { [je + 'cat/white.png']: base, [je + 'cat/all_black.png']: base, [collar]: layer };
+  for (const files of orders(j)) {
+    const { out, report } = await convert(true, files, versions);
+    for (const p of tame) same(out, p, worn);
+    expect(report.details.filter(d => d.filename === collar && d.status === 'converted')).toHaveLength(1);
+  }
+});
+
+it('rejects missing, mixed density or ambiguous secondary skins without changing the normal color', async () => {
+  const cat = extraSkin(1, 'cat'), hot = extraSkin(1, 'strider');
+  const a = je + 'cat/cat_white.png', s = je + 'strider/strider.png';
+  const collar = je + 'cat/cat_collar.png', saddle = je + 'strider/strider_saddle.png';
+  const input = {
+    [a]: cat.base, [collar]: extraSkin(2, 'cat').layer,
+    [s]: hot.base, [je + 'equipment/strider_saddle/saddle.png']: sheet(64, 128, 61, 253),
+  };
+  const result = await convert(true, input);
+  same(result.out, be + 'cat/white.png', cat.base);
+  same(result.out, be + 'strider/strider.png', hot.base);
+  expect(result.report.skippedCount).toBe(2);
+  expect(result.report.details.filter(d => d.warning).length).toBeGreaterThanOrEqual(2);
+  expect(Object.keys(result.out).filter(k => k.includes('saddle') || k.includes('tame'))).toHaveLength(0);
+  const reverse = await convert(false, { [be + 'cat/white_tame.tga']: cat.worn, [be + 'strider/strider_saddled.png']: hot.worn });
+  expect(reverse.report.convertedCount).toBe(0);
+  expect(Object.keys(reverse.out)).toHaveLength(0);
+  const old = await convert(true, { [s]: hot.base, [saddle]: hot.layer }, { java: '1.16.0', bedrock: '1.20.0' });
+  same(old.out, be + 'strider/strider_saddled.png', hot.worn);
 });

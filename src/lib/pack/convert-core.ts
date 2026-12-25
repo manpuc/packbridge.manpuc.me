@@ -578,6 +578,23 @@ export async function convertBuffer(
   const saddledBodies = new Set<string>();
   const sharedInputs = new Map<string, Uint8Array>();
   const sharedOutputs = new Map<string, { source: string; bytes?: Uint8Array; conflict: boolean; owners: ConversionResult[] }>();
+  const rememberSharedMask = (shared: string, bytes: Uint8Array | undefined, owner: ConversionResult, tack = false) => {
+    const existing = sharedOutputs.get(shared);
+    if (!existing) {
+      sharedOutputs.set(shared, { source: owner.filename, bytes, conflict: false, owners: [owner] });
+      return;
+    }
+    const first = existing.bytes;
+    if (first && bytes) {
+      const identical = bytes.length === first.length && bytes.every((v, i) => v === first[i]);
+      existing.conflict ||= !identical && (!tack || !sameVisibleSaddle(first, bytes));
+      if (!existing.conflict && owner.filename < existing.source) {
+        existing.source = owner.filename;
+        existing.bytes = bytes;
+      }
+    } else if (first || bytes) existing.conflict = true;
+    existing.owners.push(owner);
+  };
   const leatherOverlays = toBedrock && (vanillaPair || referencePair)
     ? getJavaLeatherOverlays(path => sourceFiles[packRoot + path]) : undefined;
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
@@ -1274,6 +1291,13 @@ export async function convertBuffer(
             continue;
           }
           const shared = !toBedrock && layered && reference?.shared && reference.companion;
+          if (shared && reference.alternate) {
+            rememberSharedMask(shared, special.files[0].bytes, {
+              filename: path, status: 'converted', outputPath: shared,
+              ...(special.warning ? { warning: true, reason: special.warning } : {}),
+            });
+            continue;
+          }
           const mask = shared && special.files.length === 2 ? special.files.pop() : undefined;
           const tgaReplacesPng = /\.tga$/i.test(path) && special.files.every(({ path: outputPath }) =>
             !targetFiles[outputPath] || /\.png$/i.test(targetFileWinners.get(outputPath) ?? ''));
@@ -1298,22 +1322,7 @@ export async function convertBuffer(
               filename: path, status: 'converted', outputPath,
               ...(special.warning ? { warning: true, reason: special.warning } : {}),
             };
-            if (shared) {
-              const existing = sharedOutputs.get(shared);
-              if (!existing) sharedOutputs.set(shared, { source: path, bytes: mask?.bytes, conflict: false, owners: [detail] });
-              else {
-                const first = existing.bytes;
-                if (first && mask) {
-                  const identical = mask.bytes.length === first.length && mask.bytes.every((v, i) => v === first[i]);
-                  existing.conflict ||= !identical && (reference.material !== 'tack' || !sameVisibleSaddle(first, mask.bytes));
-                  if (!existing.conflict && path < existing.source) {
-                    existing.source = path;
-                    existing.bytes = mask.bytes;
-                  }
-                } else if (first || mask) existing.conflict = true;
-                existing.owners.push(detail);
-              }
-            }
+            if (shared) rememberSharedMask(shared, mask?.bytes, detail, reference.material === 'tack');
             // A Bedrock drowned atlas may also be claimed by a PBR texture set.
             if ((drowned || layered) && !toBedrock) recordTrackedConverted(detail);
             else report.details.push(detail);
@@ -2766,8 +2775,17 @@ export async function convertBuffer(
       : 'No compatible body for this shared material mask', 'UNSUPPORTED_TARGET', true);
   }
   for (const [peer, { source, bytes, conflict, owners }] of sharedOutputs) {
-    if (bytes && !conflict && !targetFiles[peer]) writeSlicedOutputs(source, { [peer]: bytes });
-    else if (conflict || targetFiles[peer]) {
+    const collides = conflict || !!targetFiles[peer];
+    if (bytes && !collides) writeSlicedOutputs(source, { [peer]: bytes });
+    if (owners[0].outputPath === peer) {
+      // The Bedrock alternate is a separate input. Count it once even
+      // when several coats supply the same single Java output.
+      for (const detail of owners) {
+        if (collides) recordTrackedSkip(detail.filename, 'Conflicting shared material masks', 'UNSUPPORTED_TARGET', true);
+        else if (detail.filename !== source) recordTrackedConverted(detail);
+        else Object.assign(targetFileDetails.get(peer)!, detail);
+      }
+    } else if (collides) {
       for (const detail of owners) {
         detail.warning = true;
         detail.reason = 'Conflicting shared material masks. Only the body colors were retained';
