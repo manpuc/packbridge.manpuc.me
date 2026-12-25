@@ -148,6 +148,8 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
       add('wolf', format >= 32 || !variant ? stem : undefined, stem, 64, 32, 'collar');
       add('wolf', folders ? stem + '_baby' : undefined, babies ? stem + '_baby' : undefined, 32, 32, 'collar');
     }
+  } else {
+    add('wolf', 'wolf/wolf_tame', 'wolf/wolf_tame', 64, 32, 'collar');
   }
   // The renderer still uses a 64×32 net when the released image is 128×64.
   add('ghast', 'ghast/ghast', 'ghast/ghast', 64, 32);
@@ -166,26 +168,31 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
 
   // Post Village & Pillage, the biome, occupation and badge are separate layers.
   // Only the adult zombie biome uses hyphens. Both baby controllers use underscores.
-  if (since114) {
-    for (const id of ['villager', 'zombie_villager']) {
-      const zombie = id === 'zombie_villager';
-      const j = id + '/', b = id + '2/';
-      const base = zombie ? 'zombie-villager' : 'villager';
-      add(id, j + id, b + base, 64, 64);
-      add(id, folders ? j + id + '_baby' : undefined, babies ? b + base + '_baby' : undefined, 64, 64);
-      for (const biome of ['desert', 'jungle', 'plains', 'savanna', 'snow', 'swamp', 'taiga']) {
-        add(id, j + 'type/' + biome, b + 'biomes/biome' + (zombie ? '-' + biome + '-zombie' : '_' + biome), 64, 64);
-        add(id, folders ? j + 'baby/' + biome : undefined,
-          babies ? b + 'biomes/biome_' + biome + '_baby' : undefined, 64, 64);
-      }
-      for (const job of ['armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher',
-        'leatherworker', 'librarian', 'mason', 'nitwit', 'shepherd', 'toolsmith', 'weaponsmith']) {
-        add(id, j + 'profession/' + job, b + 'professions/' + (job === 'mason' ? 'stonemason' : job), 64, 64, 'tga');
+  for (const id of ['villager', 'zombie_villager']) {
+    const zombie = id === 'zombie_villager';
+    const j = id + '/', b = id + '2/';
+    const base = zombie ? 'zombie-villager' : 'villager';
+    const skin = zombie && format === 1 ? 'zombie/zombie_villager' : j + id;
+    add(id, skin, b + base, 64, 64, undefined, since114 ? undefined : j + id,
+      since114 ? undefined : 'Pre-1.14 villager skins have clothing baked into a different UV layout');
+    if (!since114 && (!zombie || format > 1)) {
+      for (const job of ['butcher', 'farmer', 'librarian', 'priest', 'smith']) {
+        add(id, j + (zombie ? 'zombie_' : '') + job, undefined, 64, 64);
       }
     }
-    for (const level of ['stone', 'iron', 'gold', 'emerald', 'diamond']) {
-      add('villager', 'villager/profession_level/' + level, 'villager2/levels/level_' + level, 64, 64);
+    add(id, folders ? j + id + '_baby' : undefined, babies ? b + base + '_baby' : undefined, 64, 64);
+    for (const biome of ['desert', 'jungle', 'plains', 'savanna', 'snow', 'swamp', 'taiga']) {
+      add(id, since114 ? j + 'type/' + biome : undefined, b + 'biomes/biome' + (zombie ? '-' + biome + '-zombie' : '_' + biome), 64, 64);
+      add(id, folders ? j + 'baby/' + biome : undefined,
+        babies ? b + 'biomes/biome_' + biome + '_baby' : undefined, 64, 64);
     }
+    for (const job of ['armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher',
+      'leatherworker', 'librarian', 'mason', 'nitwit', 'shepherd', 'toolsmith', 'weaponsmith']) {
+      add(id, since114 ? j + 'profession/' + job : undefined, b + 'professions/' + (job === 'mason' ? 'stonemason' : job), 64, 64, 'tga');
+    }
+  }
+  for (const level of ['stone', 'iron', 'gold', 'emerald', 'diamond']) {
+    add('villager', since114 ? 'villager/profession_level/' + level : undefined, 'villager2/levels/level_' + level, 64, 64);
   }
 
   if (format >= 32 && !bedrock.startsWith('1.20.')) {
@@ -311,7 +318,7 @@ export function copyDragonUnderside({ width, rgba }: DecodedRgbaImage) {
 
 export function convertMobLayer(
   bytes: Uint8Array, ref: {
-    target: string; width: number; height: number; material?: Material; copyWing?: boolean; legacyTrim?: boolean;
+    target: string; width: number; height: number; material?: Material; copyWing?: boolean; legacyTrim?: boolean; legacyCollar?: boolean;
   }, companion: string, toBedrock: boolean, peer?: Uint8Array,
 ): TextureConversion {
   const { target, material } = ref;
@@ -331,10 +338,13 @@ export function convertMobLayer(
   const collar = material === 'collar';
   const dragon = material === 'dragon';
   // The pale adult wolf uses 4 for untinted fur. Other coats use 1.
-  const body = !collar ? 255 : /\/wolf_tame\./.test(target) ? 4 : 1;
+  const body = !collar ? 255 : ref.legacyCollar ? 0 : /\/wolf_tame\./.test(target) ? 4 : 1;
   const marker = collar || dragon ? 255 : material === 'phantom' ? 18 : 3;
   if (toBedrock && collar && !overlay) {
     return { files: [], warning: 'Tamed wolves require their matching collar mask' };
+  }
+  if (!toBedrock && ref.legacyCollar && !overlay) {
+    return { files: [], warning: 'Legacy wolf body opacity requires the matching wolf.png' };
   }
   if (ref.copyWing) copyDragonUnderside(image);
   const layer = toBedrock ? overlay?.rgba : dragon ? undefined : new Uint8Array(rgba.length);
@@ -352,7 +362,14 @@ export function convertMobLayer(
       rgba.set(layer.subarray(p, p + 3), p);
       rgba[p + 3] = marker;
     } else {
-      if (!a || !layer) continue;
+      if (!layer) continue;
+      if (ref.legacyCollar && overlay) {
+        // In the two older Bedrock samples, alpha zero also stores visible
+        // untinted RGB. Only the ordinary skin distinguishes fur from air.
+        const coverage = overlay.rgba[p + 3];
+        if (!coverage && !a) continue;
+        if (coverage !== 255) return { files: [], warning: 'Incompatible legacy wolf opacity and collar masks' };
+      } else if (!a) continue;
       if (a === body) {
         untinted = true;
         rgba[p + 3] = 255;
@@ -371,7 +388,7 @@ export function convertMobLayer(
   const files = [{ path: target, bytes: (toBedrock ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, height, rgba) }];
   if (!toBedrock && layer && marked) files.push({ path: companion, bytes: encodeRgbaToPngSync(width, height, layer) });
   return {
-    files, merged: peer ? [companion] : undefined,
+    files, merged: toBedrock && peer ? [companion] : undefined,
     warning: dragon ? 'The dragon has no separate Bedrock eyes mask. Only the visible colors can be transferred'
       : marked ? 'The mask shares a single Bedrock color with the body. Covered colors cannot be recovered'
       : 'No eye mask supplied. Only the body was converted',

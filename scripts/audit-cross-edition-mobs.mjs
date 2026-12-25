@@ -34,7 +34,7 @@ function slot(cell, id, ids, prefix) {
   }
 }
 
-function image({ path, width, height }, index) {
+function image({ path, width, height }, index, id) {
   const rgba = new Uint8Array(width * height * 4);
   // Compatible companion inputs. Shared fox faces must agree, and the
   // lamb's second half is unused. Vary masks independently of filenames.
@@ -44,6 +44,7 @@ function image({ path, width, height }, index) {
   const worn = path === 'textures/entity/pig/pig_saddle.png';
   const lamb = /\/sheep\/sheep(?:_wool)?_baby\./.test(path);
   const overlay = /_(?:eyes|collar|collar_baby|overlay)\.png$/.test(path);
+  const legacyWolf = id === '1.20.0' || id === '1.20.50';
   const shared = /\/wolf\/wolf(?:_\w+)?_tame(?:_baby)?\.tga$/.test(path);
   for (let p = 0; p < rgba.length; p += 4) {
     const x = (p / 4) % width, y = Math.floor(p / 4 / width);
@@ -65,7 +66,7 @@ function image({ path, width, height }, index) {
     if (/\/(?:blaze|glow_squid(?:_baby)?)\.tga$/.test(path)) a = 90;
     if (path.endsWith('/phantom.tga') && marked) a = 18;
     if (/\/(?:enderman|spider|cave_spider)\.tga$/.test(path) && marked) a = 3;
-    if (shared && !marked) a = path.endsWith('_baby.tga') || !path.endsWith('/wolf_tame.tga') ? 1 : 4;
+    if (shared && !marked) a = legacyWolf ? 0 : path.endsWith('/wolf_tame.tga') ? 4 : 1;
     rgba[p + 3] = a;
   }
   return (path.endsWith('.tga') ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, height, rgba);
@@ -78,7 +79,7 @@ function pack(java, bedrock, from) {
     ? { 'manifest.json': json({ format_version: 2, header: { name: 'Fixture', min_engine_version: bedrock.minEngineVersion } }) }
     : { 'pack.mcmeta': json({ pack: { description: 'Fixture', pack_format: java.packFormat } }) };
   for (const [i, asset] of slots.entries()) {
-    if (asset && !files[asset.path]) files[asset.path] = image(asset, i);
+    if (asset && !files[asset.path]) files[asset.path] = image(asset, i, id);
   }
   return { slots, bytes: zipSync(files, { level: 0 }) };
 }

@@ -983,3 +983,59 @@ it('keeps a compatible color atlas and reports the PBR conflict at shared magma 
     expect(report.details.filter(d => d.filename === name && d.status === 'skipped' && d.warning && d.reason?.includes('shared'))).toHaveLength(1);
   }
 });
+
+for (const bedrock of ['1.20.0', '1.20.50']) {
+  it('recovers untinted legacy wolf RGB under alpha zero using the matching opacity mask at ' + bedrock, async () => {
+    const opts = { java: '1.20.0', bedrock };
+    const base = 'wolf/wolf.png', tame = 'wolf/wolf_tame', trim = je + 'wolf/wolf_collar.png';
+    const skin = sheet(192, 96, 21, x => x < 180 ? 255 : 0);
+    const marker = sheet(192, 96, 39, (x, y) => x >= 85 && x < 90 && y <= 3 ? 255 : 0);
+    const tga = decodeImageToRgbaSync(skin)!;
+    const collar = decodeImageToRgbaSync(marker)!;
+    for (let p = 0; p < tga.rgba.length; p += 4) {
+      tga.rgba[p + 3] = collar.rgba[p + 3];
+      if (collar.rgba[p + 3]) tga.rgba[p] = 39;
+    }
+    const packed = encodeRgbaToTgaSync(192, 96, tga.rgba);
+    for (const order of orders({ [je + base]: skin, [je + tame + '.png']: skin, [trim]: marker })) {
+      const { out } = await convert(true, order, opts);
+      same(out, be + tame + '.tga', packed);
+      same(out, be + base, skin);
+    }
+    for (const order of orders({ [be + tame + '.tga']: packed, [be + base]: skin })) {
+      const { out } = await convert(false, order, opts);
+      const recovered = decodeImageToRgbaSync(out[je + tame + '.png'])!.rgba;
+      const layer = decodeImageToRgbaSync(out[trim])!.rgba;
+      const p = 4 * 87;
+      expect([...recovered.slice(0, 4)]).toEqual([21, 0, 0, 255]);
+      expect(recovered[4 * 187 + 3]).toBe(0);
+      expect([...layer.slice(p, p + 4)]).toEqual([39, 87, 0, 255]);
+      expect(layer[3]).toBe(0);
+    }
+    for (const more of [{}, { [be + base]: sheet(64, 32, 19) }]) {
+      const { out, report } = await convert(false, { [be + tame + '.tga']: packed, ...more }, opts);
+      expect(out[je + tame + '.png'] ?? out[trim]).toBeUndefined();
+      expect(report.details.some(d => d.warning && d.status === 'skipped')).toBe(true);
+    }
+  });
+}
+
+it.each(['1.8.0', '1.9.0', '1.13.0'])('rejects flattened villager skins across the Java village rework at %s', async java => {
+  const j = je + (java === '1.8.0' ? 'zombie' : 'zombie_villager') + '/zombie_villager';
+  const b = be + 'zombie_villager2/zombie-villager';
+  for (const forward of [true, false]) {
+    const stem = forward ? j : b;
+    const input = {
+      [stem + '.png']: sheet(64, 64, 61),
+      [stem + (forward ? '_n.png' : '_normal.png')]: sheet(64, 64, 62),
+      [forward ? je + 'villager/villager.png' : be + 'villager2/villager.png']: sheet(64, 64, 63),
+      [forward ? je + 'villager/smith.png' : be + 'villager2/professions/toolsmith.tga']: sheet(64, 64, 64, 255, !forward),
+      [forward ? je + 'witch.png' : be + 'witch.png']: sheet(64, 128, 65),
+    };
+    const { out, report } = await convert(forward, input, { java });
+    expect(Object.keys(out).filter(p => p.includes('villager'))).toEqual([]);
+    same(out, (forward ? be : je) + 'witch.png', input[(forward ? je : be) + 'witch.png']);
+    expect(report.skippedCount).toBe(4);
+    expect(report.details.some(d => d.warning && d.reason?.includes('villager'))).toBe(true);
+  }
+});

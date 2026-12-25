@@ -48,7 +48,8 @@ interface VanillaReference {
   copyWing?: boolean;
   swapSaddle?: boolean;
   changeHeight?: boolean;
-  pigBody?: Uint8Array;
+  baseSkin?: Uint8Array;
+  legacyCollar?: boolean;
   legacyTrim?: boolean;
   shared?: boolean;
   model?: string;
@@ -99,11 +100,15 @@ export function createVanillaReferences(
   const pigBodyPath = versions && !versions.babies ? (toBedrock
     ? java + 'entity/pig/' + (versions.folders ? 'pig_temperate' : versions.java.packFormat >= 55 ? 'temperate_pig' : 'pig') + '.png'
     : 'textures/entity/pig/pig.png') : undefined;
+  const legacyWolf = versions?.bedrock === '1.20.0' || versions?.bedrock === '1.20.50';
+  const wolfPath = 'textures/entity/wolf/wolf.png';
+  let wolfBody: Uint8Array | undefined;
   let pigBody: Uint8Array | undefined;
   for (const [path, bytes] of entries) {
     if (/^(?:assets\/minecraft\/)?textures\/entity\/.+\.(?:png|tga)$/i.test(path)) {
       const png = path.toLowerCase().replace(/\.tga$/, '.png');
       if (png === pigBodyPath && (toBedrock ? /\.png$/i.test(path) : !pigBody || /\.tga$/i.test(path))) pigBody = bytes;
+      if (legacyWolf && !toBedrock && png === wolfPath && (!wolfBody || /\.tga$/i.test(path))) wolfBody = bytes;
       present.add(png);
       if (/\.tga$/i.test(path)) tga.add(png);
     }
@@ -231,6 +236,7 @@ export function createVanillaReferences(
     const direction = toBedrock ? 'java-to-bedrock' : 'bedrock-to-java';
     const spider = model === 'spider' || model === 'cave_spider';
     const combinedPig = material === 'saddled-pig';
+    const legacyCollar = material === 'collar' && legacyWolf;
     const companion = combinedPig ? pigBodyPath
       : material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
       : material === 'baby-drowned' ? java + 'entity/zombie/drowned_outer_layer_baby.png'
@@ -241,6 +247,7 @@ export function createVanillaReferences(
       : undefined;
     const legacyTrim = material === 'horse-leather' && versions.java.packFormat < 75;
     const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
+      (legacyCollar && !toBedrock && bindings.textures.has(wolfPath.slice(0, -4))) ||
       (model === 'horse' && !!be && overridden.has(be.split('horse_armor_').pop()!)) ||
       (material === 'horse-leather' && overridden.has('horse_leather')) ||
       !!((toBedrock || combinedPig) && companion && bindings.textures.has(companion.slice(0, -4)));
@@ -256,7 +263,8 @@ export function createVanillaReferences(
       : material === 'magma' ? (versions.java.packFormat >= 46 ? 64 : 32) : height;
     const ref: VanillaReference = {
       model, width, height: toBedrock ? javaHeight : height, material, custom,
-      target: target ?? source, companion, pigBody: combinedPig ? pigBody : undefined,
+      target: target ?? source, companion, legacyCollar,
+      baseSkin: combinedPig ? pigBody : legacyCollar && !toBedrock ? wolfBody : undefined,
       changeHeight: javaHeight !== height && !combinedPig,
       shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
       swapSaddle: be === 'saddle_v2',
