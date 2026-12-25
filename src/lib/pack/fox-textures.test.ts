@@ -120,7 +120,8 @@ it('warns and skips incomplete, mismatched, invalid and conflicting adult pairs'
 it('rejects unverified versions, custom geometry and competing Bedrock file formats', async () => {
   const input = { [be + 'fox.png']: atlas(64, 32, 1, []) };
   for (const [files, options, reason] of [
-    [input, { javaVersionId: '26.3.0' }, /requires Java/],
+    [input, { javaVersionId: '1.13.0' }, /requires Java/],
+    [input, { sourceBedrockVersionId: '1.26.71' }, /requires Java/],
     [{ ...input, 'models/entity/custom.geo.json': json({ 'minecraft:geometry': [{ description: { identifier: 'geometry.fox' }, bones: [] }] }) }, {}, /Custom fox/],
     [{ ...input, [be + 'fox.tga']: atlas(64, 32, 1, [], true) }, {}, /Multiple source files/],
     [{ [be + 'fox.png']: atlas(48, 32, 1, []) }, {}, /64×32/],
