@@ -725,3 +725,47 @@ for (const forward of [true, false]) {
     }
   });
 }
+
+
+it.each([
+  ['1.13.0', '1.20.0', 1], ['1.19.4', '1.20.50', 2], ['1.20.0', '1.20.80', 3],
+  ['1.21.0', '1.21.0', 4], ['1.21.5', '1.21.50', 8], ['1.21.6', '1.26.50', 16],
+  ['26.3.0', '1.26.60', 2], ['26.4.0', '1.26.70', 1],
+] as const)('uses both adult drowned layers at %s / %s, %ix', async (java, bedrock, scale) => {
+  const side = 64 * scale;
+  const body = je + 'zombie/drowned.png', coat = je + 'zombie/drowned_outer_layer.png';
+  const tga = be + 'zombie/drowned.tga';
+  const settings = { java, bedrock, pbr: scale % 2 === 0 };
+  // Individual subtexels on the right arm and the horizontally mirrored left sleeve.
+  const x = 46 * scale - 1, y = 21 * scale, u = 36 * scale, v = 55 * scale;
+  const inner = new Uint8Array(side * side * 4), outer = inner.slice(), expected = inner.slice();
+  inner.set([22, 49, 58, 255], (y * side + x) * 4);
+  outer.set([11, 78, 95, 255], (v * side + u) * 4);
+  expected.set([22, 49, 58, 255], (y * side + x - 40 * scale) * 4);
+  expected.set([11, 78, 95, 255], ((v - 16 * scale) * side + 48 * scale - 1) * 4);
+  const inputs = { [body]: encodeRgbaToPngSync(side, side, inner), [coat]: encodeRgbaToPngSync(side, side, outer) };
+  const packed = encodeRgbaToTgaSync(side, side, expected);
+  for (const order of orders(inputs)) {
+    const { out, report } = await convert(true, order, settings);
+    same(out, tga, packed);
+    expect(report.skippedCount).toBe(0);
+    expect(report.convertedCount).toBe(3);
+  }
+  const { out } = await convert(false, { [tga]: packed }, settings);
+  for (const [path, pixels] of Object.entries(inputs)) same(out, path, pixels);
+});
+
+it('does not route unknown adult material alpha or a missing outer layer into the legacy copy path', async () => {
+  const settings = { java: '1.21.4', bedrock: '1.21.50' };
+  const b = be + 'zombie/drowned', j = je + 'zombie/drowned';
+  for (const order of orders({ [b + '.png']: sheet(64, 64, 22), [b + '.tga']: sheet(64, 64, 22, 191, true) })) {
+    const { out, report } = await convert(false, order, settings);
+    expect(out[j + '.png']).toBeUndefined();
+    expect(report).toMatchObject({ convertedCount: 0, skippedCount: 3 }); // plus manifest.json
+    expect(report.details.filter(d => d.filename.startsWith(b) && d.status === 'skipped')).toHaveLength(2);
+    expect(report.details.some(d => d.reason?.includes('non-binary'))).toBe(true);
+  }
+  const { out, report } = await convert(true, { [j + '.png']: sheet(64, 64, 22) }, settings);
+  expect(out[b + '.png'] ?? out[b + '.tga']).toBeUndefined();
+  expect(report.details.some(d => d.reason?.includes('drowned_outer_layer'))).toBe(true);
+});

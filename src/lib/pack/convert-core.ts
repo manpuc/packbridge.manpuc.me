@@ -554,8 +554,7 @@ export async function convertBuffer(
     (referenceEngine === '1.26.60' || referenceEngine === '1.26.70');
   const mobPair = crossEdition && options.enableModelConversion
     ? mobVersions(toBedrock ? sourceJavaVersion : targetJavaVersion, referenceEngine) : undefined;
-  // These adult nets are shared across the sampled renderers. Keep the
-  // leather, saddle and drowned rules tied to their original version gates.
+  // These adult nets are shared across the sampled renderers. Keep unrelated gates narrow.
   const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
   const modelBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair || mobPair) && options.enableModelConversion
     ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles()))
@@ -580,11 +579,27 @@ export async function convertBuffer(
     ? getJavaLeatherOverlays(path => sourceFiles[packRoot + path]) : undefined;
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
   let pendingDrownedOuter: { path: string; bytes: Uint8Array } | undefined;
-  const drownedModelOverride = vanillaPair && options.enableModelConversion && (toBedrock
+  // The 12 adult box nets agree in all eight sampled Bedrock releases.
+  // Keep older PBR bundles together until their two material atlases can be remapped.
+  const sampledDrowned = !!mobPair && mobPair.java.packFormat >= 4;
+  let legacyDrownedPbr = false;
+  if (!vanillaPair && sampledDrowned && options.enablePbrConversion) {
+    for (const [rel] of activeFiles()) {
+      if (!/\/zombie\/drowned[_.]/i.test(rel)) continue;
+      const base = toBedrock ? classifyJavaLabPbrPath(rel)?.baseJavaTexturePath
+        : classifyBedrockPbrPath(rel)?.baseBedrockTexturePath;
+      if (base && isAdultDrownedTexturePath(base, toBedrock)) {
+        legacyDrownedPbr = true;
+        break;
+      }
+    }
+  }
+  const adultDrownedPair = !!options.enableModelConversion && (vanillaPair || (sampledDrowned && !legacyDrownedPbr));
+  const drownedModelOverride = adultDrownedPair && (toBedrock
     ? [...(modelBindings?.identifiers ?? [])].some(name => !/baby/.test(name) && /^drowned(?:$|_|[0-9])/.test(name))
     : [...(modelBindings?.identifiers ?? [])].some(name => name === 'minecraft:drowned' || name === 'drowned') ||
       hasBedrockDrownedModel(activeFiles()));
-  const hasBedrockDrownedTga = vanillaPair && !toBedrock && options.enableModelConversion &&
+  const hasBedrockDrownedTga = adultDrownedPair && !toBedrock &&
     [...activeFiles()].some(([rel]) => rel.toLowerCase() === BEDROCK_DROWNED_TGA);
 
   const supersededGuiTgas = new Set<string>();
@@ -1190,7 +1205,11 @@ export async function convertBuffer(
       }
       const adultSheet = sharedAdultSheets &&
         /^(?:assets\/minecraft\/)?textures\/entity\/(?:zombie\/(?:zombie|husk)|sheep\/sheep(?:_wool(?:_undercoat)?|_fur)?)\.(?:png|tga)$/i.test(relativePath);
-      if (convertLeather || foxAsset || adultSheet || reference?.companion) {
+      const adultDrowned = (adultDrownedPair || legacyDrownedPbr) && isAdultDrownedTexturePath(relativePath, toBedrock);
+      if (adultDrowned && legacyDrownedPbr) {
+        vanillaTextureWarning = 'Legacy drowned PBR bundle retained without remapping its inner and outer UVs';
+      }
+      if (convertLeather || foxAsset || adultSheet || (adultDrowned && adultDrownedPair) || reference?.companion) {
         if (leatherOverlays?.has(relativePath)) {
           recordTrackedSkip(path, 'Unused by the Java leather item model', 'UNSUPPORTED_TARGET');
           continue;
@@ -1222,7 +1241,7 @@ export async function convertBuffer(
             (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
         };
         const leather = convertLeather ? convertLeatherTexture(relativePath, content, toBedrock, readPeer) : undefined;
-        const drowned = vanillaPair && !foxAsset && options.enableModelConversion
+        const drowned = adultDrowned && adultDrownedPair
           ? convertAdultDrownedTexture(
               relativePath, content, toBedrock, readPeer,
               (texture) => drownedModelOverride || !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase()),
