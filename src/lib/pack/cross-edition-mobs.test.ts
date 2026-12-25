@@ -519,3 +519,103 @@ it('keeps 1.14 two-sided dragon wings and fills the Bedrock underside of 1.15+ s
     expect(j.report.details.some(d => d.warning && /eyes/i.test(d.reason ?? ''))).toBe(true);
   }
 });
+
+it.each([1, 2, 3, 4, 8, 16])('composes the two baby drowned head nets and the visible limb colors at %ix', async scale => {
+  const body = je + 'zombie/drowned_baby.png', layer = je + 'zombie/drowned_outer_layer_baby.png';
+  const combined = be + 'zombie/drowned_baby.tga';
+  const n = 64 * scale;
+  const inner = sheet(n, n, 12);
+  const outer = sheet(n, n, 76, (x, y) => (y < 16 * scale ? x >= 32 * scale : x < 36 * scale) ? 255 : 0);
+  const b = await convert(true, { [layer]: outer, [body]: inner });
+  expect(b.out[combined]).toBeDefined();
+  expect(b.report.skippedCount).toBe(0);
+  expect(b.report.convertedCount).toBe(3);
+  const result = decodeImageToRgbaSync(b.out[combined])!;
+  const j = await convert(false, { [combined]: b.out[combined] });
+  const base = decodeImageToRgbaSync(j.out[body])!;
+  const hat = decodeImageToRgbaSync(j.out[layer])!;
+  // Two head cubes, torso, arms and legs. Check all faces, not just their origins.
+  const roles = [ [3, 3, 6, 6, 6, 12], [35, 3, 6, 6, 6, 76], [16, 16, 4, 5, 2, 76],
+    [28, 16, 2, 5, 2, 76], [36, 16, 2, 5, 2, 12], [0, 16, 2, 4, 2, 76], [8, 16, 2, 4, 2, 76] ];
+  let samples = 0, errors = 0;
+  for (const [u, v, w, h, d, tag] of roles) {
+    for (let y = v * scale; y < (v + h + d) * scale; y++) {
+      const top = y < (v + d) * scale;
+      for (let x = (u + (top ? d : 0)) * scale; x < (u + 2 * w + (top ? d : 2 * d)) * scale; x++) {
+        const p = (y * n + x) * 4;
+        const color = tag + (x >> 8) + (y >> 8) * 8;
+        const active = u === 35 ? hat : base;
+        if (result.rgba[p] !== color || result.rgba[p + 1] !== (x & 255) || result.rgba[p + 2] !== (y & 255) ||
+            result.rgba[p + 3] !== 255 || active.rgba[p] !== color || (u === 35 ? base : hat).rgba[p + 3]) errors++;
+        samples++;
+      }
+    }
+  }
+  expect(samples).toBe(684 * scale * scale);
+  expect(errors).toBe(0);
+  expect(result.rgba[3]).toBe(0);
+  expect(j.report.details.some(d => d.warning && /covered/i.test(d.reason ?? ''))).toBe(true);
+}, 30000);
+
+it('declines ambiguous baby drowned layers, composite PBR and material alpha without discarding a block', async () => {
+  const stem = je + 'zombie/drowned_baby', overlay = je + 'zombie/drowned_outer_layer_baby.png';
+  const rock = 'assets/minecraft/textures/block/stone.png';
+  for (const peer of [{}, { [overlay]: sheet(128, 128, 33) }, { [overlay]: sheet(64, 64, 33, 12) }]) {
+    const { out, report } = await convert(true, {
+      [stem + '.png']: sheet(64, 64, 21), [stem + '_n.png']: sheet(64, 64, 22), [rock]: sheet(16, 16, 4), ...peer,
+    });
+    expect(Object.keys(out).filter(p => p.includes('drowned'))).toEqual([]);
+    expect(report.details.find(d => d.filename === stem + '.png')?.warning).toBe(true);
+    same(out, 'textures/blocks/stone.png', sheet(16, 16, 4));
+  }
+  const invalid = await convert(false, { [be + 'zombie/drowned_baby.tga']: sheet(64, 64, 3, 191, true) });
+  expect(invalid.report.details.some(d => d.warning && d.status === 'skipped' && /alpha/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it.each([1, 2, 3, 4, 8, 16])('packs horse armor dye and fixed trim independently of the inventory icon at %ix', async scale => {
+  const j = je + 'equipment/horse_body/leather';
+  const b = be + 'horse2/armor/horse_armor_leather';
+  const w = scale * 64;
+  const base = sheet(w, w, 11, x => x < 21 * scale ? 255 : 0);
+  const fixed = sheet(w, w, 32, x => x >= 21 * scale && x < 44 * scale ? 255 : 0);
+  const forward = await convert(true, { [j + '_overlay.png']: fixed, [j + '.png']: base });
+  expect(forward.out[b + '.tga']).toBeDefined();
+  expect(forward.report.skippedCount).toBe(0);
+  const image = decodeImageToRgbaSync(forward.out[b + '.tga'])!;
+  expect(Array.from(image.rgba.slice(0, 4))).toEqual([11, 0, 0, 255]);
+  const pos = 21 * scale * 4;
+  expect(Array.from(image.rgba.slice(pos, pos + 4))).toEqual([32 + (21 * scale >> 8), 21 * scale & 255, 0, 3]);
+  expect(image.rgba[44 * scale * 4 + 3]).toBe(0);
+  const reverse = await convert(false, { [b + '.tga']: forward.out[b + '.tga'] });
+  for (const [name, src] of [['.png', base], ['_overlay.png', fixed]] as const) {
+    const expected = decodeImageToRgbaSync(src)!.rgba;
+    const actual = decodeImageToRgbaSync(reverse.out[j + name])!.rgba;
+    expect(actual.every((v, i) => expected[(i & ~3) + 3] ? v === expected[i] : i % 4 !== 3 || !v)).toBe(true);
+  }
+}, 30000);
+
+it('uses pack 75 for separate horse trim, prioritizes the active TGA and rejects unrepresentable masks', async () => {
+  const src = be + 'horse2/armor/horse_armor_leather';
+  const dst = je + 'equipment/horse_body/leather';
+  const mask = sheet(64, 64, 12, x => [0, 2, 3, 4, 255][x % 5], true);
+  for (const files of orders({
+    [src + '.tga']: mask, [src + '.png']: sheet(64, 64, 42), [src + '_normal.png']: sheet(64, 64, 122),
+    [be + 'horse/armor/horse_armor_leather.png']: sheet(128, 128, 55),
+  })) {
+    const r = await convert(false, files, { java: '1.21.11' });
+    for (const [suffix, expected] of [['', [0, 0, 0, 0, 255]], ['_overlay', [0, 255, 255, 255, 0]]] as const) {
+      const data = decodeImageToRgbaSync(r.out[dst + suffix + '.png'])!;
+      expect([0, 1, 2, 3, 4].map(x => data.rgba[4 * x + 3])).toEqual(expected);
+    }
+    expect(r.out[dst + '_n.png']).toBeUndefined();
+    expect(r.report.details.filter(d => d.outputPath === dst + '.png' && d.status === 'converted')).toHaveLength(1);
+  }
+  const old = await convert(false, { [src + '.tga']: mask }, { java: '1.21.9' });
+  expect(old.out[dst + '_overlay.png']).toBeUndefined();
+  expect(old.report.details.some(d => d.warning && /trim/.test(d.reason ?? ''))).toBe(true);
+  for (const layers of [{}, { [dst + '_overlay.png']: sheet(128, 128, 3) }, { [dst + '_overlay.png']: sheet(64, 64, 3, 128) }]) {
+    const invalid = await convert(true, { [dst + '.png']: sheet(64, 64, 32), ...layers });
+    expect(invalid.out[src + '.tga']).toBeUndefined();
+    expect(invalid.report.details.some(d => d.warning)).toBe(true);
+  }
+});

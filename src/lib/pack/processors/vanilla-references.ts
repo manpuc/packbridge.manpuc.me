@@ -46,16 +46,22 @@ interface VanillaReference {
   preferTga?: boolean;
   companion?: string;
   copyWing?: boolean;
+  legacyTrim?: boolean;
   shared?: boolean;
   model?: string;
 }
 
-function usesStandardLayer(bytes: Uint8Array, layer: string, texture: string): boolean {
+function usesStandardLayer(bytes: Uint8Array, layer: string, texture: string, hasTrim = false): boolean {
   try {
-    const descriptor = parseJsonc(strFromU8(bytes)) as { layers?: Record<string, { texture?: string }[]> };
+    const descriptor = parseJsonc(strFromU8(bytes)) as { layers?: Record<string, { texture?: string; dyeable?: unknown }[]> };
     const layers = descriptor?.layers?.[layer];
-    return Array.isArray(layers) && layers.length === 1 && layers[0]?.texture === 'minecraft:' + texture &&
-      Object.keys(layers[0]).length === 1;
+    if (!Array.isArray(layers) || layers.length !== (hasTrim ? 2 : 1) ||
+        layers[0]?.texture !== 'minecraft:' + texture) return false;
+    if (texture === 'leather') {
+      return !!layers[0].dyeable && Object.keys(layers[0]).length === 2 &&
+        (!hasTrim || (layers[1]?.texture === 'minecraft:leather_overlay' && Object.keys(layers[1]).length === 1));
+    }
+    return Object.keys(layers[0]).length === 1;
   } catch {
     return false;
   }
@@ -95,6 +101,9 @@ export function createVanillaReferences(
     }
     if (toBedrock) {
       const item = /^assets\/minecraft\/equipment\/([a-z_]+)\.json$/i.exec(path)?.[1];
+      if (item === 'leather' && versions && !usesStandardLayer(bytes, 'horse_body', item, versions.java.packFormat >= 75)) {
+        overridden.add('horse_leather');
+      }
       if (item === 'saddle') {
         for (const type of ['nautilus', 'pig']) {
           if (!usesStandardLayer(bytes, type + '_saddle', 'saddle')) overridden.add(type);
@@ -113,6 +122,7 @@ export function createVanillaReferences(
         overridden.add(name);
         if (/^villager_v\d+_/.test(name)) overridden.add('villager');
         if (/^zombie_villager_v\d+_/.test(name) || name === 'villagerzombie' || name === 'zombie') overridden.add('zombie_villager');
+        if (name === 'zombie') overridden.add('drowned');
         if (name === 'dragon') overridden.add('ender_dragon');
         if (name === 'spider') overridden.add('cave_spider');
         if (name === 'saddle') overridden.add('pig');
@@ -206,11 +216,15 @@ export function createVanillaReferences(
     const direction = toBedrock ? 'java-to-bedrock' : 'bedrock-to-java';
     const spider = model === 'spider' || model === 'cave_spider';
     const companion = material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
+      : material === 'baby-drowned' ? java + 'entity/zombie/drowned_outer_layer_baby.png'
+      : material === 'horse-leather' && j ? j.replace('.png', '_overlay.png')
       : material === 'collar' ? java + 'entity/wolf/wolf_collar' + (width === 32 ? '_baby' : '') + '.png'
       : spider ? java + 'entity/' + (versions.folders ? 'spider/' : '') + 'spider_eyes.png'
       : material === 'phantom' || material === 'eyes' || material === 'dragon' ? j?.replace('.png', '_eyes.png')
       : undefined;
+    const legacyTrim = material === 'horse-leather' && versions.java.packFormat < 75;
     const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
+      (material === 'horse-leather' && overridden.has('horse_leather')) ||
       !!(toBedrock && companion && bindings.textures.has(companion.slice(0, -4)));
     if (custom) {
       const original = getTargetContext(source, direction);
@@ -221,7 +235,7 @@ export function createVanillaReferences(
     const target = destination && toBedrock && material ? destination.replace('.png', '.tga') : destination;
     const ref: VanillaReference = {
       model, width, height, material, custom, target: target ?? source, shift: 0, companion,
-      copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
+      legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
       shared: spider || material === 'collar',
       preferTga: !toBedrock && !!material && tga.has(source),
       blocked: blocked ?? (!target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
@@ -246,6 +260,9 @@ export function createVanillaReferences(
         !overridden.has('sheep') && !bindings.textures.has(source.slice(0, -4))) {
       return { target: source, width: 64, height: 32, shift: 0, custom: false,
         blocked: 'Sheep PBR requires the same skin and wool composition as the color atlas' } as VanillaReference;
+    }
+    if (pbr && !ref?.blocked && (ref?.material === 'baby-drowned' || ref?.material === 'horse-leather')) {
+      return { ...ref, blocked: 'PBR maps cannot be reconstructed from the combined model layers' };
     }
     if (pbr && !ref?.blocked && ref?.material === 'lamb') {
       return { ...ref, blocked: 'Baby sheep PBR cannot be split across the combined wool and skin mask' };

@@ -1,3 +1,4 @@
+import { convertBabyDrownedTexture } from './drowned-textures';
 import type { JavaVersion } from '../versions';
 import type { TextureConversion } from './vanilla-entity-textures';
 import { type DecodedRgbaImage, decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image';
@@ -18,7 +19,7 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'glow' | 'magma' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon';
+export type Material = 'glow' | 'magma' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
 
 export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
@@ -61,6 +62,11 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     modernCube === (format >= 46) ? undefined : 'Magma cube sheets use different slice layouts in these versions');
 
   if (!since110) add('husk', undefined, 'zombie/husk', 64, 32);
+  add('drowned', folders ? 'zombie/drowned_baby' : undefined,
+    babies ? 'zombie/drowned_baby' : undefined, 64, 64, 'baby-drowned');
+  const leather = format >= 42 ? 'equipment/horse_body/leather' : 'horse/armor/horse_armor_leather';
+  add('horse', since114 ? leather : undefined, 'horse2/armor/horse_armor_leather', 64, 64, 'horse-leather',
+    'horse/armor/horse_armor_leather');
   add('sheep', folders ? 'sheep/sheep_baby' : undefined, babies ? 'sheep/sheep_baby' : undefined, 32, 32, 'lamb');
 
   // Post Village & Pillage, the biome, occupation and badge are separate layers.
@@ -155,7 +161,7 @@ export function copyDragonUnderside({ width, rgba }: DecodedRgbaImage) {
 
 export function convertMobLayer(
   bytes: Uint8Array, ref: {
-    target: string; width: number; height: number; material?: Material; copyWing?: boolean;
+    target: string; width: number; height: number; material?: Material; copyWing?: boolean; legacyTrim?: boolean;
   }, companion: string, toBedrock: boolean, peer?: Uint8Array,
 ): TextureConversion {
   const { target, material } = ref;
@@ -169,6 +175,8 @@ export function convertMobLayer(
   if (peer && (!overlay || overlay.width !== width || overlay.height !== height)) {
     return { files: [], warning: 'The material mask must match the body resolution' };
   }
+  if (material === 'baby-drowned') return convertBabyDrownedTexture(image, target, companion, toBedrock, overlay ?? undefined);
+  if (material === 'horse-leather') return convertHorseLeather(image, target, companion, toBedrock, !!ref.legacyTrim, overlay ?? undefined);
   const collar = material === 'collar';
   const dragon = material === 'dragon';
   // The pale adult wolf uses 4 for untinted fur. Other coats use 1.
@@ -277,4 +285,45 @@ function convertLamb(
     { path: target, bytes: encodeRgbaToPngSync(side * 2, side, body) },
     { path: woolPath, bytes: encodeRgbaToPngSync(side * 2, side, wool) },
   ] };
+}
+
+// horse.v4 samples one TGA. The armor uses 255 for dye, low nonzero values
+// (2, 3, 4 in the release sheets) for fixed trim, and zero for empty texels.
+function convertHorseLeather(
+  image: DecodedRgbaImage, target: string, companion: string, toBedrock: boolean,
+  legacy: boolean, overlay?: DecodedRgbaImage,
+): TextureConversion {
+  if (toBedrock && !legacy && !overlay) return { files: [], warning: 'Horse armor requires its matching leather trim' };
+  const { width, height, rgba } = image;
+  const trim = toBedrock || legacy ? undefined : new Uint8Array(rgba.length);
+  let hasTrim = false;
+  let overlap = false;
+  for (let p = 0; p < rgba.length; p += 4) {
+    const alpha = rgba[p + 3];
+    if (toBedrock) {
+      const fixed = overlay?.rgba[p + 3] ?? 0;
+      if ((alpha && alpha !== 255) || (fixed && fixed !== 255)) {
+        return { files: [], warning: 'Partial horse armor opacity cannot be encoded in the dye mask' };
+      }
+      if (!fixed || !overlay) continue;
+      overlap ||= alpha !== 0;
+      rgba.set(overlay.rgba.subarray(p, p + 3), p);
+      rgba[p + 3] = 3;
+    } else {
+      if (!alpha || alpha === 255) continue;
+      if (alpha < 2 || alpha > 4) return { files: [], warning: 'Unknown horse leather armor dye mask' };
+      if (!trim) return { files: [], warning: 'This Java version has no independent horse armor trim layer' };
+      trim.set(rgba.subarray(p, p + 3), p);
+      trim[p + 3] = 255;
+      rgba.fill(0, p, p + 4);
+      hasTrim = true;
+    }
+  }
+  const files = [{ path: target, bytes: (toBedrock ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, height, rgba) }];
+  if (trim) files.push({ path: companion, bytes: encodeRgbaToPngSync(width, height, trim) });
+  return {
+    files, merged: overlay ? [companion] : undefined,
+    warning: overlap ? 'Fixed horse armor trim hides the covered dye pixels'
+      : trim && !hasTrim ? 'No fixed-color horse armor mask found. The trim layer is empty' : undefined,
+  };
 }

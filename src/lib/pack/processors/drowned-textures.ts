@@ -293,3 +293,44 @@ export function convertAdultDrownedTexture(
     warning: cropped ? 'Artwork outside the verified adult drowned UVs was omitted from the Java atlases' : undefined,
   };
 }
+
+// geometry.zombie.baby has two head nets and a single surface on each limb
+// and the torso. The two Java layers address those same 684 texels.
+const babyBoxes = [
+  [3, 3, 6, 6, 6], [35, 3, 6, 6, 6], [16, 16, 4, 5, 2],
+  [36, 16, 2, 5, 2], [28, 16, 2, 5, 2], [8, 16, 2, 4, 2], [0, 16, 2, 4, 2],
+] as const;
+
+export function convertBabyDrownedTexture(
+  image: Image, target: string, companion: string, toBedrock: boolean, outer?: Image,
+): TextureConversion {
+  if (toBedrock && !outer) return skipped('Baby drowned requires its matching outer layer');
+  const scale = scaleFor(image);
+  if (!scale) return skipped('Expected a 64x64 baby drowned atlas at integer scale');
+  const { width, height, rgba } = image;
+  const primary = new Uint8Array(rgba.length);
+  const hat = toBedrock ? undefined : new Uint8Array(rgba.length);
+  for (const [u, v, w, h, d] of babyBoxes) {
+    for (const [x, y, fw, fh] of boxFaceRects([u, v], w, h, d)) {
+      for (let row = y * scale; row < (y + fh) * scale; row++) {
+        const start = (row * width + x * scale) * 4;
+        for (let p = start; p < start + fw * scale * 4; p += 4) {
+          const baseAlpha = rgba[p + 3];
+          const overAlpha = outer?.rgba[p + 3] ?? 0;
+          if ((baseAlpha && baseAlpha !== 255) || (overAlpha && overAlpha !== 255)) {
+            return skipped('Non-binary baby drowned material alpha cannot be transferred safely');
+          }
+          const destination = u === 35 && hat ? hat : primary;
+          const source = outer && (u === 35 || (v === 16 && overAlpha)) ? outer.rgba : rgba;
+          destination.set(source.subarray(p, p + 4), p);
+        }
+      }
+    }
+  }
+  const files = [{ path: target, bytes: (toBedrock ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, height, primary) }];
+  if (hat) files.push({ path: companion, bytes: encodeRgbaToPngSync(width, height, hat) });
+  return {
+    files, merged: outer ? [companion] : undefined,
+    warning: 'The two baby drowned head nets are separate. Only visible body and limb colors transfer. Covered artwork cannot be recovered',
+  };
+}

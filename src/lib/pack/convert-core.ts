@@ -1231,7 +1231,7 @@ export async function convertBuffer(
         const allowVanillaEntity = vanillaPair || adultSheet ||
           (isBedrock26ZombieSheepToJava264 && /^textures\/entity\/sheep\/sheep_baby\.(?:png|tga)$/i.test(relativePath));
         const layered = reference?.companion && !reference.blocked && (!toBedrock || relativePath.endsWith('.png'))
-          ? convertMobLayer(content, reference, reference.companion, toBedrock, toBedrock ? readPeer(reference.companion) : undefined)
+          ? convertMobLayer(content, reference, reference.companion, toBedrock, toBedrock && !reference.legacyTrim ? readPeer(reference.companion) : undefined)
           : undefined;
         const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && !reference?.blocked && options.enableModelConversion &&
           reference?.model !== 'pig' && reference?.model !== 'nautilus' && !reference?.companion ? convertVanillaEntityTexture(
