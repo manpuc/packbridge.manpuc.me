@@ -67,6 +67,7 @@ import {
   type CropBox
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
+import { planSameEditionMobs } from './processors/same-edition-mobs';
 import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings } from './processors/model-texture-scope';
 import {
   convertVanillaEntityTexture,
@@ -525,6 +526,10 @@ export async function convertBuffer(
     }
   };
   const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
+  const sourceBedrockId = sourceBedrockVersion?.id ?? detectedSourceBedrockMinEngine?.join('.');
+  const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
+    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles)
+    : planSameEditionMobs('bedrock', sourceBedrockId, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
   const skipModelAsset = !options.enableModelConversion && crossEdition
     ? createModelAssetFilter(direction, activeFiles())
     : undefined;
@@ -1074,7 +1079,12 @@ export async function convertBuffer(
 
     // Resolve the winning color before processing its animations or LabPBR
     // maps. The file index remains available after earlier bytes are released.
-    if (javaSourcePaths) {
+    const mob = sameEditionMobs?.get(relativePath);
+    if (mob?.skip) {
+      recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
+      continue;
+    }
+    if (javaSourcePaths && !mob) {
       const primary = javaTextureForFormat(relativePath, sourcePackFormat);
       if (primary !== relativePath && !skipModelAsset?.(relativePath)) {
         const color = primary.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -1812,7 +1822,7 @@ export async function convertBuffer(
         continue;
       }
       if (reference?.custom) vanillaTextureWarning = 'Custom model detected; original texture layout and mapping preserved';
-      let targetPath: string | null = reference?.target ?? null;
+      let targetPath: string | null = mob?.target ?? reference?.target ?? null;
       let isModernSpriteHandled = false;
       let isLowPriorityGuiFallback = false;
       const isJavaModernSpritePath =
@@ -1963,7 +1973,7 @@ export async function convertBuffer(
         targetPath = null;
       }
 
-      if ((direction === 'bedrock-to-java' || direction === 'java-to-java') && targetPath) {
+      if (!mob && (direction === 'bedrock-to-java' || direction === 'java-to-java') && targetPath) {
         targetPath = formatTargetJavaPath(targetPath);
         if (direction === 'bedrock-to-java' && targetPath.toLowerCase().startsWith('assets/minecraft/sounds/')) {
           targetPath = targetPath.toLowerCase();
@@ -2060,8 +2070,8 @@ export async function convertBuffer(
           }
         }
 
-        let finalBytes: Uint8Array = content;
-        let note = vanillaTextureWarning;
+        let finalBytes: Uint8Array = mob?.bytes ?? content;
+        let note = mob?.warning ?? vanillaTextureWarning;
         let isWarning = Boolean(note);
         let extractedFromFsb = false;
 
@@ -2460,7 +2470,8 @@ export async function convertBuffer(
         if (direction === 'java-to-java' && relativePath === 'pack.mcmeta') {
           try {
             const json = parseJsonc(strFromU8(finalBytes)) as Record<string, any>;
-            if (json.pack) {
+            if (json.pack && (sourceJavaVersion?.id !== targetJavaVersion.id ||
+                extractPackFormat(json.pack) !== targetJavaVersion.packFormat)) {
               json.pack.pack_format = targetJavaVersion.packFormat;
               delete json.pack.supported_formats;
               if (targetJavaVersion.packFormat >= 69) {
@@ -2479,7 +2490,8 @@ export async function convertBuffer(
         } else if (direction === 'bedrock-to-bedrock' && relativePath === 'manifest.json') {
           try {
             const json = parseJsonc(strFromU8(finalBytes)) as Record<string, any>;
-            if (json.header) {
+            if (json.header && (sourceBedrockId !== targetBedrockVersion.id ||
+                detectedSourceBedrockMinEngine?.join('.') !== targetBedrockVersion.id)) {
               json.header.min_engine_version = targetBedrockVersion.minEngineVersion;
               finalBytes = strToU8(JSON.stringify(json, null, 2));
             }
