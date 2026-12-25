@@ -29,6 +29,50 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   const hasRenderers = bedrock !== '1.20.0' && bedrock !== '1.20.50';
   const since116 = format >= 6 || java.id === '1.16.0';
   const current = java.id === '26.4.0' && (bedrock === '1.26.60' || bedrock === '1.26.70');
+
+  // Java split regional livestock in 1.21.5, then changed the token order
+  // in 26.1. The Bedrock transition uses a different controller and paths.
+  const regional = format >= 55;
+  const mixedCow = regional === babies ? undefined : 'These cow models do not share the muzzle faces';
+  for (const climate of ['temperate', 'cold', 'warm']) {
+    const basic = climate === 'temperate';
+    const skin = (kind: string) => folders ? kind + '/' + kind + '_' + climate
+      : regional ? kind + '/' + climate + '_' + kind
+      : basic ? kind === 'chicken' ? kind : kind + '/' + kind : undefined;
+    add('chicken', skin('chicken'), babies ? 'chicken/chicken' + (basic ? '' : '_' + climate)
+      : basic ? 'chicken' : undefined, 64, 32, undefined, babies && basic ? 'chicken' : undefined);
+    if (!current || !basic) {
+      add('cow', skin('cow'), babies ? 'cow/cow_' + (basic ? 'v2' : climate) : basic ? 'cow/cow' : undefined,
+        64, babies ? 64 : 32, undefined, babies && basic ? 'cow/cow' : undefined, basic ? mixedCow : undefined);
+    }
+    add('pig', skin('pig'), babies ? 'pig/pig_' + (basic ? 'v3' : climate) : basic ? 'pig/pig' : undefined,
+      64, babies ? 64 : 32, undefined, babies && basic ? 'pig/pig' : undefined,
+      basic && regional !== babies ? 'These pig models use different body sheets' : undefined);
+    for (const [mob, size] of [['cow', 64], ['chicken', 16], ['pig', 32]] as const) {
+      const child = mob + '/' + mob + '_' + climate + '_baby';
+      add(mob, folders ? child : undefined, babies ? child : undefined, size, size);
+    }
+  }
+  for (const color of ['red', 'brown']) {
+    const old = color === 'red' ? 'cow/mooshroom' : 'cow/brown_mooshroom';
+    const stem = 'cow/mooshroom_' + color;
+    if (!current) add('mooshroom', folders ? stem : since114 ? 'cow/' + color + '_mooshroom'
+      : color === 'red' ? old : undefined, babies ? old + '_v2' : old, 64, babies ? 64 : 32,
+      undefined, babies ? old : undefined, mixedCow);
+    const child = stem + '_baby';
+    add('mooshroom', folders ? child : undefined, babies ? child : undefined, 64, 64);
+  }
+  for (const coat of ['black', 'brown', 'gold', 'salt', 'toast', 'white', 'white_splotched']) {
+    const stem = 'rabbit/rabbit_' + coat;
+    const old = 'rabbit/' + (coat === 'black' ? 'blackrabbit' : coat);
+    add('rabbit', folders ? stem : 'rabbit/' + coat, babies ? stem : old, 64, babies ? 64 : 32,
+      undefined, babies ? old : undefined, folders === babies ? undefined : 'Rabbit models use different head, ear and body UVs');
+    add('rabbit', folders ? stem + '_baby' : undefined, babies ? stem + '_baby' : undefined, 32, 32);
+  }
+  for (const name of ['vex', 'vex_charging']) {
+    add('vex', format >= 3 ? 'illager/' + name : undefined, 'vex/' + name, 32, 32,
+      undefined, undefined, format < 12 ? 'The older Vex model uses a different body and arm layout' : undefined);
+  }
   // Single-sheet renderers. The Java folder migration did not change
   // the active Bedrock texture ID. Watch 1.16.0, which still uses format 5.
   for (const [name, height] of [['endermite', 32], ['silverfish', 32], ['witch', 128], ['guardian', 64]] as const) {

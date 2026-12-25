@@ -46,6 +46,7 @@ interface VanillaReference {
   preferTga?: boolean;
   companion?: string;
   copyWing?: boolean;
+  swapSaddle?: boolean;
   legacyTrim?: boolean;
   shared?: boolean;
   model?: string;
@@ -170,8 +171,10 @@ export function createVanillaReferences(
       shift: pair.role === 'turtle' && !custom ? (toBedrock ? -1 : 1) : 0,
     });
   }
-  for (const { je, be, old, role } of includeCurrent ? modelSheets : []) {
-    if (toBedrock && (role === 'mount' || role === 'villager')) continue;
+  for (const { je, be, old, role } of modelSheets) {
+    const legacyHorse = role === 'mount' && versions && versions.java.packFormat < 4;
+    if (!includeCurrent && !legacyHorse) continue;
+    if (toBedrock && ((role === 'mount' && !legacyHorse) || role === 'villager')) continue;
     const javaPath = java + 'entity/' + je + '.png';
     const bedrockPath = 'textures/entity/' + be + '.png';
     const previous = old && 'textures/entity/' + old + '.png';
@@ -185,6 +188,11 @@ export function createVanillaReferences(
     if (!mapped || (mapped !== generic && mapped !== target && mapped !== stale)) continue;
     const custom = overridden.has(role) || bindings.textures.has(source.slice(0, -4)) ||
       !!(!toBedrock && previous && bindings.textures.has(previous.slice(0, -4)));
+    if (legacyHorse && !custom) {
+      references.set(source, { target, width: 64, height: 64, custom, shift: 0,
+        blocked: 'Horse models before Java 1.13 use a different texture layout' });
+      continue;
+    }
     const side = role === 'bat' ? 32 : 64;
     const blaze = role === 'blaze' && !custom;
     const ref = {
@@ -237,6 +245,7 @@ export function createVanillaReferences(
     const ref: VanillaReference = {
       model, width, height, material, custom, target: target ?? source, companion,
       shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
+      swapSaddle: be === 'saddle_v2',
       legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
       shared: spider || material === 'collar',
       preferTga: !toBedrock && !!material && tga.has(source),
@@ -278,14 +287,14 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uin
   const dims = getPngDimensions(bytes);
   if (!dims || dims.width % ref.width !== 0 || dims.height !== dims.width / ref.width * ref.height ||
       dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
-  if (!ref.copyWing && !ref.shift && ref.model !== 'pig' && !ref.material && ref.model !== 'blaze') return bytes;
+  if (!ref.copyWing && !ref.shift && !ref.swapSaddle && !ref.material && ref.model !== 'blaze') return bytes;
   const sheet = decodePngToRgbaSync(bytes);
   if (!sheet) return null;
   if (ref.copyWing) {
     copyDragonUnderside(sheet);
     return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
   }
-  if (ref.model === 'pig') {
+  if (ref.swapSaddle) {
     // Only the saddle uses the second 10×16×8 body box in geometry.pig.v3.
     // Exchange the two nets so the reverse operation preserves unused pixels.
     const scale = sheet.width / 64;

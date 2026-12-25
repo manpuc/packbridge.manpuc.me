@@ -261,9 +261,11 @@ for (const forward of [true, false]) {
   it('swaps only the pig saddle box nets and carries its normal map, JE source=' + forward, async () => {
     const j = je + 'equipment/pig_saddle/saddle', b = be + 'saddle_v2';
     const [src, dst] = forward ? [j, b] : [b, j];
+    const normal = decodeImageToRgbaSync(sheet(192, 192, 71))!;
+    for (let i = 0; i < normal.rgba.length; i += 4) normal.rgba[i + 1] = normal.rgba[i + 2];
     const files = {
       [src + '.png']: sheet(192, 192, 42),
-      [src + (forward ? '_n.png' : '_normal.png')]: sheet(192, 192, 71),
+      [src + (forward ? '_n.png' : '_normal.png')]: encodeRgbaToPngSync(192, 192, normal.rgba),
     };
     for (const order of orders(files)) {
       const { out } = await convert(forward, order);
@@ -273,8 +275,8 @@ for (const forward of [true, false]) {
         const img = decodeImageToRgbaSync(out[dst + ext])!;
         for (const [x, y, sourceY] of [[29, 43, 19], [31, 19, 43], [43, 10, 34], [31, 10, 10], [3, 29, 29]]) {
           const p = ((y * 3 + 1) * img.width + x * 3 + 1) * 4;
-          if (ext === '.png') expect(img.rgba[p + 2]).toBe(sourceY * 3 + 1);
-          else expect(img.width).toBe(192);
+          expect(img.width).toBe(192);
+          expect(img.rgba[p + (ext === '.png' ? 2 : 1)]).toBe(sourceY * 3 + 1);
         }
       }
     }
@@ -661,6 +663,65 @@ for (const forward of [true, false]) {
       const image = decodeImageToRgbaSync(out[dst + suffix])!;
       expect(image.width).toBe(384);
       expect(image.rgba[4 * 17 + 1]).toBe(forward ? 20 : 14);
+    }
+  });
+}
+
+
+for (const forward of [true, false]) {
+  it.each([
+    ['1.8.0', '1.20.0'], ['1.20.5', '1.21.50'], ['1.21.5', '1.26.50'],
+    ['1.21.11', '1.26.70'], ['26.1.0', '1.26.50'], ['26.4.0', '1.26.70'],
+  ])('resolves regional and legacy skin names at %s / %s, JE source=' + forward, async (java, bedrock) => {
+    const format = JAVA_VERSIONS.find(v => v.id === java)!.packFormat;
+    const input: Files = {}, expected: Files = {};
+    const pair = (j: string, b: string, h: number) => {
+      const [src, dst] = forward ? [je + j, be + b] : [be + b, je + j];
+      const pixels = sheet(192, 3 * h, Object.keys(input).length + 21, (x, y) => (x + y) & 255, !forward);
+      input[src + (forward ? '.png' : '.tga')] = pixels;
+      expected[dst + '.png'] = pixels;
+    };
+    if (format < 55) {
+      pair('chicken', 'chicken', 32);
+      pair('cow/cow', 'cow/cow', 32);
+      pair(format === 1 ? 'cow/mooshroom' : 'cow/red_mooshroom', 'cow/mooshroom', 32);
+      pair('pig/pig', 'pig/pig', 32);
+    } else {
+      for (const temp of ['cold', 'temperate', 'warm']) {
+        const javaSkin = (kind: string) => kind + '/' + (format >= 84 ? kind + '_' + temp : temp + '_' + kind);
+        pair(javaSkin('chicken'), 'chicken/chicken' + (temp === 'temperate' ? '' : '_' + temp), 32);
+        pair(javaSkin('pig'), 'pig/pig_' + (temp === 'temperate' ? 'v3' : temp), 64);
+        if (temp !== 'cold') pair(javaSkin('cow'), 'cow/cow_' + (temp === 'temperate' ? 'v2' : temp), 64);
+      }
+      pair(format >= 84 ? 'cow/mooshroom_red' : 'cow/red_mooshroom', 'cow/mooshroom_v2', 64);
+      pair(format >= 84 ? 'cow/mooshroom_brown' : 'cow/brown_mooshroom', 'cow/brown_mooshroom_v2', 64);
+    }
+    if (format < 55) pair('rabbit/black', 'rabbit/blackrabbit', 32);
+    const { out } = await convert(forward, input, { java, bedrock });
+    for (const [file, bytes] of Object.entries(expected)) same(out, file, bytes);
+  });
+
+  it('keeps legacy and regional generations apart without losing the ordinary pack, JE source=' + forward, async () => {
+    const input = forward ? {
+      [je + 'rabbit/black.png']: sheet(64, 32, 18),
+      [je + 'illager/vex.png']: sheet(64, 64, 19),
+      [je + 'horse/horse_brown.png']: sheet(128, 128, 20),
+      [je + 'chicken.png']: sheet(64, 32, 21),
+    } : {
+      [be + 'rabbit/rabbit_black.png']: sheet(64, 64, 18),
+      [be + 'vex/vex.png']: sheet(32, 32, 19),
+      [be + 'horse2/horse_brown.png']: sheet(64, 64, 20),
+      [be + 'chicken/chicken.png']: sheet(64, 32, 21),
+      [be + 'chicken/chicken_temperate_baby.png']: sheet(16, 16, 22),
+      [be + 'cow/cow_warm.png']: sheet(64, 64, 23),
+    };
+    for (const order of orders(input)) {
+      const { out, report } = await convert(forward, order, { java: '1.12.2' });
+      same(out, forward ? be + 'chicken/chicken.png' : je + 'chicken.png', sheet(64, 32, 21));
+      expect(report.convertedCount).toBe(forward ? 3 : 2);
+      expect(report.skippedCount).toBe(Object.keys(input).length - 1);
+      expect(report.details.filter(d => d.status === 'skipped' && d.reason)).toHaveLength(report.skippedCount);
+      expect(Object.keys(out).filter(p => p.includes('/entity/') && p.endsWith('.png'))).toHaveLength(1);
     }
   });
 }

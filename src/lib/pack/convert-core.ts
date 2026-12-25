@@ -1443,7 +1443,7 @@ export async function convertBuffer(
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (reference?.copyWing || reference?.shift || reference?.model === 'pig') {
+            if (reference?.copyWing || reference?.shift || reference?.swapSaddle) {
               const aligned = alignVanillaSheet(content, reference);
               if (!aligned) {
                 recordTrackedSkip(path, 'Failed to align Java model PBR map', 'FORMAT_OR_DECODE_FAILED', true);
@@ -3439,7 +3439,7 @@ export async function convertBuffer(
           }
         }
         const alignEntityPbr = (png: Uint8Array | null, fill: number[]): Uint8Array | null => {
-          if (png && (reference?.shift || reference?.model === 'pig')) return alignVanillaSheet(png, reference);
+          if (png && (reference?.shift || reference?.swapSaddle)) return alignVanillaSheet(png, reference);
           if (!png || !color || color.sourceHeight === color.height) return png;
           const img = decodePngToRgbaSync(png);
           if (!img) return null;
