@@ -1488,3 +1488,30 @@ it('uses the actual mob alias dimensions, never an invented uniform grid, and ke
     }
   }
 });
+
+for (const forward of [true, false]) {
+  it('does not let PBR bypass a complete adult drowned color atlas, JE source=' + forward, async () => {
+    const j = je + 'zombie/drowned', b = be + 'zombie/drowned';
+    const color = forward
+      ? { [j + '.png']: sheet(64, 64, 3), [j + '_outer_layer.png']: sheet(64, 64, 9) }
+      : { [b + '.tga']: sheet(64, 64, 7, 255, true), [b + '.png']: sheet(64, 64, 41) };
+    const maps = forward
+      ? { [j + '_outer_layer_n.png']: sheet(64, 64, 74), [j + '_s.png']: sheet(64, 64, 80) }
+      : { [b + '_mer.png']: sheet(64, 64, 80), [b + '.texture_set.json']: json({
+        'minecraft:texture_set': { color: 'drowned', metalness_emissive_roughness: 'drowned_mer' },
+      }) };
+    const settings = { java: '26.3.0', bedrock: '1.26.60' };
+    const expected = await convert(forward, color, settings);
+    const target = forward ? [b + '.tga'] : [j + '.png', j + '_outer_layer.png'];
+    for (const order of orders({ ...color, ...maps })) {
+      const { out, report } = await convert(forward, order, settings);
+      expect(Object.keys(out).filter(p => p.includes('drowned')).sort()).toEqual(target);
+      for (const path of target) same(out, path, expected.out[path]);
+      for (const path of Object.keys(maps)) {
+        expect(report.details.filter(d => d.filename === path)).toEqual([
+          expect.objectContaining({ status: 'skipped', warning: true, reason: expect.stringMatching(/drowned PBR/) }),
+        ]);
+      }
+    }
+  });
+}

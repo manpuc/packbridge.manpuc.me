@@ -600,21 +600,25 @@ export async function convertBuffer(
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
   let pendingDrownedOuter: { path: string; bytes: Uint8Array } | undefined;
   // The 12 adult box nets agree in all eight sampled Bedrock releases.
-  // Keep older PBR bundles together until their two material atlases can be remapped.
+  // Keep the legacy single-PNG PBR path only. A full Java pair or the
+  // Bedrock TGA must use the color remap even when material maps are present.
   const sampledDrowned = !!mobPair && mobPair.java.packFormat >= 4;
   let legacyDrownedPbr = false;
   if (!vanillaPair && sampledDrowned && options.enablePbrConversion) {
+    const layer = toBedrock ? JAVA_DROWNED_OUTER : BEDROCK_DROWNED_TGA;
     for (const [rel] of activeFiles()) {
       if (!/\/zombie\/drowned[_.]/i.test(rel)) continue;
-      const base = toBedrock ? classifyJavaLabPbrPath(rel)?.baseJavaTexturePath
-        : classifyBedrockPbrPath(rel)?.baseBedrockTexturePath;
-      if (base && isAdultDrownedTexturePath(base, toBedrock)) {
-        legacyDrownedPbr = true;
+      if (rel.toLowerCase() === layer) {
+        legacyDrownedPbr = false;
         break;
       }
+      const base = toBedrock ? classifyJavaLabPbrPath(rel)?.baseJavaTexturePath
+        : classifyBedrockPbrPath(rel)?.baseBedrockTexturePath;
+      if (base && isAdultDrownedTexturePath(base, toBedrock)) legacyDrownedPbr = true;
     }
   }
-  const adultDrownedPair = !!options.enableModelConversion && (vanillaPair || (sampledDrowned && !legacyDrownedPbr));
+  const remapDrowned = vanillaPair || (sampledDrowned && !legacyDrownedPbr);
+  const adultDrownedPair = !!options.enableModelConversion && remapDrowned;
   const drownedModelOverride = adultDrownedPair && (toBedrock
     ? [...(modelBindings?.identifiers ?? [])].some(name => !/baby/.test(name) && /^drowned(?:$|_|[0-9])/.test(name))
     : [...(modelBindings?.identifiers ?? [])].some(name => name === 'minecraft:drowned' || name === 'drowned') ||
@@ -1466,7 +1470,7 @@ export async function convertBuffer(
             recordTrackedSkip(path, UNSUPPORTED_JAVA_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
             continue;
           }
-          if (vanillaPair && isAdultDrownedTexturePath(labPbrInfo.baseJavaTexturePath, true)) {
+          if (remapDrowned && isAdultDrownedTexturePath(labPbrInfo.baseJavaTexturePath, true)) {
             recordClassifiedSkip(path, 'Adult drowned PBR/texture_set conversion is unsupported because Java and Bedrock drowned atlases differ', 'UNSUPPORTED_TARGET', true);
             continue;
           }
@@ -3419,7 +3423,7 @@ export async function convertBuffer(
           }
           continue;
         }
-        if (vanillaPair && isAdultDrownedTexturePath(group.baseBedrockTexturePath, false)) {
+        if (remapDrowned && isAdultDrownedTexturePath(group.baseBedrockTexturePath, false)) {
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined, group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
             if (src) {
               recordTrackedSkip(src, 'Adult drowned PBR/texture_set conversion is unsupported because Bedrock and Java drowned atlases differ', 'UNSUPPORTED_TARGET', true);
