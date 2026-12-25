@@ -100,10 +100,12 @@ async function check(java, bedrock, from, source, target) {
   const listOK = from || equal(read('textures/textures_list.json'),
     Object.keys(files).filter(p => /^textures\/.*\.(?:png|tga)$/.test(p)).sort());
   const skipped = new Set(report.details.filter(d => d.status === 'skipped').map(d => d.filename));
+  const pairedPaths = new Set(source.slots.filter((asset, i) => asset && target.slots[i]).map(asset => asset.path));
   const codes = source.slots.map((asset, index) => {
     if (rows[index][0][0] === '+') return '+';
     const expected = target.slots[index];
-    if (!asset || !expected) return !asset && !expected ? '-' : !asset ? '<' : '>';
+    if (!asset) return expected ? '<' : '-';
+    if (!expected) return pairedPaths.has(asset.path) ? 'O' : skipped.has(asset.path) ? 'V' : '>';
     const { path, width, height } = expected;
     if (!files[path]) {
       if (files[path.replace(/\.(?:png|tga)$/, path.endsWith('.png') ? '.tga' : '.png')]) return 'E';

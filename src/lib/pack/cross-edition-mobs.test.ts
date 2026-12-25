@@ -1039,3 +1039,61 @@ it.each(['1.8.0', '1.9.0', '1.13.0'])('rejects flattened villager skins across t
     expect(report.details.some(d => d.warning && d.reason?.includes('villager'))).toBe(true);
   }
 });
+
+for (const forward of [true, false]) {
+  it.each([
+    ['1.9.0', 'shulker/endergolem', 'shulker/shulker_undyed', 64, 64],
+    ['1.11.0', 'shulker/shulker_silver', 'shulker/shulker_silver', 64, 64],
+    ['1.12.2', 'llama/decor/decor_silver', 'llama/decor/decor_silver', 128, 64],
+    ['1.13.0', 'cat/siamese', 'cat/siamesecat', 64, 32],
+    ['1.13.0', 'cat/red', 'cat/redtabby', 64, 32],
+    ['1.13.0', 'cat/black', 'cat/tuxedo', 64, 32],
+  ] as const)('resolves the legacy slot %s %s, JE source=' + forward, async (java, j, b, w, h) => {
+    const src = (forward ? je + j : be + b) + '.png';
+    const dst = (forward ? be + b : je + j) + '.png';
+    const pixels = sheet(w * 3, h * 3, 32);
+    const { out } = await convert(forward, { [src]: pixels }, { java });
+    same(out, dst, pixels);
+  });
+}
+
+it.each([
+  [true, '26.4.0', '1.26.60', ['zombie/frostbite', 'zombie/frostbite_baby', 'illager/illusioner']],
+  [true, '26.4.0', '1.21.50', ['wolf/wolf_black_baby', 'horse/donkey_baby', 'sniffer/snifflet', 'ghast/happy_ghast', 'skeleton/parched']],
+  [true, '1.21.11', '1.20.50', ['nautilus/nautilus_baby', 'camel/camel_husk', 'wolf/wolf_black', 'breeze/breeze', 'skeleton/bogged']],
+  [false, '26.3.0', '1.26.70', ['frostbite/frostbite', 'npc/npc_1', 'npc/npc_Kiosk_3', 'agent']],
+  [false, '1.21.11', '1.26.70', ['horse2/horse_white_baby', 'zombie/husk_baby', 'bee/bee_nectar_baby', 'sulfur_cube/sulfur_cube_inner']],
+  [false, '1.20.3', '1.26.50', ['wolf/wolf_black_angry', 'breeze/breeze_eyes', 'creaking/creaking', 'copper_golem/copper_golem']],
+  [false, '1.13.0', '1.26.70', ['bee/bee', 'cat/white', 'axolotl/axolotl_blue', 'goat/goat', 'warden/warden', 'allay/allay']],
+  [false, '1.8.0', '1.26.70', ['fish/tropical_b', 'dolphin', 'illager/evoker', 'shulker/shulker_red', 'zombie/drowned']],
+] as const)('rejects unmatched vanilla slots once for JE source=%s %s/%s', async (forward, java, bedrock, paths) => {
+  const root = forward ? je : be;
+  const items = Object.fromEntries(paths.map(path => [root + path + '.png', sheet(64, 64, 43)]));
+  const ordinary = sheet(16, 16, 75);
+  const block = 'assets/minecraft/textures/' + (java === '1.8.0' ? 'blocks' : 'block') + '/stone.png';
+  const stone = 'textures/blocks/stone.png';
+  const unrelated = root + 'wolf/custom_baby.png';
+  const normal = root + paths[0] + (forward ? '_n.png' : '_normal.png');
+  for (const files of orders({ ...items, [normal]: sheet(64, 64, 95), [unrelated]: ordinary, [forward ? block : stone]: ordinary })) {
+    const { out, report } = await convert(forward, files, { java, bedrock });
+    const rejected = report.details.filter(d => d.status === 'skipped');
+    expect(rejected.map(d => d.filename).sort()).toEqual([...Object.keys(items), normal].sort());
+    expect(rejected.filter(d => d.warning && d.reason).length).toBe(paths.length + 1);
+    expect(Object.keys(out).filter(p => !p.endsWith('/') && p.includes('/entity/'))).toEqual([(forward ? be : je) + 'wolf/custom_baby.png']);
+    same(out, forward ? stone : block, ordinary);
+  }
+});
+
+it('keeps explicit model bindings for non-vanilla backports and the separate nautilus baby sheet in 1.21.11', async () => {
+  const name = be + 'nautilus/nautilus_baby.png';
+  const files = {
+    [name]: sheet(64, 64, 21),
+    [be + 'zombie/zombie_baby.png']: sheet(32, 32, 44),
+    'entity/extra.entity.json': json({ 'minecraft:client_entity': { description: {
+      identifier: 'test:extra', textures: { default: 'textures/entity/zombie/zombie_baby' },
+    } } }),
+  };
+  const { out } = await convert(false, files, { java: '1.21.11' });
+  same(out, je + 'nautilus/nautilus_baby.png', files[name]);
+  same(out, je + 'zombie/zombie_baby.png', files[be + 'zombie/zombie_baby.png']);
+});

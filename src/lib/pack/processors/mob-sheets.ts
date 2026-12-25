@@ -30,6 +30,122 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   const since116 = format >= 6 || java.id === '1.16.0';
   const current = java.id === '26.4.0' && (bedrock === '1.26.60' || bedrock === '1.26.70');
 
+  // Generic paths are still valid for custom models and for the same role
+  // on both editions. Gate only named vanilla slots absent on the other end.
+  const unpaired = (model: string, hasJava: boolean, hasBedrock: boolean, je: string, be = je, w = 64, h = w) => {
+    if (hasJava !== hasBedrock) add(model, hasJava ? je : undefined, hasBedrock ? be : undefined, w, h);
+  };
+  const child = (model: string, je: string, be = je, side = 64) =>
+    unpaired(model, folders, babies, je + '_baby', be + '_baby', side);
+
+  if (format < 3) {
+    add('evoker', undefined, 'illager/evoker', 64, 64);
+    add('vindicator', undefined, 'vindicator', 64, 64);
+  }
+  if (!since110) {
+    add('stray', undefined, 'skeleton/stray', 64, 32);
+    add('stray', undefined, 'skeleton/stray_overlay', 64, 32);
+  }
+  if (format < 4 && java.id !== '1.12.2') {
+    for (const color of ['blue', 'green', 'grey', 'red_blue', 'yellow_blue']) {
+      add('parrot', undefined, 'parrot/parrot_' + color, 32, 32);
+    }
+  }
+  if (format < 4) {
+    add('drowned', undefined, 'zombie/drowned', 64, 64);
+    for (const kind of ['cod', 'salmon', 'pufferfish']) add(kind, undefined, 'fish/' + kind, 32, 32);
+    for (const size of ['a', 'b']) {
+      const stem = 'fish/tropical_' + size;
+      add('tropical_fish', undefined, stem, 32, 32);
+      for (let i = 1; i <= 6; i++) add('tropical_fish', undefined, stem + '_pattern_' + i, 32, 32);
+    }
+  }
+  if (!since114) {
+    add('ravager', undefined, 'illager/ravager', 128, 128);
+    add('pillager', undefined, 'pillager', 64, 64);
+    add('panda', undefined, 'panda/panda', 64, 64);
+  }
+  for (const state of ['', '_angry', '_nectar', '_angry_nectar']) {
+    const stem = 'bee/bee' + state;
+    if (format < 5) add('bee', undefined, stem, 64, 64);
+    child('bee', stem, stem, 32);
+  }
+  if (format < 5 && hasRenderers) {
+    for (const state of ['low', 'medium', 'high']) add('iron_golem', undefined, 'iron_golem/cracked_' + state, 128, 128);
+  }
+  if (!since116) {
+    add('hoglin', undefined, 'hoglin/hoglin', 128, 64);
+    add('zoglin', undefined, 'zoglin/zoglin', 128, 64);
+    add('piglin', undefined, 'piglin/piglin', 64, 64);
+    add('strider', undefined, 'strider/strider', 64, 128);
+  }
+  if (format < 6) add('piglin_brute', undefined, 'piglin/piglin_brute', 64, 64);
+  if (format < 7) add('goat', undefined, 'goat/goat', 64, 64);
+  for (const color of ['blue', 'cyan', 'gold', 'lucy', 'wild']) {
+    const stem = 'axolotl/axolotl_' + color;
+    if (format < 7) add('axolotl', undefined, stem, 64, 64);
+    child('axolotl', stem, stem, 32);
+  }
+  if (format < 9) {
+    add('allay', undefined, 'allay/allay', 32, 32);
+    add('tadpole', undefined, 'tadpole/tadpole', 16, 16);
+    for (const layer of ['', '_bioluminescent_layer', '_heart', '_pulsating_spots_1', '_pulsating_spots_2']) {
+      add('warden', undefined, 'warden/warden' + layer, 128, 128);
+    }
+  }
+  if (format < 12) add('camel', undefined, 'camel/camel', 128, 128);
+  if (format < 13) add('sniffer', undefined, 'sniffer/sniffer', 192, 192);
+  const trials = !bedrock.startsWith('1.20.');
+  unpaired('bogged', format >= 32, trials, 'skeleton/bogged', 'skeleton/bogged', 64, 32);
+  unpaired('bogged', format >= 32, trials, 'skeleton/bogged_overlay', 'skeleton/bogged_clothes', 64, 32);
+  for (const suffix of ['', '_eyes', '_wind']) {
+    const path = 'breeze/breeze' + suffix;
+    unpaired('breeze', format >= (suffix === '_eyes' ? 32 : 22), trials, path, path, suffix === '_wind' ? 128 : 32);
+  }
+  for (const layer of ['', '_eyes']) {
+    unpaired('creaking', format >= 42, babies || bedrock === '1.21.50', 'creaking/creaking' + layer);
+    unpaired('copper_golem', format >= 69, babies, 'copper_golem/copper_golem' + layer);
+  }
+  unpaired('happy_ghast', format >= 63, babies, 'ghast/happy_ghast', 'happy_ghast/happy_ghast', 128);
+  unpaired('happy_ghast', format >= 63, babies, 'ghast/happy_ghast_ropes', 'happy_ghast/happy_ghast_ropes', 128);
+  unpaired('camel_husk', format >= 75, babies, 'camel/camel_husk', 'camel_husk/camel_husk', 128);
+  unpaired('parched', format >= 75, babies, 'skeleton/parched', 'parched/parched');
+  for (const type of ['nautilus', 'nautilus_baby', 'zombie_nautilus', 'zombie_nautilus_coral']) {
+    const path = 'nautilus/' + type;
+    unpaired('nautilus', format >= 75, babies, path, path, type === 'nautilus_baby' ? 64 : 128);
+  }
+  for (const layer of ['inner', 'outer']) {
+    const path = 'sulfur_cube/sulfur_cube_' + layer;
+    unpaired('sulfur_cube', format >= 88, babies, path, path, 128);
+    unpaired('sulfur_cube', format >= 88, babies, path + '_small');
+  }
+  for (const suffix of ['', '_baby']) {
+    unpaired('frostbite', format >= 104, bedrock === '1.26.70', 'zombie/frostbite' + suffix, 'frostbite/frostbite' + suffix);
+  }
+  for (const kind of ['armadillo', 'camel', 'dolphin', 'goat', 'hoglin', 'panda', 'piglin', 'zombie']) {
+    child(kind, kind + '/' + kind);
+  }
+  child('husk', 'zombie/husk');
+  child('zoglin', 'hoglin/zoglin', 'zoglin/zoglin');
+  for (const kind of ['horse_black', 'horse_brown', 'horse_chestnut', 'horse_creamy', 'horse_darkbrown',
+    'horse_gray', 'horse_white', 'horse_skeleton', 'horse_zombie', 'mule', 'donkey']) {
+    child('mount', 'horse/' + kind, 'horse2/' + kind);
+  }
+  for (const path of ['squid/squid', 'strider/strider', 'strider/strider_cold', 'cat/ocelot']) {
+    child(path === 'cat/ocelot' ? 'ocelot' : path.split('/')[0], path, path, 32);
+  }
+  unpaired('sniffer', folders, babies, 'sniffer/snifflet', 'sniffer/snifflet', 128);
+
+  // Giant uses the regular zombie image, which retains its own mapping.
+  if (format >= 4 || java.id === '1.12.2') {
+    add('illusioner', format >= 4 ? 'illager/illusioner' : 'illager/illusionist', undefined, 64, 64);
+  }
+  add('agent', undefined, 'agent', 32, 32);
+  for (const group of ['', 'scientist_', 'agriculture_', 'apiary_', 'teacher_', 'construction_', 'businessmobs_', 'everydaybusiness_', 'kiosk_']) {
+    const count = !group || group === 'scientist_' || group === 'agriculture_' ? 10 : 5;
+    for (let i = 1; i <= count; i++) add('npc', undefined, 'npc/npc_' + group + i, 64, 64);
+  }
+
   // Java split regional livestock in 1.21.5, then changed the token order
   // in 26.1. The Bedrock transition uses a different controller and paths.
   const regional = format >= 55;
@@ -96,6 +212,7 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   }
   for (const color of ['white', 'brown', 'gray', 'creamy']) {
     const name = 'llama/llama_' + color;
+    child('llama', name);
     add('llama', format < 3 ? undefined : folders || format < 4 ? name : 'llama/' + color, name, 128, 64);
   }
   // Preserve the existing explicit-mapping checks on the reference pair.
@@ -143,13 +260,16 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   if (hasRenderers) {
     add('ender_dragon', 'enderdragon/dragon', 'dragon/dragon', 256, 256, 'dragon');
     add('ender_dragon', 'enderdragon/dragon_exploding', 'dragon/dragon_exploding', 256, 256);
-    for (const variant of ['', '_ashen', '_black', '_chestnut', '_rusty', '_snowy', '_spotted', '_striped', '_woods']) {
-      const stem = 'wolf/wolf' + variant + '_tame';
-      add('wolf', format >= 32 || !variant ? stem : undefined, stem, 64, 32, 'collar');
-      add('wolf', folders ? stem + '_baby' : undefined, babies ? stem + '_baby' : undefined, 32, 32, 'collar');
+  }
+  for (const variant of ['', '_ashen', '_black', '_chestnut', '_rusty', '_snowy', '_spotted', '_striped', '_woods']) {
+    const stem = 'wolf/wolf' + variant;
+    const j = format >= 32 || !variant, b = hasRenderers || !variant;
+    for (const state of ['', '_angry']) {
+      unpaired('wolf', j, b, stem + state, stem + state, 64, 32);
+      child('wolf', stem + state, stem + state, 32);
     }
-  } else {
-    add('wolf', 'wolf/wolf_tame', 'wolf/wolf_tame', 64, 32, 'collar');
+    add('wolf', j ? stem + '_tame' : undefined, b ? stem + '_tame' : undefined, 64, 32, 'collar');
+    add('wolf', folders ? stem + '_tame_baby' : undefined, babies ? stem + '_tame_baby' : undefined, 32, 32, 'collar');
   }
   // The renderer still uses a 64×32 net when the released image is 128×64.
   add('ghast', 'ghast/ghast', 'ghast/ghast', 64, 32);
@@ -207,13 +327,12 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     tabby: 'tabby', white: 'white',
   };
   for (const [color, name] of Object.entries(cats)) {
+    if (!since114 && !['black', 'red', 'siamese'].includes(color)) add('cat', undefined, 'cat/' + name, 64, 32);
     add('cat', folders ? 'cat/cat_' + color + '_baby' : undefined, babies ? 'cat/' + name + '_baby' : undefined, 32, 32);
   }
   for (const state of ['aggressive', 'brown', 'lazy', 'playful', 'weak', 'worried']) {
-    if (since114) {
-      add('panda', 'panda/' + (folders ? 'panda_' + state : state + '_panda'),
-        'panda/panda_' + (state === 'weak' ? 'sneezy' : state), 64, 64);
-    }
+    add('panda', since114 ? 'panda/' + (folders ? 'panda_' + state : state + '_panda') : undefined,
+      'panda/panda_' + (state === 'weak' ? 'sneezy' : state), 64, 64);
     add('panda', folders ? 'panda/' + state + '_panda_baby' : undefined,
       babies ? 'panda/panda_' + state + '_baby' : undefined, 64, 64);
   }
@@ -223,13 +342,18 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   }
 
   const carpet = format >= 42 ? 'equipment/llama_body/' : 'llama/decor/';
-  if (format >= 4) {
-    for (const color of ['black', 'blue', 'brown', 'cyan', 'gray', 'green', 'light_blue', 'light_gray',
-      'lime', 'magenta', 'orange', 'pink', 'purple', 'red', 'white', 'yellow']) {
-      add('llama', carpet + color, 'llama/decor/decor_' + (color === 'light_gray' ? 'silver' : color), 128, 64);
+  for (const color of ['black', 'blue', 'brown', 'cyan', 'gray', 'green', 'light_blue', 'light_gray',
+    'lime', 'magenta', 'orange', 'pink', 'purple', 'red', 'white', 'yellow']) {
+    const legacy = color === 'light_gray' ? 'silver' : color;
+    const decor = 'llama/decor/decor_' + legacy;
+    add('llama', format >= 4 ? carpet + color : format === 3 ? decor : undefined, decor, 128, 64);
+    if (format < 3 || (format === 3 && color === 'light_gray')) {
+      const stem = 'shulker/shulker_' + legacy;
+      add('shulker', format === 3 ? stem : undefined, stem, 64, 64);
     }
-    if (since114) add('llama', carpet + 'trader_llama', 'llama/decor/trader_llama_decor', 128, 64);
   }
+  if (format < 4) add('shulker', format === 2 ? 'shulker/endergolem' : undefined, 'shulker/shulker_undyed', 64, 64);
+  add('llama', since114 ? carpet + 'trader_llama' : undefined, 'llama/decor/trader_llama_decor', 128, 64);
   add('llama', folders ? carpet + 'trader_llama_baby' : undefined, babies ? 'llama/trader_llama_baby' : undefined, 64, 64);
   for (const material of ['iron', 'gold', 'diamond', 'copper', 'netherite']) {
     add('nautilus', format >= 75 ? 'equipment/nautilus_body/' + material : undefined,
