@@ -343,3 +343,68 @@ it('skips ambiguous lambs, incompatible densities, stray wool and unsupported da
   const b = await convert(false, { [lambTga]: sheet(32, 32, 7, 127, true) });
   expect(b.report.details.find(d => d.filename === lambTga)).toMatchObject({ status: 'skipped', warning: true });
 });
+
+it.each([
+  ['1.8.0', '1.20.0'], ['1.14.0', '1.20.50'], ['1.21.4', '1.21.0'],
+  ['1.21.5', '1.21.50'], ['26.3.0', '1.26.60'], ['26.4.0', '1.26.50'],
+])('uses the adult sheets shared by Java %s and Bedrock %s without altering their generation', async (java, bedrock) => {
+  const opts = { java, bedrock };
+  const format = JAVA_VERSIONS.find(v => v.id === java)!.packFormat;
+  const fur = format < 55 ? '_fur' : '_wool';
+  const sheep = 'sheep/sheep';
+  const zombie = 'zombie/zombie';
+  const fox = 'fox/' + (format >= 84 ? 'fox_snow' : 'snow_fox');
+  const javaFiles: Files = {
+    [je + sheep + '.png']: sheet(128, 64, 2),
+    [je + sheep + fur + '.png']: sheet(128, 64, 3),
+    [je + zombie + '.png']: sheet(128, 128, 4, (_, y) => y < 64 ? 255 : 0),
+    [je + zombie + '_n.png']: sheet(128, 128, 5),
+  };
+  if (format >= 4) {
+    javaFiles[je + fox + '.png'] = javaFiles[je + fox + '_sleep.png'] = sheet(96, 64, 6);
+    javaFiles[je + 'zombie/husk.png'] = javaFiles[je + zombie + '.png'];
+  }
+  const b = await convert(true, javaFiles, opts);
+  same(b.out, be + zombie + '.png', sheet(128, 64, 4));
+  const normal = decodeImageToRgbaSync(b.out[be + zombie + '_normal.png'])!;
+  expect([normal.width, normal.height]).toEqual([128, 64]);
+  const combined = b.out[be + sheep + '.tga'];
+  expect(combined).toBeDefined();
+  const back: Files = { [be + sheep + '.tga']: combined, [be + zombie + '.png']: b.out[be + zombie + '.png'],
+    [be + zombie + '_normal.png']: b.out[be + zombie + '_normal.png'] };
+  const arctic = be + 'fox/arctic_fox.png';
+  if (format >= 4) {
+    same(b.out, be + 'zombie/husk.png', sheet(128, 64, 4));
+    const image = decodeImageToRgbaSync(b.out[arctic])!;
+    expect([image.width, image.height]).toEqual([128, 64]);
+    expect(Array.from(image.rgba.slice(6 * 2 * 4, 6 * 2 * 4 + 4))).toEqual([6, 14, 10, 255]);
+    back[arctic] = b.out[arctic];
+  }
+  const j = await convert(false, back, opts);
+  for (const path of [sheep, sheep + fur]) same(j.out, je + path + '.png', javaFiles[je + path + '.png']);
+  const padded = new Uint8Array(128 * 128 * 4);
+  padded.set(decodeImageToRgbaSync(sheet(128, 64, 4))!.rgba);
+  same(j.out, je + zombie + '.png', encodeRgbaToPngSync(128, 128, padded));
+  expect(decodeImageToRgbaSync(j.out[je + zombie + '_n.png'])!.height).toBe(128);
+  if (format < 55) expect(j.out[je + sheep + '_wool_undercoat.png']).toBeUndefined();
+  if (format >= 4) for (const suffix of ['', '_sleep']) expect(j.out[je + fox + suffix + '.png']).toBeDefined();
+});
+
+it('keeps pre-husk renderers, older foxes and layered sheep free of orphan color and material maps', async () => {
+  const old = { java: '1.9.0', bedrock: '1.20.80' };
+  const r = await convert(false, {
+    [be + 'zombie/husk.png']: sheet(64, 32, 1),
+    [be + 'zombie/husk_normal.png']: sheet(64, 32, 2),
+    [be + 'fox/fox.png']: sheet(64, 32, 3),
+  }, old);
+  expect(Object.keys(r.out).filter(p => p.startsWith(je))).toEqual([]);
+  const body = je + 'sheep/sheep';
+  const b = await convert(true, {
+    [body + '.png']: sheet(64, 32, 1),
+    [body + '_fur.png']: sheet(64, 32, 2),
+    [body + '_fur_n.png']: sheet(64, 32, 3),
+    [body + '_s.png']: sheet(64, 32, 4),
+  }, old);
+  expect(Object.keys(b.out).filter(p => p.startsWith(be) && !p.endsWith('/'))).toEqual([be + 'sheep/sheep.tga']);
+  expect(b.report.details.filter(d => d.status === 'skipped' && d.warning)).toHaveLength(2);
+});

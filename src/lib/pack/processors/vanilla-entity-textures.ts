@@ -44,7 +44,7 @@ function visitDonkeySaddlePixels(width: number, visit: (offset: number) => void)
   }
 }
 
-// Java 26.4 and Bedrock 1.26.70 adult zombies use the same box nets:
+// The selected Java and sampled Bedrock adult zombies use the same box nets:
 // head (0,0), body (16,16), arms (40,16), legs (0,16).
 // Both models mirror the left limbs. The Java sheet's lower half is unused.
 const zombieSize = 64;
@@ -62,13 +62,14 @@ function unsupported(warning: string): TextureConversion {
   return { files: [], warning };
 }
 
-/** Exact vanilla references for 26.4 and 1.26.70. No inference for custom geometry. */
+/** The caller gates each layout independently. Never infer custom geometry. */
 export function convertVanillaEntityTexture(
   path: string,
   bytes: Uint8Array,
   toBedrock: boolean,
   readPeer: (path: string) => Uint8Array | undefined,
   usesCustomModel: (entity: string, texture: string) => boolean,
+  legacyFur: boolean,
 ): TextureConversion | undefined {
   if (isUnsupportedSaddlePath(path, toBedrock)) {
     return unsupported(toBedrock ? UNSUPPORTED_JAVA_SADDLE_WARNING : LEGACY_BEDROCK_SADDLE_WARNING);
@@ -82,7 +83,7 @@ export function convertVanillaEntityTexture(
   if (toBedrock && path === JAVA_DONKEY_SADDLE) {
     return unsupported('Donkey saddle requires the matching Java donkey texture');
   }
-  const sheepTexture = /^sheep\/sheep(?:_wool(?:_undercoat)?|_baby)?$/.test(name);
+  const sheepTexture = /^sheep\/sheep(?:_wool(?:_undercoat)?|_fur|_baby)?$/.test(name);
   if (!zombie && !donkey && !sheepTexture) return;
 
   const entity = zombie?.[1] ?? (donkey ? 'donkey' : 'sheep');
@@ -153,22 +154,23 @@ export function convertVanillaEntityTexture(
   }
 
   if (name === sheep + '_baby') return unsupported('Baby sheep has a separate model; its face mapping is not verified');
-  return toBedrock ? packSheep(path, bytes, readPeer) : unpackSheep(path, bytes);
+  return toBedrock ? packSheep(path, bytes, readPeer, legacyFur) : unpackSheep(path, bytes, legacyFur);
 }
 
 function packSheep(
   path: string,
   bytes: Uint8Array,
   readPeer: (path: string) => Uint8Array | undefined,
+  legacyFur: boolean,
 ): TextureConversion {
   const bodyPath = java + sheep + '.png';
-  const woolPath = java + sheep + '_wool.png';
+  const woolPath = java + sheep + (legacyFur ? '_fur.png' : '_wool.png');
   const undercoatPath = java + sheep + '_wool_undercoat.png';
   // Without both sheets, writing the combined override would erase vanilla faces.
   if (path !== bodyPath) return unsupported('Sheep wool requires the matching Java body and wool textures');
   const wool = readPeer(woolPath);
   if (!wool) return unsupported('Sheep body requires the matching Java wool texture');
-  const undercoat = readPeer(undercoatPath);
+  const undercoat = legacyFur ? undefined : readPeer(undercoatPath);
   const body = decodePngToRgbaSync(bytes);
   const coat = decodePngToRgbaSync(wool);
   const under = undercoat && decodePngToRgbaSync(undercoat);
@@ -193,11 +195,11 @@ function packSheep(
   return {
     files: [{ path: bedrock + sheep + '.tga', bytes: encodeRgbaToTgaSync(body.width, body.height * 2, out) }],
     merged: [woolPath, ...(undercoat ? [undercoatPath] : [])],
-    warning: undercoat ? undefined : 'No Java sheep undercoat was supplied; only the supplied body and wool were combined',
+    warning: undercoat || legacyFur ? undefined : 'No Java sheep undercoat was supplied; only the supplied body and wool were combined',
   };
 }
 
-function unpackSheep(path: string, bytes: Uint8Array): TextureConversion {
+function unpackSheep(path: string, bytes: Uint8Array, legacyFur: boolean): TextureConversion {
   const image = readTexture(path, bytes);
   if (!image || !hasScale(image.width, image.height, 64, 64)) {
     return unsupported('Sheep texture does not match the combined vanilla body and wool atlas');
@@ -218,7 +220,8 @@ function unpackSheep(path: string, bytes: Uint8Array): TextureConversion {
     bytes: encodeRgbaToPngSync(image.width, image.height / 2, rgba),
   });
   return {
-    files: [make('', body), make('_wool', wool), ...(ambiguous ? [] : [make('_wool_undercoat', undercoat)])],
-    warning: ambiguous ? 'Sheep texture has no unambiguous Bedrock TGA undercoat mask; body and wool were preserved' : undefined,
+    files: [make('', body), make(legacyFur ? '_fur' : '_wool', wool), ...(legacyFur || ambiguous ? [] : [make('_wool_undercoat', undercoat)])],
+    warning: legacyFur ? 'This Java version uses sheep_fur without a separate dyed undercoat'
+      : ambiguous ? 'Sheep texture has no unambiguous Bedrock TGA undercoat mask; body and wool were preserved' : undefined,
   };
 }

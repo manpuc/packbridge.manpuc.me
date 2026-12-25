@@ -8,30 +8,33 @@ const releases = ['1.20.0', '1.20.50', '1.20.80', '1.21.0', '1.21.50', '1.26.50'
 
 export function mobVersions(java: JavaVersion | null | undefined, bedrock: string | undefined) {
   if (!java || !bedrock || !releases.includes(bedrock)) return;
-  return { java, bedrock };
+  return {
+    java, bedrock,
+    folders: java.packFormat >= 84,
+    babies: bedrock.startsWith('1.26.'),
+    since114: java.packFormat >= 5 || java.id === '1.14.0',
+    since110: java.packFormat >= 3 || java.id === '1.10.0',
+  };
 }
 
-type Versions = NonNullable<ReturnType<typeof mobVersions>>;
+export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
 export type Material = 'glow' | 'magma' | 'phantom' | 'tga' | 'lamb';
 
-export function visitMobSheets({ java, bedrock }: Versions, add: (
+export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
   material?: Material, old?: string, blocked?: string,
 ) => void) {
   const format = java.packFormat;
-  const folders = format >= 84;
-  const babies = bedrock.startsWith('1.26.');
   const hasRenderers = bedrock !== '1.20.0' && bedrock !== '1.20.50';
   if (hasRenderers) {
     const snow = folders ? 'snow_golem/snow_golem' : format >= 4 ? 'snow_golem' : 'snowman';
     add('snow_golem', snow, 'snow_golem', 64, 64);
-    add('polar_bear', format >= 3 || java.id === '1.10.0' ? 'bear/polarbear' : undefined,
+    add('polar_bear', since110 ? 'bear/polarbear' : undefined,
       babies ? 'polar_bear' : 'polarbear', 128, 64, undefined, babies ? 'polarbear' : undefined);
     add('polar_bear', folders ? 'bear/polarbear_baby' : undefined,
       babies ? 'polar_bear/polar_bear_baby' : undefined, 64, 64);
   }
-  const villagers = format >= 5 || java.id === '1.14.0';
-  add('wandering_trader', folders ? 'wandering_trader/wandering_trader' : villagers ? 'wandering_trader' : undefined,
+  add('wandering_trader', folders ? 'wandering_trader/wandering_trader' : since114 ? 'wandering_trader' : undefined,
     'wandering_trader', 64, 64);
   add('glow_squid', format >= 7 ? 'squid/glow_squid' : undefined,
     'glow_squid/glow_squid', 64, 32, 'glow');
@@ -44,11 +47,12 @@ export function visitMobSheets({ java, bedrock }: Versions, add: (
     64, modernCube ? 64 : 32, 'magma', babies ? 'slime/magmacube' : undefined,
     modernCube === (format >= 46) ? undefined : 'Magma cube sheets use different slice layouts in these versions');
 
+  if (!since110) add('husk', undefined, 'zombie/husk', 64, 32);
   add('sheep', folders ? 'sheep/sheep_baby' : undefined, babies ? 'sheep/sheep_baby' : undefined, 32, 32, 'lamb');
 
   // Post Village & Pillage, the biome, occupation and badge are separate layers.
   // Only the adult zombie biome uses hyphens. Both baby controllers use underscores.
-  if (villagers) {
+  if (since114) {
     for (const id of ['villager', 'zombie_villager']) {
       const zombie = id === 'zombie_villager';
       const j = id + '/', b = id + '2/';
@@ -86,7 +90,7 @@ export function visitMobSheets({ java, bedrock }: Versions, add: (
     add('cat', folders ? 'cat/cat_' + color + '_baby' : undefined, babies ? 'cat/' + name + '_baby' : undefined, 32, 32);
   }
   for (const state of ['aggressive', 'brown', 'lazy', 'playful', 'weak', 'worried']) {
-    if (villagers) {
+    if (since114) {
       add('panda', 'panda/' + (folders ? 'panda_' + state : state + '_panda'),
         'panda/panda_' + (state === 'weak' ? 'sneezy' : state), 64, 64);
     }
@@ -104,7 +108,7 @@ export function visitMobSheets({ java, bedrock }: Versions, add: (
       'lime', 'magenta', 'orange', 'pink', 'purple', 'red', 'white', 'yellow']) {
       add('llama', carpet + color, 'llama/decor/decor_' + (color === 'light_gray' ? 'silver' : color), 128, 64);
     }
-    if (villagers) add('llama', carpet + 'trader_llama', 'llama/decor/trader_llama_decor', 128, 64);
+    if (since114) add('llama', carpet + 'trader_llama', 'llama/decor/trader_llama_decor', 128, 64);
   }
   add('llama', folders ? carpet + 'trader_llama_baby' : undefined, babies ? 'llama/trader_llama_baby' : undefined, 64, 64);
   for (const material of ['iron', 'gold', 'diamond', 'copper', 'netherite']) {

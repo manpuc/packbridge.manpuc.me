@@ -554,6 +554,9 @@ export async function convertBuffer(
     (referenceEngine === '1.26.60' || referenceEngine === '1.26.70');
   const mobPair = crossEdition && options.enableModelConversion
     ? mobVersions(toBedrock ? sourceJavaVersion : targetJavaVersion, referenceEngine) : undefined;
+  // These adult nets are shared across the sampled renderers. Keep the
+  // leather, saddle and drowned rules tied to their original version gates.
+  const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
   const modelBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair || mobPair) && options.enableModelConversion
     ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles()))
     : undefined;
@@ -563,10 +566,10 @@ export async function convertBuffer(
   const foxPairs = crossEdition && options.enableModelConversion
     ? [...activeFiles()].filter(([path]) => isFoxTexturePath(path, toBedrock))
     : [];
-  const foxModelOverride = foxPairs.length > 0 && vanillaPair && (toBedrock
+  const foxModelOverride = foxPairs.length > 0 && mobPair && (toBedrock
     ? [...(modelBindings?.identifiers ?? [])].some(name => /^fox(?:$|_|[0-9])/.test(name))
     : !!modelBindings?.identifiers.has('minecraft:fox') || hasBedrockFoxModel(activeFiles()));
-  const convertFox = createFoxTextureConverter(foxPairs, toBedrock, vanillaPair, path =>
+  const convertFox = createFoxTextureConverter(foxPairs, toBedrock, mobPair, path =>
     foxModelOverride || !!modelBindings?.textures.has(path.toLowerCase().replace(/\.(?:png|tga)$/, '')));
   const mergedVanillaTextures = new Map<string, string>();
   const leatherOverlays = toBedrock && (vanillaPair || referencePair)
@@ -1181,7 +1184,9 @@ export async function convertBuffer(
         recordTrackedSkip(path, 'Preferred Bedrock model TGA is present', 'UNSUPPORTED_TARGET', true);
         continue;
       }
-      if (convertLeather || foxAsset || isBedrock26ZombieSheepToJava264 || reference?.companion) {
+      const adultSheet = sharedAdultSheets &&
+        /^(?:assets\/minecraft\/)?textures\/entity\/(?:zombie\/(?:zombie|husk)|sheep\/sheep(?:_wool(?:_undercoat)?|_fur)?)\.(?:png|tga)$/i.test(relativePath);
+      if (convertLeather || foxAsset || adultSheet || reference?.companion) {
         if (leatherOverlays?.has(relativePath)) {
           recordTrackedSkip(path, 'Unused by the Java leather item model', 'UNSUPPORTED_TARGET');
           continue;
@@ -1215,21 +1220,20 @@ export async function convertBuffer(
               (texture) => drownedModelOverride || !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase()),
             )
           : undefined;
-        const allowVanillaEntity = vanillaPair || (
-          isBedrock26ZombieSheepToJava264 &&
-          /^textures\/entity\/(?:zombie\/(?:zombie|husk)|sheep\/sheep(?:_wool(?:_undercoat)?|_baby)?)\.(?:png|tga)$/i.test(relativePath)
-        );
+        const allowVanillaEntity = vanillaPair || adultSheet ||
+          (isBedrock26ZombieSheepToJava264 && /^textures\/entity\/sheep\/sheep_baby\.(?:png|tga)$/i.test(relativePath));
         const convertLayers = reference?.material === 'lamb' ? convertLamb : convertPhantom;
         const layered = reference?.companion && !reference.blocked && (!toBedrock || relativePath.endsWith('.png'))
           ? convertLayers(content, reference.target, reference.companion, toBedrock, toBedrock ? readPeer(reference.companion) : undefined)
           : undefined;
-        const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && options.enableModelConversion &&
+        const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && !reference?.blocked && options.enableModelConversion &&
           reference?.model !== 'pig' && reference?.model !== 'nautilus' && !reference?.companion ? convertVanillaEntityTexture(
           relativePath, content, toBedrock, readPeer,
           (entity, texture) => !!modelBindings?.identifiers.has(entity) ||
             !!modelBindings?.identifiers.has(entity + '_baby') || !!modelBindings?.identifiers.has(entity + '_wool') ||
             !!modelBindings?.identifiers.has('minecraft:' + entity) ||
-            !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase())
+            !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase()),
+          !!mobPair && mobPair.java.packFormat < 55,
         ) : undefined);
         if (special?.preserve) {
           vanillaTextureWarning = special.warning;
@@ -1412,7 +1416,7 @@ export async function convertBuffer(
             continue;
           }
           let labContent = content;
-          if (reference || baseBedrock === 'textures/entity/shield.png' || (vanillaPair && options.enableModelConversion && BE_ZOMBIE.test(baseBedrock))) {
+          if (reference || baseBedrock === 'textures/entity/shield.png' || (sharedAdultSheets && options.enableModelConversion && BE_ZOMBIE.test(baseBedrock))) {
             const color = writtenColorLayout(baseBedrock);
             const dims = getPngDimensions(content);
             if (!color || !dims || dims.width !== color.width || dims.height !== color.sourceHeight) {
@@ -3330,7 +3334,7 @@ export async function convertBuffer(
         }
 
         const formattedBase = formatTargetJavaPath(baseJava);
-        const zombie = isBedrock26ZombieSheepToJava264 && options.enableModelConversion === true && BE_ZOMBIE.test(group.baseBedrockTexturePath);
+        const zombie = sharedAdultSheets && options.enableModelConversion === true && BE_ZOMBIE.test(group.baseBedrockTexturePath);
         const villager = BE_ZOMBIE_VILLAGER.test(group.baseBedrockTexturePath);
         const checkLayout = !!reference || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;

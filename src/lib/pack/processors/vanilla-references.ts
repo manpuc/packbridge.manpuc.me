@@ -228,7 +228,13 @@ export function createVanillaReferences(
         getTargetContext(alias, direction) === destination) references.set(alias, inactive);
   });
   return (path: string, pbr = false) => {
-    const ref = references.get(path.toLowerCase().replace(/\.tga$/, '.png'));
+    const source = path.toLowerCase().replace(/\.tga$/, '.png');
+    const ref = references.get(source);
+    if (versions && pbr && /\/entity\/sheep\/sheep(?:_fur|_wool(?:_undercoat)?)?\.png$/.test(source) &&
+        !overridden.has('sheep') && !bindings.textures.has(source.slice(0, -4))) {
+      return { target: source, width: 64, height: 32, shift: 0, custom: false,
+        blocked: 'Sheep PBR requires the same skin and wool composition as the color atlas' } as VanillaReference;
+    }
     if (pbr && !ref?.blocked && ref?.material === 'lamb') {
       return { ...ref, blocked: 'Baby sheep PBR cannot be split across the combined wool and skin mask' };
     }
