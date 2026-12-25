@@ -12,8 +12,8 @@ const mobFamilies = new Set((
   'copper_golem cow creaking creeper dolphin dragon elytra enderdragon enderman endermite fish fox frog frostbite ' +
   'ghast glow_squid goat guardian happy_ghast harness hoglin horse horse2 illager iron_golem llama nautilus ' +
   'npc panda parched parrot phantom pig piglin player polarbear polar_bear rabbit sheep shulker silverfish ' +
-  'skeleton slime sniffer snow_golem spider squid strider sulfur_cube tadpole turtle vex villager villager2 ' +
-  'wandering_trader warden witch wither wither_boss wolf zoglin zombie zombie_villager zombie_villager2'
+  'skeleton slime sniffer snow_golem snowman spider spider_eyes phantom_eyes squid strider sulfur_cube tadpole turtle vex villager villager2 ' +
+  'wandering_trader warden witch wither wither_boss wolf zoglin zombie zombie_villager zombie_villager2 zombie_pigman'
 ).split(' '));
 const bedrockMobFiles = new Set('saddle saddle_v2 agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
 

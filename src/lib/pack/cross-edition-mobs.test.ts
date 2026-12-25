@@ -1,0 +1,345 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { expect, it } from 'vitest';
+import { convertBuffer } from './convert-core';
+import { decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './processors/image';
+import { JAVA_VERSIONS } from './versions';
+
+const je = 'assets/minecraft/textures/entity/';
+const be = 'textures/entity/';
+const json = (value: unknown) => strToU8(JSON.stringify(value));
+type Files = Record<string, Uint8Array>;
+type Settings = { java?: string; bedrock?: string; beta?: boolean | null; pbr?: boolean; auto?: boolean };
+
+async function convert(toBedrock: boolean, files: Files,
+  { java = '26.4.0', bedrock = '1.26.70', beta = true, pbr = true, auto = false }: Settings = {}) {
+  const format = JAVA_VERSIONS.find(v => v.id === java)!.packFormat;
+  const input = toBedrock
+    ? { ...files, 'pack.mcmeta': json({ pack: { pack_format: format, description: 'test' } }) }
+    : { ...files, 'manifest.json': json({ format_version: 2, header: { name: 'test', min_engine_version: bedrock.split('.').map(Number) } }) };
+  const { buffer, report } = await convertBuffer(zipSync(input, { level: 0 }).slice().buffer, 'test.zip', {
+    direction: toBedrock ? 'java-to-bedrock' : 'bedrock-to-java',
+    javaVersionId: java, bedrockVersionId: bedrock,
+    ...(!auto && (toBedrock ? { sourceJavaVersionId: java } : { sourceBedrockVersionId: bedrock })),
+    ...(beta !== null && { enableModelConversion: beta }),
+    enableGuiConversion: false, enablePbrConversion: pbr, enableAudioReencode: false,
+  });
+  const out = unzipSync(buffer);
+  expect(report.errorCount).toBe(0);
+  if (toBedrock && out['textures/textures_list.json']) {
+    expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual(
+      Object.keys(out).filter(p => /^textures\/.*\.(png|tga)$/.test(p)).sort());
+  }
+  return { out, report };
+}
+
+function sheet(w: number, h: number, tag: number, alpha: number | ((x: number, y: number) => number) = 255, tga = false) {
+  const rgba = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const x = i % w, y = Math.floor(i / w);
+    rgba[i * 4] = tag + (x >> 8) + 8 * (y >> 8);
+    rgba[i * 4 + 1] = x;
+    rgba[i * 4 + 2] = y;
+    rgba[i * 4 + 3] = typeof alpha === 'number' ? alpha : alpha(x, y);
+  }
+  return (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(w, h, rgba);
+}
+
+function same(out: Files, path: string, expected: Uint8Array) {
+  expect(out[path] !== undefined, path).toBe(true);
+  const image = decodeImageToRgbaSync(out[path])!;
+  const source = decodeImageToRgbaSync(expected)!;
+  expect([image.width, image.height]).toEqual([source.width, source.height]);
+  expect(Buffer.from(image.rgba).equals(Buffer.from(source.rgba)), path).toBe(true);
+}
+
+function orders(files: Files) {
+  return [files, Object.fromEntries(Object.entries(files).reverse())];
+}
+
+const direct = [
+  ['bear/polarbear', 'polar_bear', 128, 64],
+  ['bear/polarbear_baby', 'polar_bear/polar_bear_baby', 64, 64],
+  ['snow_golem/snow_golem', 'snow_golem', 64, 64],
+  ['wandering_trader/wandering_trader', 'wandering_trader', 64, 64],
+  ['squid/glow_squid', 'glow_squid/glow_squid', 64, 32],
+  ['squid/glow_squid_baby', 'glow_squid/glow_squid_baby', 32, 32],
+] as const;
+
+for (const forward of [true, false]) {
+  it.each([1, 2, 3, 4, 8, 16])('keeps rectangular sheet coordinates and material masks at %ix, JE source=' + forward, async scale => {
+    const files: Files = {}, expected: Files = {};
+    for (const [i, [java, bedrock, w, h]] of direct.entries()) {
+      const glow = bedrock.startsWith('glow_squid/');
+      const a = je + java + '.png', b = be + bedrock + (glow ? '.tga' : '.png');
+      const mask = (n: number) => (x: number, y: number) => (x + 3 * y) % 11 ? n : 0;
+      const javaSheet = sheet(w * scale, h * scale, i, mask(255));
+      const beSheet = sheet(w * scale, h * scale, i, mask(glow ? 90 : 255), glow);
+      files[forward ? a : b] = forward ? javaSheet : beSheet;
+      expected[forward ? b : a] = forward ? beSheet : javaSheet;
+    }
+    const { out, report } = await convert(forward, files, { auto: scale === 3 });
+    for (const [path, bytes] of Object.entries(expected)) same(out, path, bytes);
+    expect(report.convertedCount).toBe(direct.length + (forward ? 2 : 1)); // metadata, plus BE texture list
+  }, 30000);
+
+  it('selects the active material over obsolete names, alternate extensions and orphan maps, JE source=' + forward, async () => {
+    const input = forward ? je + 'squid/glow_squid' : be + 'glow_squid/glow_squid';
+    const target = forward ? be + 'glow_squid/glow_squid' : je + 'squid/glow_squid';
+    const aux = forward ? '_n.png' : '_normal.png';
+    const map = forward ? '_normal.png' : '_n.png';
+    for (const files of orders({
+      [input + '.png']: sheet(128, 64, forward ? 8 : 21),
+      [input + '.tga']: sheet(128, 64, forward ? 21 : 8, 90, true),
+      [input + aux]: sheet(128, 64, 62),
+      [(forward ? je + 'glow_squid/glow_squid' : be + 'squid/glow_squid') + '.png']: sheet(128, 64, 80),
+    })) {
+      const { out, report } = await convert(forward, files);
+      const destination = target + (forward ? '.tga' : '.png');
+      same(out, destination, sheet(128, 64, 8, forward ? 90 : 255));
+      expect(out[target + (forward ? '.png' : '.tga')]).toBeUndefined();
+      expect(out[target + map]).toBeDefined();
+      expect(report.details.filter(d => d.status === 'converted' && d.outputPath === destination)).toHaveLength(1);
+    }
+    const invalid = await convert(forward, {
+      [input + '.png']: sheet(96, 48, 2),
+      [input + aux]: sheet(64, 32, 3),
+    });
+    expect(Object.keys(invalid.out).filter(p => p.includes('glow_squid'))).toEqual([]);
+    expect(invalid.report.details.filter(d => d.status === 'skipped' && d.warning)).toHaveLength(2);
+  });
+
+  it('uses separate Java and Bedrock folder boundaries, JE source=' + forward, async () => {
+    for (const [java, bedrock, j, b] of [
+      ['1.21.11', '1.26.70', 'snow_golem', 'polar_bear'],
+      ['26.1.0', '1.21.50', 'snow_golem/snow_golem', 'polarbear'],
+      ['1.14.0', '1.20.80', 'snow_golem', 'polarbear'],
+      ['1.12.2', '1.26.50', 'snowman', 'polar_bear'],
+      ['26.4.0', '1.26.60', 'snow_golem/snow_golem', 'polar_bear'],
+    ]) {
+      const input = {
+        [(forward ? je + j : be + 'snow_golem') + '.png']: sheet(64, 64, 40),
+        [(forward ? je + 'bear/polarbear' : be + b) + '.png']: sheet(128, 64, 50),
+      };
+      const { out } = await convert(forward, input, { java, bedrock });
+      same(out, (forward ? be + 'snow_golem' : je + j) + '.png', sheet(64, 64, 40));
+      same(out, (forward ? be + b : je + 'bear/polarbear') + '.png', sheet(128, 64, 50));
+    }
+  });
+
+  it('gates model images, old names and data maps without affecting stone, JE source=' + forward, async () => {
+    const files = {
+      [(forward ? je + 'snowman' : be + 'polar_bear') + '.png']: sheet(64, 64, 10),
+      [(forward ? je + 'phantom_eyes' : be + 'glow_squid/glow_squid_normal') + '.png']: sheet(64, 32, 11),
+      [forward ? 'assets/minecraft/textures/blocks/stone.png' : 'textures/blocks/stone.png']: sheet(16, 16, 12),
+    };
+    for (const beta of [false, null]) {
+      const { out } = await convert(forward, files, { java: '1.12.2', beta });
+      expect(Object.keys(out).filter(p => p.includes('/entity/'))).toEqual([]);
+      expect(Object.keys(out).some(p => p.endsWith('/stone.png'))).toBe(true);
+    }
+  });
+}
+
+it('reserves the eight magma slices and the inner cube for their own alpha codes', async () => {
+  for (const scale of [1, 3]) {
+    const n = 64 * scale;
+    const mask = (x: number, y: number) => {
+      const u = Math.floor(x / scale), v = Math.floor(y / scale);
+      if ((v >= 40 && v < 44 && u >= 28 && u < 36) || (v >= 44 && v < 48 && u >= 24 && u < 40)) return 29;
+      return v < 36 && (v % 9 === 8 || (u % 32 >= 8 && u % 32 < 24)) ? 126 : 0;
+    };
+    const a = sheet(n, n, 9, (x, y) => mask(x, y) ? 255 : 0);
+    const b = sheet(n, n, 9, mask, true);
+    for (const [java, bedrock, stem] of [['1.21.4', '1.21.50', 'magmacube'], ['26.4.0', '1.26.70', 'magmacube_v2']]) {
+      const j = je + 'slime/magmacube.png', k = be + 'slime/' + stem + '.tga';
+      same((await convert(true, { [j]: a }, { java, bedrock })).out, k, b);
+      same((await convert(false, { [k]: b }, { java, bedrock })).out, j, a);
+    }
+  }
+});
+
+it('composes a separate Phantom eye mask and splits the marked pixels on the reverse path', async () => {
+  for (const java of ['1.21.11', '26.1.0', '26.4.0']) {
+    const stem = je + (java === '1.21.11' ? 'phantom' : 'phantom/phantom');
+    const eye = (x: number, y: number) => y === 6 && [5, 6, 10, 11].includes(x);
+    const eyes = sheet(64, 64, 62, (x, y) => eye(x, y) ? 255 : 0);
+    const bedrock = be + 'phantom.tga';
+    for (const files of orders({ [stem + '.png']: sheet(64, 64, 18), [stem + '_eyes.png']: eyes })) {
+      const { out, report } = await convert(true, files, { java });
+      expect(out[bedrock]).toBeDefined();
+      const image = decodeImageToRgbaSync(out[bedrock])!;
+      expect(report.convertedCount).toBe(3);
+      expect(Object.keys(out).filter(p => p.includes('phantom'))).toEqual([bedrock]);
+      for (const [x, y] of [[5, 6], [11, 6], [29, 35]]) {
+        const idx = 4 * (y * 64 + x);
+        expect(Array.from(image.rgba.subarray(idx, idx + 4))).toEqual(eye(x, y) ? [62, x, y, 18] : [18, x, y, 255]);
+      }
+      const reverse = await convert(false, { [bedrock]: out[bedrock] }, { java });
+      const layer = decodeImageToRgbaSync(reverse.out[stem + '_eyes.png'])!;
+      const base = decodeImageToRgbaSync(reverse.out[stem + '.png'])!;
+      expect(reverse.report.convertedCount).toBe(3);
+      expect(layer.rgba.filter((a, i) => i % 4 === 3 && a > 0)).toHaveLength(4);
+      const idx = 4 * (6 * 64 + 5);
+      expect(Array.from(layer.rgba.subarray(idx, idx + 4))).toEqual([62, 5, 6, 255]);
+      expect(base.rgba[idx + 3]).toBe(255);
+    }
+  }
+});
+
+it('respects model overrides and refuses unknown light masks', async () => {
+  const stem = 'squid/glow_squid.png';
+  const custom = await convert(true, {
+    [je + stem]: sheet(33, 65, 28),
+    'assets/minecraft/optifine/cem/glow_squid.jem': json({}),
+  });
+  same(custom.out, be + stem, sheet(33, 65, 28));
+  expect(custom.report.details.find(d => d.filename === je + stem)?.warning).toBe(true);
+  const mixed = await convert(false, {
+    [be + 'glow_squid/glow_squid.tga']: sheet(64, 32, 9, x => x ? 90 : 101, true),
+  });
+  expect(mixed.report.details.find(d => d.filename.endsWith('.tga'))).toMatchObject({ status: 'skipped', warning: true });
+});
+
+for (const forward of [true, false]) {
+  it('separates adult, baby, biome, job and level renderer slots, JE source=' + forward, async () => {
+    const input: Files = {}, expected: Files = {};
+    function pair(j: string, b: string) {
+      const java = je + j + '.png', bedrock = be + b;
+      const color = sheet(64, 64, Object.keys(input).length + 1, (x, y) => (x + y) % 5 ? 255 : 0, !forward && b.endsWith('.tga'));
+      input[forward ? java : bedrock] = color;
+      expected[forward ? bedrock : java] = color;
+    }
+    for (const id of ['villager', 'zombie_villager']) {
+      const zombie = id === 'zombie_villager';
+      const base = id + '2/';
+      const name = zombie ? 'zombie-villager' : 'villager';
+      pair(id + '/' + id, base + name + '.png');
+      pair(id + '/' + id + '_baby', base + name + '_baby.png');
+      for (const region of ['desert', 'jungle', 'plains', 'savanna', 'snow', 'swamp', 'taiga']) {
+        pair(id + '/baby/' + region, base + 'biomes/biome_' + region + '_baby.png');
+        pair(id + '/type/' + region, base + 'biomes/biome' + (zombie ? '-' + region + '-zombie' : '_' + region) + '.png');
+      }
+      pair(id + '/profession/mason', base + 'professions/stonemason.tga');
+      pair(id + '/profession/cleric', base + 'professions/cleric.tga');
+    }
+    pair('villager/profession_level/diamond', 'villager2/levels/level_diamond.png');
+    for (const files of orders(input)) {
+      const { out, report } = await convert(forward, files);
+      for (const [path, bytes] of Object.entries(expected)) {
+        same(out, path, bytes);
+        if (forward && path.endsWith('.tga')) expect(out[path][2]).toBe(2);
+      }
+      expect(report.skippedCount).toBe(0);
+    }
+  });
+
+  it('keeps overlays, color variants and independent equipment at their native density, JE source=' + forward, async () => {
+    const cases: [string, string, number, number][] = [
+      ['skeleton/bogged_overlay', 'skeleton/bogged_clothes', 64, 32],
+      ['cat/cat_british_shorthair_baby', 'cat/britishshorthair_baby', 32, 32],
+      ['cat/cat_siamese_baby', 'cat/siamese_baby', 32, 32],
+      ['panda/weak_panda_baby', 'panda/panda_weak_baby', 64, 64],
+      ['ghast/happy_ghast_baby', 'happy_ghast/ghastling', 64, 64],
+      ['horse/horse_markings_white_baby', 'horse2/baby_horse_markings_white', 64, 64],
+      ['equipment/llama_body/light_gray', 'llama/decor/decor_silver', 128, 64],
+      ['equipment/llama_body/trader_llama_baby', 'llama/trader_llama_baby', 64, 64],
+      ['equipment/nautilus_body/copper', 'nautilus/armor/nautilus_armor_copper', 128, 128],
+      ['equipment/nautilus_saddle/saddle', 'nautilus/nautilus_saddle', 128, 128],
+      ['strider/strider_cold', 'strider/strider_suffocated', 64, 128],
+    ];
+    const input: Files = {}, expected: Files = {};
+    for (const [index, [j, b, w, h]] of cases.entries()) {
+      const src = forward ? je + j : be + b, dst = forward ? be + b : je + j;
+      const bytes = sheet(w * 2, h * 2, index, (x, y) => (x + y) % 256, !forward);
+      input[src + (forward ? '.png' : '.tga')] = bytes;
+      expected[dst + '.png'] = bytes;
+    }
+    const { out } = await convert(forward, input);
+    for (const [path, bytes] of Object.entries(expected)) same(out, path, bytes);
+  });
+
+  it('swaps only the pig saddle box nets and carries its normal map, JE source=' + forward, async () => {
+    const j = je + 'equipment/pig_saddle/saddle', b = be + 'saddle_v2';
+    const [src, dst] = forward ? [j, b] : [b, j];
+    const files = {
+      [src + '.png']: sheet(192, 192, 42),
+      [src + (forward ? '_n.png' : '_normal.png')]: sheet(192, 192, 71),
+    };
+    for (const order of orders(files)) {
+      const { out } = await convert(forward, order);
+      expect(out[be + 'saddle.png']).toBeUndefined();
+      for (const ext of ['.png', forward ? '_normal.png' : '_n.png']) {
+        expect(out[dst + ext]).toBeDefined();
+        const img = decodeImageToRgbaSync(out[dst + ext])!;
+        for (const [x, y, sourceY] of [[29, 43, 19], [31, 19, 43], [43, 10, 34], [31, 10, 10], [3, 29, 29]]) {
+          const p = ((y * 3 + 1) * img.width + x * 3 + 1) * 4;
+          if (ext === '.png') expect(img.rgba[p + 2]).toBe(sourceY * 3 + 1);
+          else expect(img.width).toBe(192);
+        }
+      }
+    }
+  });
+}
+
+it('never projects a baby onto an older adult or creates a free-standing map', async () => {
+  const s = be + 'zombie_villager2/biomes/biome_plains_baby';
+  const { out, report } = await convert(false, {
+    [s + '.png']: sheet(64, 64, 23),
+    [s + '_normal.png']: sheet(64, 64, 24),
+    [be + 'zombie_villager2/biomes/biome-plains-zombie.png']: sheet(64, 64, 25),
+  }, { java: '1.21.11' });
+  same(out, je + 'zombie_villager/type/plains.png', sheet(64, 64, 25));
+  expect(Object.keys(out).filter(p => /baby|_n\.png/.test(p))).toEqual([]);
+  expect(report.details.find(d => d.filename === s + '.png')).toMatchObject({ status: 'skipped', warning: true });
+});
+
+const lamb = je + 'sheep/sheep_baby.png';
+const fleece = je + 'sheep/sheep_wool_baby.png';
+const lambTga = be + 'sheep/sheep_baby.tga';
+
+it.each([1, 2, 3, 4, 8, 16])('joins and splits the baby sheep tint mask at %ix', async scale => {
+  const side = 32 * scale;
+  const face = (x: number, y: number) => x < side && (x + 5 * y) % 13 !== 0;
+  const tint = (x: number, y: number) => face(x, y) && y % 3 === 1;
+  const input = {
+    [lamb]: sheet(side * 2, side, 31, (x, y) => face(x, y) ? 255 : 0),
+    [fleece]: sheet(side * 2, side, 31, (x, y) => tint(x, y) ? 255 : 0),
+  };
+  const packed = sheet(side, side, 31, (x, y) => tint(x, y) ? 255 : face(x, y) ? 1 : 0, true);
+  const versions = { java: scale === 3 ? '26.1.0' : '26.4.0', bedrock: scale === 2 ? '1.26.50' : '1.26.70' };
+  const a = await convert(true, input, versions);
+  same(a.out, lambTga, packed);
+  expect(a.report.details.filter(d => d.outputPath === lambTga)).toHaveLength(2);
+  expect(a.report.convertedCount).toBe(3);
+  const b = await convert(false, { [lambTga]: packed }, versions);
+  expect(b.report.convertedCount).toBe(3);
+  for (const p of [lamb, fleece]) {
+    const actual = decodeImageToRgbaSync(b.out[p])!;
+    const expected = decodeImageToRgbaSync(input[p])!;
+    expect([actual.width, actual.height]).toEqual([side * 2, side]);
+    for (let i = 0; i < actual.rgba.length; i += 4) {
+      if (expected.rgba[i + 3] === 0) expected.rgba.fill(0, i, i + 4);
+      if (actual.rgba[i + 3] === 0) actual.rgba.fill(0, i, i + 4);
+    }
+    expect(Buffer.from(actual.rgba).equals(Buffer.from(expected.rgba))).toBe(true);
+  }
+}, 15000);
+
+it('skips ambiguous lambs, incompatible densities, stray wool and unsupported data maps explicitly', async () => {
+  const body = sheet(64, 32, 7, x => x < 32 ? 255 : 0);
+  const wool = sheet(64, 32, 7, x => x < 16 ? 255 : 0);
+  for (const files of [
+    { [lamb]: body }, { [fleece]: wool }, { [lamb]: body, [fleece]: sheet(128, 64, 7) },
+    { [lamb]: sheet(64, 32, 7), [fleece]: wool },
+    { [lamb]: body, [fleece]: sheet(64, 32, 10, x => x < 2 ? 255 : 0) },
+  ]) {
+    const { out, report } = await convert(true, files);
+    expect(Object.keys(out).filter(p => p.includes('/sheep/'))).toEqual([]);
+    expect(report.details.filter(d => d.warning && d.status === 'skipped')).toHaveLength(Object.keys(files).length);
+  }
+  const a = await convert(true, { [lamb]: body, [fleece]: wool, [lamb.replace('.png', '_n.png')]: body });
+  expect(a.out[lambTga]).toBeDefined();
+  expect(a.report.details.find(d => d.filename.endsWith('_n.png'))).toMatchObject({ status: 'skipped', warning: true });
+  const b = await convert(false, { [lambTga]: sheet(32, 32, 7, 127, true) });
+  expect(b.report.details.find(d => d.filename === lambTga)).toMatchObject({ status: 'skipped', warning: true });
+});

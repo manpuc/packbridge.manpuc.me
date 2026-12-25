@@ -1,3 +1,4 @@
+import { magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { getActiveMappings, getFallbackMappings, getTargetContext } from '../rules';
@@ -40,7 +41,10 @@ interface VanillaReference {
   height: number;
   custom: boolean;
   shift: number;
-  retired?: string;
+  blocked?: string;
+  material?: Material;
+  preferTga?: boolean;
+  companion?: string;
   model?: string;
 }
 
@@ -61,11 +65,17 @@ export function createVanillaReferences(
   toBedrock: boolean,
   entries: Iterable<[string, Uint8Array]>,
   bindings: { identifiers: Set<string>; textures: Set<string> },
+  includeCurrent: boolean,
+  versions: ReturnType<typeof mobVersions>,
 ) {
   const overridden = new Set<string>();
   const present = new Set<string>();
+  const tga = new Set<string>();
   for (const id of bindings.identifiers) {
     const mob = id.replace(/^minecraft:/, '').replace(/(?:_baby|_v2)?[0-9]*$/, '');
+    overridden.add(mob);
+    if (mob === 'trader_llama') overridden.add('llama');
+    if (mob === 'zombie_nautilus') overridden.add('nautilus');
     if (/^(?:zombie_pigman|zombie_piglin|zombified_piglin)$/.test(mob)) overridden.add('piglin');
     if (/^(?:horse|mule|donkey|skeleton_horse|zombie_horse)$/.test(mob)) overridden.add('mount');
     if (/^(?:bat|blaze|mooshroom|villager)$/.test(mob)) overridden.add(mob);
@@ -76,14 +86,39 @@ export function createVanillaReferences(
   }
   for (const [path, bytes] of entries) {
     if (/^(?:assets\/minecraft\/)?textures\/entity\/.+\.(?:png|tga)$/i.test(path)) {
-      present.add(path.toLowerCase().replace(/\.tga$/, '.png'));
+      const png = path.toLowerCase().replace(/\.tga$/, '.png');
+      present.add(png);
+      if (/\.tga$/i.test(path)) tga.add(png);
     }
     if (toBedrock) {
       const item = /^assets\/minecraft\/equipment\/([a-z_]+)\.json$/i.exec(path)?.[1];
+      if (item === 'saddle') {
+        for (const type of ['nautilus', 'pig']) {
+          if (!usesStandardLayer(bytes, type + '_saddle', 'saddle')) overridden.add(type);
+        }
+      }
+      if (item?.endsWith('_carpet') || item?.startsWith('trader_llama')) {
+        if (!usesStandardLayer(bytes, 'llama_body', item.replace(/_carpet$/, ''))) overridden.add('llama');
+      }
+      if (item && metals.includes(item) && !usesStandardLayer(bytes, 'nautilus_body', item)) overridden.add('nautilus');
       if (item === 'turtle_scute' && !usesStandardLayer(bytes, 'humanoid', item)) overridden.add('helmet');
       if (item && metals.includes(item) && !usesStandardLayer(bytes, 'horse_body', item)) overridden.add(item);
     } else if (/^(?:models|render_controllers)\/.+\.json$/i.test(path)) {
       const text = strFromU8(bytes);
+      for (const match of text.matchAll(/"(?:geometry|controller\.render)\.([a-z0-9_]+)/gi)) {
+        const name = match[1].toLowerCase().replace(/_v\d+$/, '');
+        overridden.add(name);
+        if (/^villager_v\d+_/.test(name)) overridden.add('villager');
+        if (/^zombie_villager_v\d+_/.test(name) || name === 'villagerzombie' || name === 'zombie') overridden.add('zombie_villager');
+        if (name === 'saddle') overridden.add('pig');
+        if (name === 'nautilus_saddle' || name === 'nautilus_armor') overridden.add('nautilus');
+        if (name === 'skeleton' || name === 'bogged_clothes') overridden.add('bogged');
+        if (name === 'lavaslime') overridden.add('magma_cube');
+        if (name === 'polarbear') overridden.add('polar_bear');
+        if (name === 'snowgolem') overridden.add('snow_golem');
+        if (name === 'squid') overridden.add('glow_squid');
+        if (name === 'villager') overridden.add('wandering_trader');
+      }
       if (/"(?:geometry\.pig(?:lin|zombie)(?:\.baby)?(?:\.v1\.8)?|controller\.render\.zombie_pigman(?:\.v2)?)[":]/i.test(text)) overridden.add('piglin');
       if (/"(?:geometry|controller\.render)\.(?:horse|donkey|mule|zombie_horse|skeleton_horse)(?:\.v[234])?[":]/i.test(text)) overridden.add('mount');
       for (const match of text.matchAll(/"(?:geometry|controller\.render)\.(blaze|bat|mooshroom|villager)(?:[._]v\d[^"]*)?"/gi)) {
@@ -96,7 +131,7 @@ export function createVanillaReferences(
     }
   }
   const references = new Map<string, VanillaReference>();
-  for (const pair of pairs) {
+  for (const pair of includeCurrent ? pairs : []) {
     const source = toBedrock ? pair.je : pair.be;
     const mapped = getTargetContext(source, toBedrock ? 'java-to-bedrock' : 'bedrock-to-java');
     const generic = toBedrock ? source.slice('assets/minecraft/'.length) : 'assets/minecraft/' + source;
@@ -120,7 +155,7 @@ export function createVanillaReferences(
       shift: pair.role === 'turtle' && !custom ? (toBedrock ? -1 : 1) : 0,
     });
   }
-  for (const { je, be, old, role } of modelSheets) {
+  for (const { je, be, old, role } of includeCurrent ? modelSheets : []) {
     if (toBedrock && (role === 'mount' || role === 'villager')) continue;
     const javaPath = java + 'entity/' + je + '.png';
     const bedrockPath = 'textures/entity/' + be + '.png';
@@ -145,7 +180,7 @@ export function createVanillaReferences(
     if (!toBedrock && previous && (role !== 'villager' || present.has(source))) {
       const original = getTargetContext(previous, direction);
       if (original === target || original === 'assets/minecraft/' + previous) {
-        references.set(previous, custom ? { ...ref, target: original } : { ...ref, retired: source });
+        references.set(previous, custom ? { ...ref, target: original } : { ...ref, blocked: 'Inactive model sheet. Expected ' + source });
       }
     }
     if (custom) continue;
@@ -154,10 +189,51 @@ export function createVanillaReferences(
     const alias = toBedrock ? 'assets/minecraft/' + target : target.slice('assets/minecraft/'.length);
     if (present.has(source) && alias !== source && !bindings.textures.has(alias.slice(0, -4)) &&
         getTargetContext(alias, direction) === target) {
-      references.set(alias, { ...ref, retired: source });
+      references.set(alias, { ...ref, blocked: 'Inactive model sheet. Expected ' + source });
     }
   }
-  return (path: string) => references.get(path.toLowerCase().replace(/\.tga$/, '.png'));
+  if (versions) visitMobSheets(versions, (model, je, be, width, height, material, old, blocked) => {
+    const j = je && java + 'entity/' + je + '.png';
+    const b = be && 'textures/entity/' + be + '.png';
+    const source = toBedrock ? j : b;
+    if (!source) return;
+    const destination = toBedrock ? b : j;
+    const direction = toBedrock ? 'java-to-bedrock' : 'bedrock-to-java';
+    const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4));
+    if (custom) {
+      const original = getTargetContext(source, direction);
+      if (original) references.set(source, { model, width, height, custom, target: original, shift: 0 });
+      return;
+    }
+
+    const companion = material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
+      : material === 'phantom' && j ? j.replace('.png', '_eyes.png') : undefined;
+    const target = destination && toBedrock && material ? destination.replace('.png', '.tga') : destination;
+    const ref: VanillaReference = {
+      model, width, height, material, custom, target: target ?? source, shift: 0, companion,
+      preferTga: !toBedrock && !!material && tga.has(source),
+      blocked: blocked ?? (!target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
+    };
+    references.set(source, ref);
+    if (companion && toBedrock) {
+      references.set(companion, { ...ref, blocked: model + ' layer requires its matching body and cannot use separate PBR maps' });
+    }
+    const inactive = { ...ref, blocked: 'Inactive model sheet. Expected ' + source };
+    if (!toBedrock && old && !bindings.textures.has('textures/entity/' + old)) {
+      references.set('textures/entity/' + old + '.png', inactive);
+    }
+    if (!destination || !present.has(source)) return;
+    const alias = toBedrock ? 'assets/minecraft/' + destination : destination.slice('assets/minecraft/'.length);
+    if (alias !== source && present.has(alias) && !bindings.textures.has(alias.slice(0, -4)) &&
+        getTargetContext(alias, direction) === destination) references.set(alias, inactive);
+  });
+  return (path: string, pbr = false) => {
+    const ref = references.get(path.toLowerCase().replace(/\.tga$/, '.png'));
+    if (pbr && !ref?.blocked && ref?.material === 'lamb') {
+      return { ...ref, blocked: 'Baby sheep PBR cannot be split across the combined wool and skin mask' };
+    }
+    return ref;
+  };
 }
 
 export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uint8Array | null {
@@ -165,21 +241,40 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uin
   const dims = getPngDimensions(bytes);
   if (!dims || dims.width % ref.width !== 0 || dims.height !== dims.width / ref.width * ref.height ||
       dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
-  if (!ref.shift && ref.model !== 'blaze') return bytes;
+  if (!ref.shift && ref.model !== 'pig' && !ref.material && ref.model !== 'blaze') return bytes;
   const sheet = decodePngToRgbaSync(bytes);
   if (!sheet) return null;
-  if (ref.model === 'blaze') {
-    // All 12 rods share the same UV net. The fixed BE TGA uses 90 for
-    // every painted texel, Java uses 255. Never apply this to data maps.
+  if (ref.model === 'pig') {
+    // Only the saddle uses the second 10×16×8 body box in geometry.pig.v3.
+    // Exchange the two nets so the reverse operation preserves unused pixels.
+    const scale = sheet.width / 64;
+    for (let y = 8 * scale; y < 32 * scale; y++) {
+      const cap = y < 16 * scale;
+      const start = (y * sheet.width + (cap ? 36 : 28) * scale) * 4;
+      const end = start + (cap ? 20 : 36) * scale * 4;
+      const next = start + 24 * scale * sheet.width * 4;
+      const row = sheet.rgba.slice(start, end);
+      sheet.rgba.copyWithin(start, next, next + row.length);
+      sheet.rgba.set(row, next);
+    }
+    return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
+  }
+  if (ref.material === 'tga') return ref.target.endsWith('.tga') ? encodeRgbaToTgaSync(sheet.width, sheet.height, sheet.rgba) : bytes;
+  if (ref.model === 'blaze' || ref.material === 'glow' || ref.material === 'magma') {
+    // Emissive values are material codes on Bedrock color sheets, never on the PBR maps.
     const toBedrock = ref.target.endsWith('.tga');
-    let painted = 0;
+    const scale = sheet.width / ref.width;
+    let encoded: boolean | undefined;
     for (let i = 3; i < sheet.rgba.length; i += 4) {
       const alpha = sheet.rgba[i];
       if (!alpha) continue;
-      if (alpha !== 255 && (toBedrock || alpha !== 90)) return null;
-      if (painted && painted !== alpha) return null;
-      painted = alpha;
-      sheet.rgba[i] = toBedrock ? 90 : 255;
+      const pixel = (i - 3) / 4;
+      const code = ref.material === 'magma' ? magmaAlpha(Math.floor((pixel % sheet.width) / scale),
+        Math.floor(pixel / sheet.width / scale), ref.height === 64) : 90;
+      if (alpha !== 255 && (toBedrock || alpha !== code)) return null;
+      if (encoded !== undefined && encoded !== (alpha !== 255)) return null;
+      encoded = alpha !== 255;
+      sheet.rgba[i] = toBedrock ? code : 255;
     }
     return (toBedrock ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(sheet.width, sheet.height, sheet.rgba);
   }

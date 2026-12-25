@@ -44,6 +44,7 @@ import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPac
 import {
   isBedrockPaintingColor, isPackedPainting, packPaintings, PAINTING_ATLAS, PAINTING_MAP_WARNING, unpackPaintings,
 } from './processors/paintings';
+import { convertLamb, convertPhantom, mobVersions } from './processors/mob-sheets';
 import { alignVanillaSheet, createVanillaReferences } from './processors/vanilla-references';
 import { createFontAssetFilter } from './processors/font-scope';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
@@ -551,11 +552,13 @@ export async function convertBuffer(
     : options.sourceBedrockVersionId ?? detectedSourceBedrockMinEngine?.join('.');
   const referencePair = crossEdition && (toBedrock ? sourceJavaVersion?.id : options.javaVersionId) === '26.4.0' &&
     (referenceEngine === '1.26.60' || referenceEngine === '1.26.70');
-  const modelBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair) && options.enableModelConversion
+  const mobPair = crossEdition && options.enableModelConversion
+    ? mobVersions(toBedrock ? sourceJavaVersion : targetJavaVersion, referenceEngine) : undefined;
+  const modelBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair || mobPair) && options.enableModelConversion
     ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles()))
     : undefined;
-  const referenceFor = referencePair && modelBindings
-    ? createVanillaReferences(toBedrock, activeFiles(), modelBindings)
+  const referenceFor = (referencePair || mobPair) && modelBindings
+    ? createVanillaReferences(toBedrock, activeFiles(), modelBindings, referencePair, mobPair)
     : undefined;
   const foxPairs = crossEdition && options.enableModelConversion
     ? [...activeFiles()].filter(([path]) => isFoxTexturePath(path, toBedrock))
@@ -681,9 +684,9 @@ export async function convertBuffer(
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
       // An unsupported material can still share images with an active one.
       // Exclude only its dedicated aliases from standalone output.
-      const sheet = referenceFor?.(baseBedrockTexturePath);
-      const ignoreAliases = !!sheet?.model && !sheet.custom && (!!sheet.retired || !options.enablePbrConversion);
-      const materialWarning = sheet?.retired ? 'Inactive model material. Expected ' + sheet.retired
+      const sheet = referenceFor?.(baseBedrockTexturePath, true);
+      const ignoreAliases = !!sheet?.model && !sheet.custom && (!!sheet.blocked || !options.enablePbrConversion);
+      const materialWarning = sheet?.blocked ? sheet.blocked
         : ignoreAliases ? 'Model texture_set alias requires PBR conversion (Beta)'
         : referencePair && groupKey === PAINTING_ATLAS ? PAINTING_MAP_WARNING
         : /^textures\/(?:ui|gui)\//.test(lowerRel) ? 'No LabPBR target for Bedrock UI materials' : undefined;
@@ -1173,7 +1176,12 @@ export async function convertBuffer(
       // The four indexed armor icons also use the same dye mask in Bedrock 1.26.60.
       const convertLeather = vanillaPair || isBedrock26LeatherToJava264 ||
         (referencePair && toBedrock && isJavaLeatherIcon(relativePath));
-      if (convertLeather || foxAsset || isBedrock26ZombieSheepToJava264) {
+      const reference = referenceFor?.(relativePath);
+      if (reference?.preferTga && /\.png$/i.test(relativePath)) {
+        recordTrackedSkip(path, 'Preferred Bedrock model TGA is present', 'UNSUPPORTED_TARGET', true);
+        continue;
+      }
+      if (convertLeather || foxAsset || isBedrock26ZombieSheepToJava264 || reference?.companion) {
         if (leatherOverlays?.has(relativePath)) {
           recordTrackedSkip(path, 'Unused by the Java leather item model', 'UNSUPPORTED_TARGET');
           continue;
@@ -1211,7 +1219,12 @@ export async function convertBuffer(
           isBedrock26ZombieSheepToJava264 &&
           /^textures\/entity\/(?:zombie\/(?:zombie|husk)|sheep\/sheep(?:_wool(?:_undercoat)?|_baby)?)\.(?:png|tga)$/i.test(relativePath)
         );
-        const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? (allowVanillaEntity && options.enableModelConversion ? convertVanillaEntityTexture(
+        const convertLayers = reference?.material === 'lamb' ? convertLamb : convertPhantom;
+        const layered = reference?.companion && !reference.blocked && (!toBedrock || relativePath.endsWith('.png'))
+          ? convertLayers(content, reference.target, reference.companion, toBedrock, toBedrock ? readPeer(reference.companion) : undefined)
+          : undefined;
+        const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && options.enableModelConversion &&
+          reference?.model !== 'pig' && reference?.model !== 'nautilus' && !reference?.companion ? convertVanillaEntityTexture(
           relativePath, content, toBedrock, readPeer,
           (entity, texture) => !!modelBindings?.identifiers.has(entity) ||
             !!modelBindings?.identifiers.has(entity + '_baby') || !!modelBindings?.identifiers.has(entity + '_wool') ||
@@ -1249,7 +1262,7 @@ export async function convertBuffer(
               ...(special.warning ? { warning: true, reason: special.warning } : {}),
             };
             // A Bedrock drowned atlas may also be claimed by a PBR texture set.
-            if (drowned && !toBedrock) recordTrackedConverted(detail);
+            if ((drowned || layered) && !toBedrock) recordTrackedConverted(detail);
             else report.details.push(detail);
             targetFileDetails.set(outputPath, detail);
           }
@@ -1379,7 +1392,8 @@ export async function convertBuffer(
             report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
             continue;
           }
-          if (vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(labPbrInfo.baseJavaTexturePath, true)) {
+          const reference = referenceFor?.(labPbrInfo.baseJavaTexturePath, true);
+          if (vanillaPair && options.enableModelConversion && !reference && isUnsupportedSaddlePath(labPbrInfo.baseJavaTexturePath, true)) {
             recordTrackedSkip(path, UNSUPPORTED_JAVA_SADDLE_WARNING, 'UNSUPPORTED_TARGET', true);
             continue;
           }
@@ -1387,9 +1401,8 @@ export async function convertBuffer(
             recordClassifiedSkip(path, 'Adult drowned PBR/texture_set conversion is unsupported because Java and Bedrock drowned atlases differ', 'UNSUPPORTED_TARGET', true);
             continue;
           }
-          const reference = referenceFor?.(labPbrInfo.baseJavaTexturePath);
-          if (reference?.retired) {
-            recordTrackedSkip(path, 'Inactive model material. Expected ' + reference.retired, 'UNSUPPORTED_TARGET', true);
+          if (reference?.blocked) {
+            recordTrackedSkip(path, reference.blocked, 'UNSUPPORTED_TARGET', true);
             continue;
           }
           const baseBedrock = reference?.target ?? getTargetContext(labPbrInfo.baseJavaTexturePath, 'java-to-bedrock');
@@ -1406,7 +1419,7 @@ export async function convertBuffer(
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (reference?.shift) {
+            if (reference?.shift || reference?.model === 'pig') {
               const aligned = alignVanillaSheet(content, reference);
               if (!aligned) {
                 recordTrackedSkip(path, 'Failed to decode Java turtle PBR map', 'FORMAT_OR_DECODE_FAILED', true);
@@ -1802,9 +1815,8 @@ export async function convertBuffer(
         direction === 'bedrock-to-java' &&
         (isBedrockOpaqueLeafPath(relativePath) || /^textures\/blocks?\/grass_side_carried\.(png|tga)$/i.test(relativePath));
 
-      const reference = referenceFor?.(relativePath);
-      if (reference?.retired) {
-        recordTrackedSkip(path, 'Inactive model sheet. Expected ' + reference.retired, 'UNSUPPORTED_TARGET', true);
+      if (reference?.blocked) {
+        recordTrackedSkip(path, reference.blocked, 'UNSUPPORTED_TARGET', true);
         continue;
       }
       if (reference && toBedrock && /\.tga$/i.test(relativePath)) {
@@ -2385,7 +2397,9 @@ export async function convertBuffer(
         if (reference && !reference.custom) {
           const aligned = alignVanillaSheet(finalBytes, reference);
           if (!aligned) {
-            const reason = reference.model === 'blaze'
+            const reason = reference.material === 'glow' || reference.material === 'magma'
+              ? 'Unsupported ' + reference.model + ' dimensions or material alpha'
+              : reference.model === 'blaze'
               ? 'Unsupported Blaze sheet. Expected a 64x32 multiple with transparent and uniformly painted pixels' +
                 (toBedrock ? ' (alpha 255)' : ' (alpha 90 or 255)')
               : `Invalid vanilla texture; expected an integer multiple of ${reference.width}x${reference.height}`;
@@ -3301,7 +3315,7 @@ export async function convertBuffer(
           }
           continue;
         }
-        const reference = referenceFor?.(group.baseBedrockTexturePath);
+        const reference = referenceFor?.(group.baseBedrockTexturePath, true);
         const baseJava = reference?.target ?? getTargetContext(group.baseBedrockTexturePath, 'bedrock-to-java');
         if (!baseJava) {
           if (group.textureSetSourcePath) {
@@ -3323,8 +3337,8 @@ export async function convertBuffer(
 
         // An explicit color alias must pass the same sheet checks as a direct
         // texture. A uniform color supplies no layout or sampling density.
-        const modelAlias = reference?.model && !reference.retired && group.colorAliasFile &&
-          !referenceFor?.(group.colorAliasFile.relPath)?.retired;
+        const modelAlias = reference?.model && !reference.blocked && !reference.companion && group.colorAliasFile &&
+          !referenceFor?.(group.colorAliasFile.relPath)?.blocked;
         if (!zombie && (!reference || modelAlias) && !targetFiles[formattedBase] && isSafePath(formattedBase) && isValidJavaAssetPath(formattedBase)) {
           if (group.colorAliasFile) {
             const rawColor = convertTgaToPng(group.colorAliasFile.bytes);
@@ -3363,8 +3377,8 @@ export async function convertBuffer(
         const winner = villager ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
           .replace(/^subpacks\/[^/]+\//, '').replace(/\.tga$/i, '.png').toLowerCase() : undefined;
         const otherVillager = villager && !producedAny && winner !== group.baseBedrockTexturePath.toLowerCase();
-        if (checkLayout && (!color || otherVillager || reference?.retired)) {
-          const reason = reference?.retired ? 'Inactive model material. Expected ' + reference.retired
+        if (checkLayout && (!color || otherVillager || reference?.blocked)) {
+          const reason = reference?.blocked ? reference.blocked
             : color ? 'Zombie villager PBR belongs to a different color texture' : 'No converted color texture for this PBR map';
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined,
             group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
@@ -3385,7 +3399,7 @@ export async function convertBuffer(
           }
         }
         const alignEntityPbr = (png: Uint8Array | null, fill: number[]): Uint8Array | null => {
-          if (png && reference?.shift) return alignVanillaSheet(png, reference);
+          if (png && (reference?.shift || reference?.model === 'pig')) return alignVanillaSheet(png, reference);
           if (!png || !color || color.sourceHeight === color.height) return png;
           const img = decodePngToRgbaSync(png);
           if (!img) return null;
