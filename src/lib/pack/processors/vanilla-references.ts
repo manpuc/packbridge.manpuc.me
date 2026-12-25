@@ -1,4 +1,4 @@
-import { copyDragonUnderside, magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
+import { chargeAlpha, copyDragonUnderside, magmaAlpha, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { getActiveMappings, getFallbackMappings, getTargetContext } from '../rules';
@@ -310,7 +310,7 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uin
     return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
   }
   if (ref.material === 'tga') return ref.target.endsWith('.tga') ? encodeRgbaToTgaSync(sheet.width, sheet.height, sheet.rgba) : bytes;
-  if (ref.model === 'blaze' || ref.material === 'glow' || ref.material === 'magma') {
+  if (ref.model === 'blaze' || ref.material === 'glow' || ref.material === 'magma' || ref.material === 'charge') {
     // Emissive values are material codes on Bedrock color sheets, never on the PBR maps.
     const toBedrock = ref.target.endsWith('.tga');
     const scale = sheet.width / ref.width;
@@ -319,8 +319,14 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference): Uin
       const alpha = sheet.rgba[i];
       if (!alpha) continue;
       const pixel = (i - 3) / 4;
-      const code = ref.material === 'magma' ? magmaAlpha(Math.floor((pixel % sheet.width) / scale),
-        Math.floor(pixel / sheet.width / scale), ref.height === 64) : 90;
+      const x = Math.floor((pixel % sheet.width) / scale);
+      const y = Math.floor(pixel / sheet.width / scale);
+      const code = ref.material === 'magma' ? magmaAlpha(x, y, ref.height === 64)
+        : ref.material === 'charge' ? chargeAlpha(x, y) : 90;
+      if (code === 255) {
+        if (alpha !== 255) return null;
+        continue;
+      }
       if (alpha !== 255 && (toBedrock || alpha !== code)) return null;
       if (encoded !== undefined && encoded !== (alpha !== 255)) return null;
       encoded = alpha !== 255;

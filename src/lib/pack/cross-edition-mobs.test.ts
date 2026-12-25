@@ -769,3 +769,34 @@ it('does not route unknown adult material alpha or a missing outer layer into th
   expect(out[b + '.png'] ?? out[b + '.tga']).toBeUndefined();
   expect(report.details.some(d => d.reason?.includes('drowned_outer_layer'))).toBe(true);
 });
+
+it.each([1, 2, 3, 4, 8, 16])('keeps ghast texel density and marks only the legacy charge mask at %ix', async scale => {
+  const j = je + 'ghast/ghast_shooting.png', b = be + 'ghast/ghast_shooting.tga';
+  const img = sheet(64 * scale, 32 * scale, 23);
+  const mask = sheet(64 * scale, 32 * scale, 23, (x, y) => {
+    const u = Math.floor(x / scale), v = Math.floor(y / scale);
+    if ((v === 20 || v === 21) && [20, 21, 26, 27].includes(u)) return 3;
+    if ((v === 26 || v === 30) && (u === 23 || u === 24)) return 3;
+    if ([27, 28, 29].includes(v) && u >= 22 && u <= 25) return 3;
+    return 255;
+  }, true);
+  const settings = { java: scale % 2 ? '1.21.5' : '26.4.0', bedrock: '1.21.50' };
+  const ghast = je + 'ghast/ghast.png', target = be + 'ghast/ghast.png';
+  const result = await convert(true, { [j]: img, [ghast]: img }, settings);
+  same(result.out, b, mask);
+  same(result.out, target, img);
+  const reverse = await convert(false, { [b]: mask, [target]: img }, settings);
+  same(reverse.out, j, img);
+  same(reverse.out, ghast, img);
+  const modern = await convert(true, { [j]: img }, { java: '1.21.5' });
+  same(modern.out, b.replace('.tga', '.png'), img);
+});
+
+it('declines unrelated alpha on a legacy charging ghast even with a PNG fallback', async () => {
+  const stem = be + 'ghast/ghast_shooting';
+  for (const order of orders({ [stem + '.png']: sheet(64, 32, 42), [stem + '.tga']: sheet(64, 32, 45, 3, true) })) {
+    const { out, report } = await convert(false, order, { bedrock: '1.20.0' });
+    expect(out[je + 'ghast/ghast_shooting.png']).toBeUndefined();
+    expect(report.details.some(d => d.reason?.includes('material alpha'))).toBe(true);
+  }
+});

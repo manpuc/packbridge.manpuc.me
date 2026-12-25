@@ -101,7 +101,11 @@ async function check(java, bedrock, from, source, target) {
       return skipped.has(asset.path) ? 'S' : 'X';
     }
     const size = path.endsWith('.tga') ? decodeTgaToRgba(files[path]) : getPngDimensions(files[path]);
-    return size?.width === width && size.height === height ? '=' : 'D';
+    if (size?.width === width && size.height === height) return '=';
+    if (rows[index][0] === 'ghast' && samples.includes(bedrock.id) &&
+        size?.width === asset.width && size.height === asset.height &&
+        size.width % 64 === 0 && size.width === 2 * size.height) return 'R';
+    return 'D';
   }).join('');
   const sourceKind = !samples.includes(bedrock.id) ? 'proxy' : javaIds.indexOf(java.id) < javaIds.indexOf('1.14.0') ? 'legacy' : 'indexed';
   console.log([java.id, bedrock.id, direction, sourceKind, +metaOK, +listOK, report.errorCount, codes].join('\t'));

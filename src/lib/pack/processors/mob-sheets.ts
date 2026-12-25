@@ -19,7 +19,7 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'glow' | 'magma' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
+export type Material = 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
 
 export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
@@ -150,6 +150,9 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
       add('wolf', folders ? stem + '_baby' : undefined, babies ? stem + '_baby' : undefined, 32, 32, 'collar');
     }
   }
+  // The renderer still uses a 64×32 net when the released image is 128×64.
+  add('ghast', 'ghast/ghast', 'ghast/ghast', 64, 32);
+  add('ghast', 'ghast/ghast_shooting', 'ghast/ghast_shooting', 64, 32, babies ? undefined : 'charge');
   const modernCube = babies || bedrock === '1.21.50';
   add('magma_cube', 'slime/magmacube', babies ? 'slime/magmacube_v2' : 'slime/magmacube',
     64, modernCube ? 64 : 32, 'magma', babies ? 'slime/magmacube' : undefined,
@@ -230,6 +233,14 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   add('nautilus', format >= 75 ? 'equipment/nautilus_saddle/saddle' : undefined,
     babies ? 'nautilus/nautilus_saddle' : undefined, 128, 128);
   if (format >= 55 && babies) add('pig', 'equipment/pig_saddle/saddle', 'saddle_v2', 64, 64);
+}
+
+// The five older Bedrock releases mark 24 texels on the charging face.
+export function chargeAlpha(x: number, y: number) {
+  const dx = Math.abs(x - 23.5);
+  if (y === 20 || y === 21) return dx >= 2.5 && dx <= 3.5 ? 3 : 255;
+  if (y === 26 || y === 30) return dx < 1 ? 3 : 255;
+  return y >= 27 && y <= 29 && dx < 2 ? 3 : 255;
 }
 
 // The central 4×4×4 cube uses a different material code from the eight slices.

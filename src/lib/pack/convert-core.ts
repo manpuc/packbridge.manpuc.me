@@ -2440,7 +2440,7 @@ export async function convertBuffer(
         if (reference && !reference.custom) {
           const aligned = alignVanillaSheet(finalBytes, reference);
           if (!aligned) {
-            const reason = reference.material === 'glow' || reference.material === 'magma'
+            const reason = reference.material === 'glow' || reference.material === 'magma' || reference.material === 'charge'
               ? 'Unsupported ' + reference.model + ' dimensions or material alpha'
               : reference.model === 'blaze'
               ? 'Unsupported Blaze sheet. Expected a 64x32 multiple with transparent and uniformly painted pixels' +
