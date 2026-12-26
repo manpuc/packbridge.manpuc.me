@@ -2,6 +2,7 @@ import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
 import { displayTextureFormat, getActiveMappings, getFallbackMappings, getLegacyJavaMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
 import { javaTextureForFormat } from './java-texture-aliases';
+import { legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
   formatLocaleCode,
@@ -646,6 +647,8 @@ export async function convertBuffer(
   let unpackedPaintingAtlas = false;
   const MAGMA_PBR_WARNING = 'Cannot align the magma cube PBR map to the shared target UV faces';
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
+  let bedrockWater: ReturnType<typeof planBedrockWater> | undefined;
+  let ocean: ReturnType<typeof oceanAppearance>;
   interface ClaimedPbrEntry {
     sharedColor?: boolean;
     unsupportedReason?: string;
@@ -690,6 +693,9 @@ export async function convertBuffer(
       if (skipModelAsset?.(rel) || isFoxTexturePath(rel, false) || INVALID_BE_SHIELD.test(rel)) continue;
       bedrockActiveFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
     }
+
+    bedrockWater = planBedrockWater(bedrockActiveFiles, options.enablePbrConversion === true);
+    if (targetJavaVersion.packFormat <= 3) ocean = oceanAppearance(bedrockActiveFiles, sourceBedrockId);
 
     const resolveBedrockTextureRef = (tsDir: string, ref: string) => {
       const clean = ref.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\.(png|tga)$/i, '');
@@ -1145,6 +1151,16 @@ export async function convertBuffer(
       continue;
     }
     if (javaSourcePaths && !mob) {
+      const waterSource = /^assets\/minecraft\/textures\/(blocks?)\/(water_(?:flow|still))(?:_[ns])?\.png(?:\.mcmeta)?$/.exec(relativePath);
+      if (waterSource) {
+        const versionFolder = sourcePackFormat <= 3 ? 'blocks' : 'block';
+        const preferred = `${packRoot}assets/minecraft/textures/${versionFolder}/${waterSource[2]}.png`;
+        const color = relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
+        if (!javaSourcePaths.has(packRoot + color) || (waterSource[1] !== versionFolder && javaSourcePaths.has(preferred))) {
+          recordTrackedSkip(path, 'No matching water color in the selected Java folder', 'UNSUPPORTED_TARGET', true);
+          continue;
+        }
+      }
       let primary = javaTextureForFormat(relativePath, sourcePackFormat);
       if (javaLeatherIcons && /\/items?\/leather_/i.test(relativePath)) {
         const icon = relativePath.toLowerCase().replace('/items/', '/item/').replace(/\.tga$/, '.png');
@@ -1397,10 +1413,20 @@ export async function convertBuffer(
         }
       }
       // 1. Handle PBR / Shader Companion Files (Bedrock RTX/Deferred <-> Java LabPBR)
+      const waterKey = bedrockWater && relativePath.toLowerCase().replace(/\.tga$/, '.png');
+      const water = waterKey ? bedrockWater?.bindings.get(waterKey) : undefined;
       if (direction === 'bedrock-to-java') {
         const lowerRel = relativePath.toLowerCase();
+        if (water && waterKey !== water.color) {
+          recordTrackedSkip(path, water.color ? 'Inactive Bedrock water texture' : 'Missing or ambiguous water source', 'UNSUPPORTED_TARGET', true);
+          continue;
+        }
+        if (bedrockWater?.missing && (lowerRel === 'blocks.json' || lowerRel === 'textures/terrain_texture.json')) {
+          recordClassifiedSkip(path, 'Missing or ambiguous water source. No substitute chosen for that face', 'UNSUPPORTED_TARGET', true);
+          continue;
+        }
         const pbrClaim = claimedBedrockPbrFiles.get(lowerRel);
-        if (pbrClaim && !pbrClaim.sharedColor) {
+        if (pbrClaim && !pbrClaim.sharedColor && !water) {
           if (!options.enablePbrConversion) {
             if (pbrClaim.unsupportedReason) {
               recordTrackedSkip(path, pbrClaim.unsupportedReason, pbrClaim.unsupportedEvidence, pbrClaim.unsupportedWarning);
@@ -1417,7 +1443,7 @@ export async function convertBuffer(
             recordTrackedSkip(path, colorClaim.unsupportedReason, colorClaim.unsupportedEvidence, colorClaim.unsupportedWarning);
             continue;
           }
-          if (options.enablePbrConversion) {
+          if (options.enablePbrConversion && !water) {
             continue;
           }
         }
@@ -1535,6 +1561,7 @@ export async function convertBuffer(
           let mergedMap: string | undefined;
           // Direct mappings need a real color winner too, even without a UV rule.
           if (reference || baseBedrock === 'textures/entity/shield.png' || displayTextureFormat(baseBedrock) ||
+              /^textures\/blocks\/water_(still|flow)(?:_grey)?\.png$/.test(baseBedrock) ||
               (options.enableModelConversion && isVanillaEntityTexture(labPbrInfo.baseJavaTexturePath.toLowerCase()))) {
             const color = writtenColorLayout(baseBedrock, reference?.changeHeight);
             const dims = getPngDimensions(content);
@@ -1961,7 +1988,7 @@ export async function convertBuffer(
       else if (reference?.model === 'dolphin') vanillaTextureWarning = toBedrock
         ? 'The shared Java dolphin fin is mirrored and extended by one texel at each tip'
         : 'Java shares one dolphin fin. Only the inner seven units of the left fin transfer';
-      let targetPath: string | null = mob?.target ?? reference?.target ?? null;
+      let targetPath: string | null = mob?.target ?? reference?.target ?? water?.target ?? null;
       let isModernSpriteHandled = false;
       let isLowPriorityGuiFallback = false;
       const isJavaModernSpritePath =
@@ -2214,6 +2241,26 @@ export async function convertBuffer(
         let isWarning = Boolean(note);
         let extractedFromFsb = false;
 
+        // Since Java 1.13 the block sprite is a break particle, not the placed shell.
+        const conduitParticle = toBedrock && sourcePackFormat >= 4 &&
+          /^assets\/minecraft\/textures\/(?:block\/conduit|entity\/conduit\/break_particle)\.png(?:\.mcmeta)?$/.test(relativePath);
+        if (conduitParticle && relativePath.endsWith('.mcmeta')) {
+          recordClassifiedSkip(path, 'Conduit particle animation cannot animate the placed block', 'UNSUPPORTED_TARGET', true);
+          continue;
+        }
+        if (conduitParticle) {
+          note = 'Conduit break particle kept separately, not used for the placed block';
+          isWarning = true;
+        } else if (toBedrock && sourcePackFormat >= 4 &&
+                   /^assets\/minecraft\/textures\/entity\/conduit\/(base|open_eye|closed_eye)\.png$/.test(relativePath)) {
+          if (!decodePngToRgbaSync(content)) {
+            recordClassifiedSkip(path, 'Invalid Java conduit PNG', 'FORMAT_OR_DECODE_FAILED', true);
+            continue;
+          }
+          note = 'Conduit UV alignment is unverified. Original canvas preserved';
+          isWarning = true;
+        }
+
         if (needsProcessing) {
           if (direction === 'java-to-bedrock') {
             if (/\.(json|lang)$/i.test(relativePath) && targetPath.startsWith('texts/')) {
@@ -2321,7 +2368,8 @@ export async function convertBuffer(
             } else if (/^(?:textures\/)?flipbook_textures\.json$/i.test(relativePath)) {
               let mappedCount = 0;
               try {
-                const flipbooks = parseJsonc(strFromU8(content));
+                const flipbooks = bedrockWater?.bookPath === relativePath.toLowerCase()
+                  ? bedrockWater.book : parseJsonc(strFromU8(content));
                 if (!Array.isArray(flipbooks)) {
                   recordClassifiedSkip(path, 'Invalid flipbook_textures.json format', 'FORMAT_OR_DECODE_FAILED');
                   continue;
@@ -2331,7 +2379,9 @@ export async function convertBuffer(
                   let rawTex = entry.flipbook_texture.trim().replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
                   rawTex = rawTex.replace(/\.(png|tga)$/i, '') + '.png';
                   const bPath = rawTex.startsWith('textures/') ? rawTex : 'textures/' + rawTex;
-                  const jPath = getTargetContext(bPath, 'bedrock-to-java');
+                  const binding = bedrockWater?.bindings.get(bPath);
+                  if (binding ? binding.animation !== entry : /^(still|flowing)_water(_grey)?$/.test(entry.atlas_tile)) continue;
+                  const jPath = binding?.target ?? getTargetContext(bPath, 'bedrock-to-java');
                   if (jPath) {
                     const formattedJPath = formatTargetJavaPath(jPath);
                     pendingJavaFlipbooks.push({ sourcePath: path, javaPngPath: formattedJPath, entry });
@@ -2344,6 +2394,10 @@ export async function convertBuffer(
                 continue;
               }
               if (mappedCount === 0) {
+                if (bedrockWater?.missing) {
+                  recordClassifiedSkip(path, 'Missing or ambiguous water source for animation', 'UNSUPPORTED_TARGET', true);
+                  continue;
+                }
                 report.skippedCount++;
                 report.details.push({ filename: path, status: 'skipped', reason: 'No matching animated block textures in flipbook_textures.json' });
               }
@@ -2596,7 +2650,12 @@ export async function convertBuffer(
 
         if (direction === 'bedrock-to-java' && targetPath.endsWith('.png')) {
           const rawValidPng = convertTgaToPng(finalBytes);
-          const validPng = rawValidPng && getPngDimensions(rawValidPng)
+          const sourceDims = rawValidPng && getPngDimensions(rawValidPng);
+          if (water && (!sourceDims || sourceDims.height % sourceDims.width !== 0)) {
+            recordClassifiedSkip(path, 'Invalid water image or incomplete water frame', 'FORMAT_OR_DECODE_FAILED', true);
+            continue;
+          }
+          const validPng = rawValidPng && sourceDims
             ? normalizeJavaBlockAtlasPng(targetPath, rawValidPng)
             : null;
           if (!validPng) {
@@ -2605,8 +2664,28 @@ export async function convertBuffer(
             continue;
           }
           finalBytes = validPng;
+          if (water) {
+            const greyTile = /^(still|flowing)_water_grey$/.test(water.tile);
+            if (targetJavaVersion.packFormat <= 3) {
+              const tinted = legacyWater(finalBytes, greyTile ? ocean : undefined);
+              if (!tinted) {
+                recordClassifiedSkip(path, 'Cannot decode water texture for legacy Java', 'FORMAT_OR_DECODE_FAILED', true);
+                continue;
+              }
+              finalBytes = tinted.bytes;
+              note = tinted.reason;
+            } else if (!greyTile) {
+              note = 'Water colors and alpha preserved. Java biome tint may change their appearance';
+            }
+            if (water.warning) note = [note, water.warning].filter(Boolean).join('. ');
+            isWarning = Boolean(note);
+          }
           const dims = getPngDimensions(validPng);
           if (dims) javaOutputPngDims.set(targetPath, dims);
+        } else if (/^assets\/minecraft\/textures\/blocks?\/water_(still|flow)\.png$/.test(relativePath) &&
+            ((toBedrock && sourcePackFormat <= 3) || (direction === 'java-to-java' && (sourcePackFormat <= 3) !== (targetJavaVersion.packFormat <= 3)))) {
+          note = 'Water tint changed in Java 1.13. Original water colors and alpha preserved, target biome appearance unverified';
+          isWarning = true;
         }
 
         // Same edition metadata update
@@ -2647,7 +2726,7 @@ export async function convertBuffer(
         }
 
         if (direction === 'java-to-bedrock') {
-          if (relativePath.startsWith('assets/minecraft/textures/block/')) {
+          if (!conduitParticle && relativePath.startsWith('assets/minecraft/textures/block/')) {
             convertedBlockTextures.add(relativePath);
           } else if (relativePath.startsWith('assets/minecraft/textures/item/')) {
             convertedItemTextures.add(relativePath);
@@ -2732,7 +2811,7 @@ export async function convertBuffer(
           ...(isWarning ? { warning: true } : {}),
           ...(note ? { reason: note } : {})
         };
-        if (claimedBedrockPbrFiles.get(relativePath.toLowerCase())?.sharedColor) recordTrackedConverted(detail);
+        if (water || claimedBedrockPbrFiles.get(relativePath.toLowerCase())?.sharedColor) recordTrackedConverted(detail);
         else report.details.push(detail);
         targetFileDetails.set(targetPath, detail);
       } else {
@@ -3489,7 +3568,8 @@ export async function convertBuffer(
           continue;
         }
         const reference = referenceFor?.(group.baseBedrockTexturePath, true);
-        const baseJava = reference?.target ?? getTargetContext(group.baseBedrockTexturePath, 'bedrock-to-java');
+        const water = bedrockWater?.bindings.get(group.baseBedrockTexturePath.toLowerCase());
+        const baseJava = reference?.target ?? water?.target ?? getTargetContext(group.baseBedrockTexturePath, 'bedrock-to-java');
         if (!baseJava) {
           if (group.textureSetSourcePath) {
             recordTrackedSkip(group.textureSetSourcePath, 'Base texture for PBR map is unmapped');
@@ -3506,14 +3586,14 @@ export async function convertBuffer(
         const zombie = sharedAdultSheets && options.enableModelConversion === true && BE_ZOMBIE.test(group.baseBedrockTexturePath);
         const villager = BE_ZOMBIE_VILLAGER.test(group.baseBedrockTexturePath);
         const entity = options.enableModelConversion && isVanillaEntityTexture(group.baseBedrockTexturePath.toLowerCase());
-        const checkLayout = !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
+        const checkLayout = !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
 
         // An explicit color alias must pass the same sheet checks as a direct
         // texture. A uniform color supplies no layout or sampling density.
         const modelAlias = reference?.model && !reference.blocked && !reference.companion && group.colorAliasFile &&
           !referenceFor?.(group.colorAliasFile.relPath)?.blocked;
-        if (!zombie && (!reference || modelAlias) && !targetFiles[formattedBase] && isSafePath(formattedBase) && isValidJavaAssetPath(formattedBase)) {
+        if (!water && !zombie && (!reference || modelAlias) && !targetFiles[formattedBase] && isSafePath(formattedBase) && isValidJavaAssetPath(formattedBase)) {
           if (group.colorAliasFile) {
             const rawColor = convertTgaToPng(group.colorAliasFile.bytes);
             const png = rawColor && getPngDimensions(rawColor) ? normalizeJavaBlockAtlasPng(formattedBase, rawColor) : null;
@@ -3547,12 +3627,14 @@ export async function convertBuffer(
 
         const color = checkLayout ? writtenColorLayout(formattedBase, reference?.changeHeight) : null;
         // sourceFiles may already have been released. Only the actual winner, including
-        // its active subpack, can identify the adult zombie villager material.
-        const winner = villager ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
+        // its active subpack, can identify the material.
+        const winner = villager || water ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
           .replace(/^subpacks\/[^/]+\//, '').replace(/\.tga$/i, '.png').toLowerCase() : undefined;
         const otherVillager = villager && !producedAny && winner !== group.baseBedrockTexturePath.toLowerCase();
-        if (checkLayout && (!color || otherVillager || reference?.blocked)) {
+        const otherWater = water && (winner !== water.color || group.baseBedrockTexturePath.toLowerCase() !== water.material || water.noMaps);
+        if (checkLayout && (!color || otherVillager || otherWater || reference?.blocked)) {
           const reason = reference?.blocked ? reference.blocked
+            : otherWater ? 'Water PBR belongs to a different or missing color texture'
             : color ? 'Zombie villager PBR belongs to a different color texture' : 'No converted color texture for this PBR map';
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined,
             group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
@@ -3916,7 +3998,10 @@ export async function convertBuffer(
   // Only synthesize and append metadata if there was at least one legitimately converted pack file
   if (report.convertedCount > 0) {
     if (direction === 'java-to-bedrock') {
-      const terrainTextureJson = convertedBlockTextures.size > 0 ? generateTerrainTexture(convertedBlockTextures) : null;
+      const conduitBody = sourcePackFormat >= 4 && targetFileWinners.get('textures/blocks/conduit_base.png') ===
+        packRoot + 'assets/minecraft/textures/entity/conduit/base.png';
+      const terrainTextureJson = convertedBlockTextures.size > 0 || conduitBody
+        ? generateTerrainTexture(convertedBlockTextures, conduitBody) : null;
       if (terrainTextureJson) {
         targetFiles['textures/terrain_texture.json'] = [strToU8(terrainTextureJson), { level: 1 }];
         report.convertedCount++;

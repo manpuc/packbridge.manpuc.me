@@ -14,13 +14,14 @@ description: >-
    - 革アイコンは実パックの検出版、PNG の保存形式、アトラスから選ばれた色画像、同じパックの材質参照を確認する。RGBA が一致しても手持ち・インベントリの実機確認を省かない。
    - 共有コントローラーは定義なし・固定版の定義と一致・一箇所変更の3通りで比較する。ドラウンドとフロストバイトは内外層、手足、透明部分、TGA の材質値を別々に追う。
    - イルカは成体と子、左右のひれと尾に別の目印を置く。Adam7 PNG、正規名と別名の競合、材質ごとのアルファも試す。槍はアイコンと手持ち、乾燥したガストは面と水分段階ごとにゲームの参照先を照合する。
+   - 設置時の本体と破壊粒子は別色で検査し、出力アトラスのキーから実画像まで辿る。水などの同名候補は面・地形キー・色・動画・PBRの採用元を揃え、ZIP順と動画配列順を別々に反転する。版をまたぐ着色と透過は根拠と近似範囲を記録する。
 4. **依頼された範囲だけ直す。** 監査依頼なら所見で止める。修正時は失敗テストを先に置き、版と役割を限定して既存のヘルパーを使う。モデル BETA は明示 ON のみ。未確定の UV、混合アルファ、独自モデルに一律の拡縮・切り抜き・色推測を適用しない。公開物に原画像、JAR、クラス、公式モデルの複製を入れない。
 5. **判定を残す。** 下のコマンドと検査表の実 Worker を通す。変更時は Ponytail Full と Review、監査時は Audit、公開判定は RELEASE-WORKFLOW が使える場合に併用する。証拠、未確認、残るリスクを分ける。公開やマージは別の明示承認が必要。
 
 リポジトリ直下で実行する。固定版の入力がないときは監査を未実施と記録し、合成テストは実行する。
 
 ```sh
-pnpm exec vitest run src/lib/pack/model-bindings.test.ts src/lib/pack/model-texture-scope.test.ts src/lib/pack/leather-items.test.ts
+pnpm exec vitest run src/lib/pack/model-bindings.test.ts src/lib/pack/model-texture-scope.test.ts src/lib/pack/leather-items.test.ts src/lib/pack/water-conduit.test.ts
 pnpm test
 pnpm exec astro check
 pnpm build
