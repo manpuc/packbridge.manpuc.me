@@ -1,3 +1,5 @@
+import type { InputWarning } from './pack-input';
+
 export type PackType = 'java' | 'bedrock';
 
 export interface ConversionResult {
@@ -28,6 +30,7 @@ export type WorkerAttempt = 1 | 2;
 export type WorkerErrorFileCategory = 'worker_script' | 'app_asset' | 'other_script';
 
 export interface PackReport {
+  inputWarnings?: InputWarning[];
   totalFiles: number;
   convertedCount: number;
   skippedCount: number;

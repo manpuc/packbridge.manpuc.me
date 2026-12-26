@@ -1,0 +1,303 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { expect, it } from 'vitest';
+import { convertBuffer } from './convert-core';
+import { encodeRgbaToPngSync } from './processors/image';
+import { inspectPack } from './pack-input';
+import { inspectZipPreview } from './security';
+import type { ConversionDirection, ConversionOptions } from './types';
+
+const json = (value: unknown) => strToU8(JSON.stringify(value));
+const tile = (v: number) => encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(v));
+const a = tile(17), b = tile(225);
+const stone = 'assets/minecraft/textures/block/stone.png';
+const dirt = 'textures/blocks/dirt.png';
+const java = { 'pack.mcmeta': json({ pack: { pack_format: 4, description: 'test' } }) };
+const manifest = (type = 'resources') => json({
+  format_version: 2, header: { name: 'test', version: [1, 0, 0], min_engine_version: [1, 20, 50] },
+  modules: [{ type, version: [1, 0, 0] }],
+});
+const bedrock = { 'manifest.json': manifest() };
+
+async function convert(files: Record<string, Uint8Array>, direction: ConversionDirection, options: Partial<ConversionOptions> = {}) {
+  const { buffer, report } = await convertBuffer(zipSync(files).slice().buffer, 'fixture.mcpack', {
+    direction, enableGuiConversion: false, enableAudioReencode: false, ...options,
+  });
+  return { out: unzipSync(buffer), report };
+}
+
+it.each(['java-to-java', 'bedrock-to-bedrock', 'java-to-bedrock', 'bedrock-to-java'] as const)(
+  'rejects unrelated archives before copying any files or adding metadata (%s)', async direction => {
+    const invalid: Record<string, Uint8Array>[] = [
+      {}, { 'notes.txt': json('demo'), 'photos/a.png': a }, { 'voice.ogg': strToU8('OggS') },
+      { 'assets/img/cover.png': a }, { 'textures/mobile/cover.png': a },
+      { ...java, 'assets/any/images/a.png': a }, java, bedrock,
+      { ...java, 'data/minecraft/recipes/soup.json': json({}) },
+      { 'manifest.json': manifest('data'), [dirt]: a },
+    ];
+    for (const files of invalid) await expect(convert(files, direction)).rejects.toThrow('INVALID_PACK');
+  }
+);
+
+it('checks the actual payload, including definitions, before reporting success', async () => {
+  await expect(convert({ [stone]: json('not an image') }, 'java-to-java')).rejects.toThrow('INVALID_PACK');
+  await expect(convert({ 'assets/minecraft/lang/en_us.json': json({}) }, 'java-to-java')).rejects.toThrow('INVALID_PACK');
+  await expect(convert({ 'textures/item_texture.json': json({ not: 'a table' }) }, 'bedrock-to-bedrock')).rejects.toThrow('INVALID_PACK');
+  const lang = { 'assets/mod/lang/en_us.json': json({ 'mod.x': 'X' }) };
+  expect((await convert(lang, 'java-to-java')).out).toMatchObject(lang);
+  const custom = { 'assets/mod/textures/item/custom.png': a, 'credits.txt': strToU8('Credits') };
+  expect((await convert(custom, 'java-to-java')).out).toMatchObject(custom);
+});
+
+it('uses compatible explicit Java sources in both directions, never a stale incompatible source', async () => {
+  const path = 'assets/minecraft/textures/item/';
+  const files = { ...java, [path + 'red_dye.png']: b, [path + 'rose_red.png']: a };
+  for (const src of ['1.13.0', '1.14.0', '26.4.0']) {
+    const winner = src === '1.13.0' ? a : b;
+    const cross = await convert(files, 'java-to-bedrock', { sourceJavaVersionId: src });
+    expect(cross.out['textures/items/dye_powder_red.png']).toEqual(winner);
+    const same = await convert(files, 'java-to-java', { sourceJavaVersionId: src, javaVersionId: '1.12.2' });
+    expect(same.out['assets/minecraft/textures/items/dye_powder_red.png']).toEqual(winner);
+    if (src === '26.4.0') expect(cross.report.inputWarnings).toContain('warnSourceIgnored');
+  }
+});
+
+it('uses the same default source for the image, model and event when format 4 is shared', async () => {
+  const item = 'assets/minecraft/models/item/';
+  const files = {
+    ...java,
+    [item + 'oak_sign.json']: json({ parent: 'item/generated', textures: { layer0: 'item/oak_sign' } }),
+    'assets/minecraft/textures/item/oak_sign.png': a,
+    'assets/minecraft/sounds/random/click_stereo.ogg': strToU8('OggS-synthetic-click'),
+  };
+  const detected = inspect(files).javaDefault?.id;
+  expect(detected).toBe('1.14.0');
+  for (const sourceJavaVersionId of [undefined, detected, '26.4.0']) {
+    const same = await convert(files, 'java-to-java', { javaVersionId: '1.12.2', sourceJavaVersionId });
+    expect(same.out[item + 'sign.json']).toBeDefined();
+    expect(JSON.parse(strFromU8(same.out[item + 'sign.json'])).textures.layer0).toBe('items/sign');
+    expect(same.out['assets/minecraft/textures/items/sign.png']).toEqual(a);
+    const cross = await convert(files, 'java-to-bedrock', { bedrockVersionId: '1.26.70', sourceJavaVersionId });
+    expect(cross.out['sounds/sound_definitions.json']).toBeDefined();
+    const events = JSON.parse(strFromU8(cross.out['sounds/sound_definitions.json'])).sound_definitions;
+    expect(events['random.click'].sounds).toEqual(['sounds/random/click_stereo']);
+  }
+});
+
+it('does not combine Java and Bedrock siblings or choose a pack by extension or ZIP order', async () => {
+  const entries = { ...java, [stone]: a, ...bedrock, [dirt]: b };
+  for (const files of [entries, Object.fromEntries(Object.entries(entries).reverse())]) {
+    for (const edition of ['java', 'bedrock'] as const) {
+      const { out, report } = await convert(files, edition === 'java' ? 'java-to-java' : 'bedrock-to-bedrock');
+      expect(out[edition === 'java' ? stone : dirt]).toEqual(edition === 'java' ? a : b);
+      expect(out[edition === 'java' ? dirt : stone]).toBeUndefined();
+      expect(out[edition === 'java' ? 'manifest.json' : 'pack.mcmeta']).toBeUndefined();
+      expect(report.inputWarnings).toContain('warnMixedPack');
+    }
+  }
+});
+
+it('rejects a pack containing only opposite-edition resources instead of reversing the declaration', async () => {
+  await expect(convert({ ...bedrock, [stone]: a }, 'bedrock-to-bedrock')).rejects.toThrow('INVALID_PACK_BEDROCK');
+  await expect(convert({ ...java, [dirt]: b }, 'bedrock-to-java')).rejects.toThrow('INVALID_PACK_JAVA');
+});
+
+it('does not count unrelated files when no eligible resource survived the conversion', async () => {
+  const { report, out } = await convert({
+    ...java, 'credits.txt': strToU8('demo'), 'assets/minecraft/textures/gui/icons.png': a,
+  }, 'java-to-bedrock');
+  expect(report.convertedCount).toBe(0);
+  expect(out['manifest.json']).toBeUndefined();
+});
+
+it('resolves a nested resource pack and recovers a broken declaration without copying it as valid', async () => {
+  const { report, out } = await convert({
+    'wrapper/actual/pack.mcmeta': strToU8('{'), ['wrapper/actual/' + stone]: a,
+    'manifest.json': json({ name: 'web application' }),
+  }, 'java-to-java', { javaVersionId: '1.21.4' });
+  expect(out[stone]).toEqual(a);
+  expect(JSON.parse(strFromU8(out['pack.mcmeta'])).pack.pack_format).toBe(46);
+  expect(report.inputWarnings).toContain('warnInvalidMetadata');
+});
+
+function inspect(files: Record<string, Uint8Array>) {
+  return inspectPack(inspectZipPreview(zipSync(files).slice().buffer));
+}
+
+it('uses one normalized root for preview and conversion, including wrappers named like a resource folder', async () => {
+  for (const [root, path, direction] of [
+    ['assets/', stone, 'java-to-java'], ['textures/', dirt, 'bedrock-to-bedrock'],
+    ['wrapper/one/', stone, 'java-to-java'],
+  ] as const) {
+    const files = { [root + path]: a };
+    expect(inspect(files).root).toBe(root);
+    expect((await convert(files, direction)).out[path]).toEqual(a);
+  }
+  const siblings = {
+    'first/pack.mcmeta': java['pack.mcmeta'], ['first/' + stone]: a,
+    'second/pack/pack.mcmeta': java['pack.mcmeta'], ['second/pack/' + stone]: b,
+  };
+  expect(() => inspect(siblings)).toThrow('INVALID_PACK_MULTIPLE');
+  await expect(convert(siblings, 'java-to-java')).rejects.toThrow('INVALID_PACK_MULTIPLE');
+  const nested = { ...java, [stone]: a, 'other/pack.mcmeta': java['pack.mcmeta'], ['other/' + stone]: b };
+  expect(() => inspect(nested)).toThrow('INVALID_PACK_MULTIPLE');
+  await expect(convert(nested, 'java-to-java')).rejects.toThrow('INVALID_PACK_MULTIPLE');
+});
+
+it('does not accept arbitrary files based on a plausible suffix, folder or JSON name', async () => {
+  for (const path of [
+    'assets/minecraft/textures/cover.png', 'assets/photos/textures/image.png',
+    'assets/minecraft/textures/item/test.jpg', 'assets/minecraft/blockstates/demo.json',
+    'models/example.geo.json', 'blocks.json', 'ui/template.json', 'sounds/mob/not-a-sound.wav',
+  ]) {
+    await expect(convert({ [path]: path.endsWith('.png') ? a : json({ unrelated: 'a photo' }) },
+      path.startsWith('assets/') ? 'java-to-java' : 'bedrock-to-bedrock'), path).rejects.toThrow('INVALID_PACK');
+  }
+  const custom = { ...java, 'assets/example/textures/my_pack/image.png': a };
+  expect((await convert(custom, 'java-to-java', { sourceJavaVersionId: '1.14.0', javaVersionId: '1.14.0' })).out).toMatchObject(custom);
+});
+
+it('requires resource content before trusting names from an unrelated archive', async () => {
+  const page = json({ title: 'Page' });
+  const files = { 'manifest.json': page, 'ui/strings.json': page, 'assets/img/icon.png': a, 'textures/banner.png': b };
+  for (const direction of ['bedrock-to-java', 'bedrock-to-bedrock'] as const) {
+    await expect(convert(files, direction)).rejects.toThrow('INVALID_PACK');
+  }
+  const atlas = (textures: unknown) => ({ 'textures/terrain_texture.json': json({ texture_data: { x: { textures } } }) });
+  await expect(convert(atlas({}), 'bedrock-to-bedrock')).rejects.toThrow('INVALID_PACK');
+  await expect(convert({ 'animations/boxes.json': page }, 'bedrock-to-bedrock')).rejects.toThrow('INVALID_PACK');
+  await expect(convert({ 'manifest.json': json({ header: { title: 'Application' } }),
+    'pack_icon.png': a, 'textures/banner.png': a }, 'bedrock-to-bedrock')).rejects.toThrow('INVALID_PACK');
+  await expect(convert({ 'ui/app.json': json({ variables: [] }), 'textures/photos/cover.png': a },
+    'bedrock-to-bedrock')).rejects.toThrow('INVALID_PACK');
+  await expect(convert({ 'assets/photo/models/page.json': json({ textures: {} }) },
+    'java-to-java')).rejects.toThrow('INVALID_PACK');
+  await expect(convert({ ...java, 'assets/example/textures/picture.jpg': new Uint8Array([255, 216, 255]) },
+    'java-to-java')).rejects.toThrow('INVALID_PACK');
+  const overrides = atlas([{ path: 'textures/blocks/stone' }]);
+  expect((await convert(overrides, 'bedrock-to-bedrock')).out).toMatchObject(overrides);
+});
+
+it('isolates the selected edition’s icon and overlay in a mixed resource pack', async () => {
+  const files = {
+    ...bedrock, [dirt]: a, 'pack_icon.png': b, 'pack.png': a,
+    'pack.mcmeta': json({ pack: { pack_format: 18, supported_formats: [18, 22] },
+      overlays: { entries: [{ directory: 'next', formats: 22 }] } }),
+    [stone]: a, ['next/' + stone]: b,
+  };
+  const javaOut = (await convert(files, 'java-to-java', { javaVersionId: '1.20.3' })).out;
+  expect(javaOut['pack.png']).toEqual(a);
+  expect(javaOut['pack_icon.png']).toBeUndefined();
+  expect(javaOut['next/' + stone]).toEqual(b);
+  const beOut = (await convert(files, 'bedrock-to-bedrock')).out;
+  expect(beOut['pack_icon.png']).toEqual(b);
+  expect(beOut['pack.png']).toBeUndefined();
+  expect(beOut['next/' + stone]).toBeUndefined();
+});
+
+it('distinguishes a minimum engine version from a user-selected release', async () => {
+  const files = { ...bedrock, [dirt]: b, 'textures/items/wooden_spear.png': a };
+  const input = inspect(files);
+  expect(input.warnings).toEqual([]);
+  expect(input.bedrockChoices.map(v => v.id)).toContain('1.26.70');
+  expect(input.bedrockChoices.map(v => v.id)).not.toContain('1.20.0');
+  const { out, report } = await convert(files, 'bedrock-to-bedrock', {
+    sourceBedrockVersionId: '1.26.70', bedrockVersionId: '1.26.70',
+  });
+  expect(out['manifest.json']).toEqual(files['manifest.json']);
+  expect(report.inputWarnings).toBeUndefined();
+  const old = await convert(files, 'bedrock-to-java', { sourceBedrockVersionId: '1.20.0' });
+  expect(old.report.inputWarnings).toContain('warnSourceIgnored');
+  const semver = { 'manifest.json': json({
+    format_version: 3, header: { min_engine_version: '1.20.50' }, modules: [{ type: 'resources' }],
+  }), [dirt]: b };
+  expect(inspect(semver).engine).toEqual([1, 20, 50]);
+  const updated = await convert(semver, 'bedrock-to-bedrock', { bedrockVersionId: '1.26.70' });
+  expect(JSON.parse(strFromU8(updated.out['manifest.json'])).header.min_engine_version).toBe('1.26.70');
+});
+
+it('preserves supported ranges for unchanged sources and honors both overlay and decimal bounds', async () => {
+  const metadata = (pack: object) => ({ 'pack.mcmeta': json({ pack }), [stone]: a });
+  const shared = metadata({ pack_format: 18, supported_formats: { min_inclusive: 18, max_inclusive: 22 } });
+  expect(inspect(shared).javaChoices.map(v => v.id)).toEqual(['1.20.3', '1.20.2']);
+  expect((await convert(shared, 'java-to-java', { javaVersionId: '1.20.2', sourceJavaVersionId: '1.20.2' })).out)
+    .toMatchObject(shared);
+  expect(inspect(metadata({ min_format: 97, max_format: [97] })).javaDefault?.id).toBe('26.3.0');
+  expect(inspect(metadata({ min_format: [97, 1], max_format: [104, 0] })).javaChoices.map(v => v.id))
+    .toEqual(['26.4.0', '26.3.0']);
+  await expect(convert(metadata({ min_format: 97, max_format: [97, 0] }), 'java-to-bedrock'))
+    .rejects.toThrow('UNSUPPORTED_PACK_VERSION');
+  for (const pack of [
+    { pack_format: '4' }, { pack_format: 18, supported_formats: [22, 34] },
+    { min_format: [97, 1], max_format: [97, 0] }, { min_format: 104 },
+    { pack_format: 18, supported_formats: null }, { pack_format: 104, supported_formats: [18, 104], min_format: 104, max_format: 104 },
+  ]) expect(inspect(metadata(pack)).warnings).toContain('warnInvalidMetadata');
+
+  const layer = {
+    'pack.mcmeta': json({ pack: { pack_format: 18, supported_formats: [18, 22] },
+      overlays: { entries: [{ directory: 'newer', formats: 22 }] } }),
+    ['newer/' + stone]: b,
+  };
+  const inactive = await convert(layer, 'java-to-java', { javaVersionId: '1.20.2', sourceJavaVersionId: '1.20.2' });
+  expect(inactive.report.convertedCount).toBe(0);
+  expect(inactive.out['pack.mcmeta']).toBeUndefined();
+  expect((await convert(layer, 'java-to-bedrock', { sourceJavaVersionId: '1.20.3' })).out['textures/blocks/stone.png']).toEqual(b);
+});
+
+it('only warns about strong edition or folder conflicts, without using asset age to override declarations', async () => {
+  const old = 'assets/minecraft/textures/blocks/stone.png';
+  const oldMeta = { 'pack.mcmeta': json({ pack: { pack_format: 3 } }) };
+  expect(inspect({ ...java, [old]: a }).warnings).toEqual(['warnOldFolders']);
+  expect(inspect({ ...oldMeta, [stone]: a }).warnings).toEqual(['warnNewFolders']);
+  expect(inspect({ ...java, [stone]: a, [old]: b }).warnings).toEqual([]);
+  expect(inspect({ ...java, 'assets/mod/textures/items/legacy.png': a }).warnings).toEqual([]);
+  expect(inspect({ ...java, [stone]: a, 'textures/gallery/cover.png': b }).warnings).toEqual([]);
+  const mixed = { ...bedrock, [stone]: b, [dirt]: a };
+  expect(inspect(mixed).editions).toEqual(['bedrock']);
+  const result = await convert(mixed, 'bedrock-to-bedrock');
+  expect(result.report.inputWarnings).toEqual(['warnBedrockStructure']);
+  expect(result.out[stone]).toBeUndefined();
+  expect(result.out[dirt]).toEqual(a);
+  const malformed = { ...java, [stone]: a, 'manifest.json': json({ name: 'site' }) };
+  expect((await convert(malformed, 'java-to-java')).out['manifest.json']).toBeUndefined();
+});
+
+it('keeps the root declaration when a Java overlay has ignored metadata, and respects the selected source', async () => {
+  const files = {
+    'pack.mcmeta': json({ pack: { pack_format: 18, supported_formats: [18, 22] },
+      overlays: { entries: [{ directory: 'newer', formats: 22 }] } }),
+    'newer/pack.mcmeta': java['pack.mcmeta'], 'newer/pack.png': a, ['newer/' + stone]: b,
+  };
+  expect(inspect(files).javaChoices.map(v => v.id)).toEqual(['1.20.3', '1.20.2']);
+  expect((await convert(files, 'java-to-bedrock', { sourceJavaVersionId: '1.20.2' })).report.convertedCount).toBe(0);
+  const active = await convert(files, 'java-to-bedrock', { sourceJavaVersionId: '1.20.3' });
+  expect(active.out['textures/blocks/stone.png']).toEqual(b);
+  expect(active.out['pack_icon.png']).toBeUndefined();
+  expect(inspectZipPreview(zipSync(files).slice().buffer).iconBytes).toBeNull();
+  const older = await convert(files, 'java-to-java', { javaVersionId: '1.12.2' });
+  expect(older.out['newer/pack.mcmeta']).toBeUndefined();
+  expect(older.out['newer/pack.png']).toBeUndefined();
+  expect(older.out['assets/minecraft/textures/blocks/stone.png']).toEqual(b);
+});
+
+it('uses the modern version window and validates the legacy overlay fields for the whole list', async () => {
+  const pack = { min_format: 97, max_format: 104, pack_format: 4 };
+  const current = { directory: 'current', min_format: 97, max_format: 104 };
+  const old = { directory: 'legacy', min_format: 46, max_format: 55, formats: [46, 55] };
+  const inspectEntries = (...entries: object[]) => inspect({
+    'pack.mcmeta': json({ pack, overlays: { entries } }), [stone]: a,
+  });
+  expect(inspectEntries(current).javaChoices.map(v => v.id)).toEqual(['26.4.0', '26.3.0']);
+  expect(inspectEntries(current).warnings).toEqual([]);
+  expect(inspectEntries(old, current).warnings).toContain('warnInvalidMetadata');
+  expect(inspectEntries({ ...current, formats: [97, 104] }).warnings).toContain('warnInvalidMetadata');
+  expect(inspectEntries(old, { ...current, formats: [97, 104] }).warnings).toEqual([]);
+});
+
+it('preview and worker reject duplicate normalized entries and ignore paths deeper than the supported root', async () => {
+  const files = { ...java, [stone]: a, [stone.replaceAll('/', '\\')]: b };
+  expect(() => inspect(files)).toThrow(/duplicate path/);
+  await expect(convert(files, 'java-to-bedrock')).rejects.toThrow('Invalid or corrupted ZIP archive');
+  const deep = { ['folder/'.repeat(128) + stone]: a };
+  expect(() => inspect(deep)).toThrow('INVALID_PACK');
+  await expect(convert(deep, 'java-to-java')).rejects.toThrow('INVALID_PACK');
+});

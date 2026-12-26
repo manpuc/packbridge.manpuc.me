@@ -39,9 +39,9 @@ describe('convertBuffer', () => {
     it.each([
       { label: 'unmapped texture', files: unmapped, reason: 'UNSUPPORTED_TARGET' },
       { label: 'TGA at a leaf PNG path', files: badLeaf, reason: 'FORMAT_OR_DECODE_FAILED' },
-      { label: 'metadata only', files: {}, reason: 'NO_CONVERTIBLE_ASSETS' },
-      { label: 'data pack', files: dataOnly, reason: 'NO_CONVERTIBLE_ASSETS' },
-      { label: 'unclassified file', files: unknown, reason: 'MIXED_OR_UNKNOWN' },
+      { label: 'metadata only', files: {}, reason: 'INVALID_PACK' },
+      { label: 'data pack', files: dataOnly, reason: 'INVALID_PACK' },
+      { label: 'unclassified file', files: unknown, reason: 'INVALID_PACK' },
       { label: 'mixed known reasons', files: { ...badLeaf, ...unmapped }, reason: 'MIXED_OR_UNKNOWN' },
       { label: 'known and unclassified reasons', files: { ...unmapped, ...unknown }, reason: 'MIXED_OR_UNKNOWN' },
       { label: 'success with a skipped file', files: { ...known, ...unmapped }, reason: undefined },
@@ -50,12 +50,17 @@ describe('convertBuffer', () => {
         'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 97, description: 'Synthetic pack' } })),
         ...files,
       });
-      const { report } = await convertBuffer(toArrayBuffer(pack), 'synthetic.zip', {
+      const conversion = convertBuffer(toArrayBuffer(pack), 'synthetic.zip', {
         ...baseOptions,
         direction: 'java-to-bedrock',
         javaVersionId: '26.3.0',
         bedrockVersionId: '1.26.60',
       });
+      if (reason === 'INVALID_PACK') {
+        await expect(conversion).rejects.toThrow('INVALID_PACK');
+        return;
+      }
+      const { report } = await conversion;
       expect(report.convertedCount === 0).toBe(reason !== undefined);
       if (reason === undefined) {
         expect(report).not.toHaveProperty('zeroConversionReason');
@@ -204,11 +209,12 @@ describe('convertBuffer', () => {
 
   it('detects edition auto-switch, classifies analytics safely, and separates safety errors from corrupt zips', async () => {
     // 1. Edition auto-switch
-    expect(detectEditionAutoSwitch('java-to-bedrock', false, true, 'pack.zip')).toBe('bedrock-to-java');
-    expect(detectEditionAutoSwitch('java-to-bedrock', false, false, 'pack.mcpack')).toBe('bedrock-to-java');
-    expect(detectEditionAutoSwitch('bedrock-to-java', true, false, 'pack.zip')).toBe('java-to-bedrock');
-    expect(detectEditionAutoSwitch('java-to-bedrock', true, true, 'mixed.zip')).toBeNull();
-    expect(detectEditionAutoSwitch('java-to-java', false, true, 'pack.mcpack')).toBeNull();
+    expect(detectEditionAutoSwitch('java-to-bedrock', ['bedrock'])).toBe('bedrock-to-java');
+    expect(detectEditionAutoSwitch('java-to-bedrock', [])).toBeNull();
+    expect(detectEditionAutoSwitch('bedrock-to-java', ['java'])).toBe('java-to-bedrock');
+    expect(detectEditionAutoSwitch('java-to-bedrock', ['java', 'bedrock'])).toBeNull();
+    expect(detectEditionAutoSwitch('java-to-java', ['bedrock'])).toBe('bedrock-to-bedrock');
+    expect(detectEditionAutoSwitch('bedrock-to-bedrock', ['java'])).toBe('java-to-java');
 
     // 2. Analytics classification
     const safety = analyzeReportSafety({
@@ -666,7 +672,7 @@ describe('convertBuffer', () => {
   });
 
   it('maps Java 1.8 bow_standby and legacy-renamed items/blocks to Bedrock bow_standby and legacy names', async () => {
-    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const pngBytes = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(201));
     const buf = zipSync({
       'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 1, description: '1.8 Pack' } })),
       'assets/minecraft/textures/items/bow_standby.png': pngBytes,
@@ -694,7 +700,7 @@ describe('convertBuffer', () => {
   });
 
   it('maps Java 1.13+ item/bow.png to Bedrock textures/items/bow_standby.png', async () => {
-    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const pngBytes = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(201));
     const buf = zipSync({
       'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 4, description: '1.13 Pack' } })),
       'assets/minecraft/textures/item/bow.png': pngBytes,
@@ -2762,6 +2768,8 @@ describe('convertBuffer', () => {
           header: { name: 'W', description: 'W', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 21, 50] },
           modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
         })),
+        // Keep one usable asset so the report can expose both per-file failures.
+        'textures/blocks/stone.png': encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(100)),
         'textures/items/bad_item.png': zeroDimPng,
         'sounds/custom/hit.wav': new Uint8Array([0x52, 0x49, 0x46, 0x46]),
       })),
@@ -3178,16 +3186,15 @@ describe('convertBuffer', () => {
     expect(winOut['textures/blocks/stone.png']).toBeDefined();
     expect(winOut['dir/.DS_Store']).toBeUndefined();
 
-    // #6: Metadata-only datapack / behavior pack must yield convertedCount === 0
-    const datapackRes = await convertBuffer(
+    // #6: A data pack without resource assets is rejected before conversion.
+    await expect(convertBuffer(
       toArrayBuffer(zipSync({
         'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 48, description: 'Datapack' } })),
         'data/minecraft/recipes/test.json': strToU8('{}'),
       })),
       'datapack.zip',
       { ...baseOptions, direction: 'java-to-bedrock' }
-    );
-    expect(datapackRes.report.convertedCount).toBe(0);
+    )).rejects.toThrow('INVALID_PACK');
 
     // #7: Dual metadata at root with manifest.json before pack.mcmeta still detects sourcePackFormat=3
     const dualZip = zipSync({

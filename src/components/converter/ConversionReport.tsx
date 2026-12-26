@@ -76,6 +76,7 @@ export function ConversionReport({
       `Direction: ${direction}`,
       `Date: ${new Date().toLocaleString()}`,
       `Summary: Total ${report.totalFiles} | Converted ${report.convertedCount} | Skipped ${report.skippedCount} | Errors ${report.errorCount}`,
+      ...(report.inputWarnings ?? []).map(code => '[WARN] ' + t[code]),
       `--------------------------------------------------`,
       '',
     ];
@@ -145,6 +146,10 @@ export function ConversionReport({
             {fileName}
           </motion.p>
         </div>
+
+        {report.inputWarnings?.map(code => (
+          <p key={code} role="status" style={{ color: 'var(--color-warning)' }}>{t[code]}</p>
+        ))}
 
         {/* 4 Staggered Metrics */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>

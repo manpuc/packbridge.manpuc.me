@@ -11,6 +11,7 @@ description: >-
 1. **範囲を固定する。** 作業ツリーの SHA、両版、変換方向、自動判定か明示選択か、モデルと PBR の設定、サブパック、成体・子・装備・発生条件を記録する。実機報告、入出力の観測、仮説を区別する。
 2. **参照を追う。** アイテムの表示崩れは [アイコンと着用の切り分け](references/verification.md#アイコンと着用の切り分け) から始める。 [検査表と固定資料](references/verification.md) を使う。旧画像と現行画像、同じモデルを使う別名を一覧にする。先に `rg -n '<identifier>|<texture>' src/lib/pack` で生成表、フォールバック、専用処理、呼び出し元を調べる。
 3. **再現して分類する。** `convertBuffer` に合成 ZIP を渡す。未出力、誤参照、旧画像の勝利、面のずれ、合成・分割、材質・透過、カスタムモデルを切り分ける。同じ構造の他のモブも監査する。画像の寸法一致、変換成功数、往復一致だけで UV を合格にしない。
+   - [入力判定とリリース前の確認](../../../docs/pack-input-validation.md)に従い、宣言・互換範囲・選択した版と実 Worker の出力を照合する。同じ形式番号の別の版、混在、対象外 ZIP を試し、失敗・変換 0 件で成功表示やダウンロードが残らないことを確かめる。
    - 革アイコンは実パックの検出版、PNG の保存形式、アトラスから選ばれた色画像、同じパックの材質参照を確認する。RGBA が一致しても手持ち・インベントリの実機確認を省かない。
    - 同じパスでも[旧モデルの世代境界](../../../docs/legacy-model-compatibility.md)で共有面・独立面やレイヤー構成が変わる。色と材質別に両方向の面座標を照合し、異なる値が同じ画素に合流する場合は警告して原画像を保持する。
    - 共有コントローラーは定義なし・固定版の定義と一致・一箇所変更の3通りで比較する。ドラウンドとフロストバイトは内外層、手足、透明部分、TGA の材質値を別々に追う。
@@ -24,7 +25,7 @@ description: >-
 リポジトリ直下で実行する。固定版の入力がないときは監査を未実施と記録し、合成テストは実行する。
 
 ```sh
-pnpm exec vitest run src/lib/pack/model-bindings.test.ts src/lib/pack/model-texture-scope.test.ts src/lib/pack/leather-items.test.ts src/lib/pack/water-conduit.test.ts src/lib/pack/gui-sheets.test.ts
+pnpm exec vitest run src/lib/pack/model-bindings.test.ts src/lib/pack/model-texture-scope.test.ts src/lib/pack/leather-items.test.ts src/lib/pack/water-conduit.test.ts src/lib/pack/gui-sheets.test.ts src/lib/pack/input.test.ts src/lib/pack/security.test.ts
 pnpm test
 pnpm exec astro check
 pnpm build

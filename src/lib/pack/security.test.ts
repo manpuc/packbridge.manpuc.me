@@ -27,6 +27,8 @@ describe('security utilities', () => {
 
   it('validates safe relative archive paths and rejects traversal/control inputs', () => {
     expect(isSafePath('')).toBe(false);
+    expect(isSafePath('a/'.repeat(127) + 'name')).toBe(true);
+    expect(isSafePath('a/'.repeat(128) + 'name')).toBe(false);
     expect(isSafePath('assets/stone\0.png')).toBe(false);
     expect(isSafePath('/etc/passwd')).toBe(false);
     expect(isSafePath('\\Windows\\System32\\cmd.exe')).toBe(false);
@@ -106,7 +108,7 @@ describe('security utilities', () => {
   it('inspectZipPreview prioritizes root icons, skips oversized metadata text, and handles empty zips', () => {
     const emptyPreview = inspectZipPreview(toArrayBuffer(zipSync({})));
     expect(emptyPreview).toEqual({
-      fileKeys: [],
+      root: '', fileKeys: [],
       packMcmetaText: null,
       manifestText: null,
       iconBytes: null,
@@ -114,13 +116,19 @@ describe('security utilities', () => {
 
     const dirOnlyPreview = inspectZipPreview(toArrayBuffer(zipSync({ 'assets/': new Uint8Array(0) })));
     expect(dirOnlyPreview).toEqual({
-      fileKeys: [],
+      root: '', fileKeys: [],
       packMcmetaText: null,
       manifestText: null,
       iconBytes: null,
     });
 
-    // Icon priority: root pack.png > root pack_icon.png > nested icon
+    // Only a root icon belongs in the preview. A wrapper is part of the root.
+    const wrapped = zipSync({
+      'wrap/pack.mcmeta': strToU8('{"pack":{"pack_format":4}}'),
+      'wrap/pack.png': new Uint8Array([4]),
+      'wrap/assets/minecraft/textures/item/pack.png': new Uint8Array([5]),
+    });
+    expect(inspectZipPreview(toArrayBuffer(wrapped)).iconBytes).toEqual(new Uint8Array([4]));
     const zipWithBothIcons = zipSync({
       'nested/pack.png': new Uint8Array([1]),
       'pack_icon.png': new Uint8Array([2]),

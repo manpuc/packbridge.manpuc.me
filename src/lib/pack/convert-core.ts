@@ -47,7 +47,8 @@ import {
   getVanillaJavaAnimationMcmeta,
   type FlipbookEntry,
 } from './processors/animation';
-import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPackFormat, extractMinPackFormat } from './versions';
+import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID } from './versions';
+import { MAX_PACK_METADATA_BYTES, hasResourceContent, inspectPack, packRoot as findPackRoot, resourceEdition } from './pack-input';
 import {
   isBedrockPaintingColor, isPackedPainting, packPaintings, PAINTING_ATLAS, PAINTING_MAP_WARNING, unpackPaintings,
 } from './processors/paintings';
@@ -193,15 +194,6 @@ export async function convertBuffer(
     resetAudioReencodeSession();
   }
 
-  const targetJavaVersion = JAVA_VERSIONS.find(v => v.id === options.javaVersionId) || JAVA_VERSIONS[0];
-  const targetBedrockVersion =
-    BEDROCK_VERSIONS.find(v => v.id === options.bedrockVersionId) ||
-    BEDROCK_VERSIONS.find(v => v.id === DEFAULT_BEDROCK_VERSION_ID) ||
-    BEDROCK_VERSIONS[0];
-
-  // Load mappings
-  await loadMappings(targetJavaVersion.id, targetBedrockVersion.id, direction);
-
   const tracker: ZipSafetyTracker = { totalUncompressedBytes: 0, fileCount: 0 };
   let sourceFiles: Record<string, Uint8Array>;
   try {
@@ -212,7 +204,7 @@ export async function convertBuffer(
     if (err instanceof Error && (err as { isZipSafetyError?: boolean }).isZipSafetyError) {
       throw err;
     }
-    throw new Error(`Invalid or corrupted ZIP archive: ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error('Invalid or corrupted ZIP archive');
   }
   fileBuffer = null as unknown as ArrayBuffer;
   if (Object.keys(sourceFiles).some((k) => k.includes('\\'))) {
@@ -307,10 +299,51 @@ export async function convertBuffer(
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   report.totalFiles = filePaths.length;
 
-  let packName = (fileName || "pack").replace(/\.(zip|mcpack)$/i, '');
-  let packDescription: unknown = "Converted by PackBridge";
-  let headerUuid = generateUUID();
-  let moduleUuid = generateUUID();
+  const packRoot = findPackRoot(filePaths);
+  const readMetadata = (name: string) => {
+    const bytes = sourceFiles[packRoot + name];
+    return bytes && bytes.length <= MAX_PACK_METADATA_BYTES ? strFromU8(bytes) : null;
+  };
+  const packInput = inspectPack({
+    root: packRoot, fileKeys: filePaths,
+    packMcmetaText: readMetadata('pack.mcmeta'), manifestText: readMetadata('manifest.json'),
+  }, sourceFiles);
+  const fromJava = direction.startsWith('java');
+  const sourceEdition = fromJava ? 'java' : 'bedrock';
+  if (!packInput.editions.includes(sourceEdition)) throw new Error('INVALID_PACK_EDITION');
+
+  const detectedSourcePackFormat = fromJava ? packInput.range?.max ?? null : null;
+  const detectedSourceMinPackFormat = fromJava ? packInput.range?.min : undefined;
+  const detectedSourceBedrockMinEngine = !fromJava ? packInput.engine : undefined;
+  const selectedJava = fromJava ? packInput.javaChoices.find(v => v.id === options.sourceJavaVersionId) : undefined;
+  const sourceJavaVersion = selectedJava ?? (fromJava ? packInput.javaDefault : undefined);
+  const selectedBE = fromJava ? undefined : packInput.bedrockChoices.find(v => v.id === options.sourceBedrockVersionId);
+  const sourceBedrockId = selectedBE?.id ?? detectedSourceBedrockMinEngine?.join('.');
+  const sourceBedrockVersion = BEDROCK_VERSIONS.find(v => v.id === sourceBedrockId);
+  if (fromJava && options.sourceJavaVersionId && !selectedJava ||
+      !fromJava && options.sourceBedrockVersionId && options.sourceBedrockVersionId !== sourceBedrockId) {
+    packInput.warnings.push('warnSourceIgnored');
+  }
+  if (packInput.warnings.length) report.inputWarnings = packInput.warnings;
+  if (!(fromJava ? packInput.javaChoices : packInput.bedrockChoices).length) throw new Error('UNSUPPORTED_PACK_VERSION');
+
+  // Cross-edition mapping tables use the resolved source on the input side.
+  const javaId = direction === 'java-to-bedrock' && sourceJavaVersion ? sourceJavaVersion.id : options.javaVersionId;
+  const bedrockId = direction === 'bedrock-to-java' && sourceBedrockId ? sourceBedrockId : options.bedrockVersionId;
+  const targetJavaVersion = JAVA_VERSIONS.find(v => v.id === javaId) ?? JAVA_VERSIONS[0];
+  const targetBedrockVersion = BEDROCK_VERSIONS.find(v => v.id === bedrockId) ??
+    BEDROCK_VERSIONS.find(v => v.id === DEFAULT_BEDROCK_VERSION_ID) ?? BEDROCK_VERSIONS[0];
+  await loadMappings(targetJavaVersion.id, bedrockId ?? targetBedrockVersion.id, direction);
+  const sourcePackFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ?? targetJavaVersion.packFormat;
+  const sourceBedrockMinEngine: BedrockSemver =
+    sourceBedrockVersion?.minEngineVersion ?? detectedSourceBedrockMinEngine ?? targetBedrockVersion.minEngineVersion;
+
+  const overlayEntries = fromJava ? packInput.overlays : [];
+  const header = !fromJava ? packInput.be?.header : undefined;
+  const packName = header?.name || (fileName || 'pack').replace(/\.(zip|mcpack)$/i, '');
+  const packDescription = (fromJava ? packInput.je?.pack?.description : header?.description) ?? 'Converted by PackBridge';
+  const headerUuid = typeof header?.uuid === 'string' ? header.uuid : generateUUID();
+  const moduleUuid = !fromJava && typeof packInput.resource?.uuid === 'string' ? packInput.resource.uuid : generateUUID();
 
   const convertedBlockTextures = new Set<string>();
   const convertedItemTextures = new Set<string>();
@@ -321,106 +354,24 @@ export async function convertBuffer(
   const pendingBedrockFlipbooks: Array<{ sourcePath: string; entry: FlipbookEntry }> = [];
   const extraItemTextureEntries: Record<string, string> = Object.create(null);
 
-  // Pre-scan for metadata & pack root (prefer shallowest pack.mcmeta or manifest.json, or root folder containing assets/textures)
-  let packRoot = "";
-  let bestRootDepth = Infinity;
-  let hasMcmetaAtBestRoot = false;
-  let hasManifestAtBestRoot = false;
-  let mcmetaDesc: unknown = undefined;
-  let overlayEntries: unknown;
-  let manifestDesc: unknown = undefined;
-  let detectedSourcePackFormat: number | null = null;
-  let detectedSourceMinPackFormat: number | null = null;
-  let detectedSourceBedrockMinEngine: BedrockSemver | null = null;
-
-  // 1. First look for pack.mcmeta or manifest.json
-  for (const path of filePaths) {
-    if (path.includes('__MACOSX') || path.split('/').pop()?.startsWith('.')) continue;
-
-    const isMcmeta = path === 'pack.mcmeta' || path.endsWith('/pack.mcmeta');
-    const isManifest = path === 'manifest.json' || path.endsWith('/manifest.json');
-    if (isMcmeta || isManifest) {
-      const parts = path.split('/');
-      parts.pop();
-      const depth = parts.length;
-      if (depth > bestRootDepth) continue;
-      const candidateRoot = parts.join('/') + (parts.length > 0 ? '/' : '');
-      if (depth < bestRootDepth) {
-        bestRootDepth = depth;
-        packRoot = candidateRoot;
-        hasMcmetaAtBestRoot = false;
-        hasManifestAtBestRoot = false;
-        mcmetaDesc = undefined;
-        overlayEntries = undefined;
-        manifestDesc = undefined;
-        detectedSourcePackFormat = null;
-        detectedSourceMinPackFormat = null;
-        detectedSourceBedrockMinEngine = null;
-      } else if (candidateRoot !== packRoot) {
-        continue;
-      }
-      if ((isMcmeta && hasMcmetaAtBestRoot) || (isManifest && hasManifestAtBestRoot)) continue;
-
-      try {
-        const text = strFromU8(sourceFiles[path]);
-        const data = parseJsonc(text) as Record<string, any>;
-        if (isManifest) {
-          hasManifestAtBestRoot = true;
-          if (data.header?.name) packName = String(data.header.name);
-          if (data.header?.description !== undefined) manifestDesc = data.header.description;
-          if (typeof data.header?.uuid === 'string') headerUuid = data.header.uuid;
-          if (typeof data.modules?.[0]?.uuid === 'string') moduleUuid = data.modules[0].uuid;
-          if (Array.isArray(data.header?.min_engine_version) && data.header.min_engine_version.length >= 3) {
-            detectedSourceBedrockMinEngine = [
-              Number(data.header.min_engine_version[0]) || 1,
-              Number(data.header.min_engine_version[1]) || 0,
-              Number(data.header.min_engine_version[2]) || 0,
-            ];
-          }
-        } else if (isMcmeta) {
-          hasMcmetaAtBestRoot = true;
-          overlayEntries = data.overlays?.entries;
-          if (data.pack?.description !== undefined) mcmetaDesc = data.pack.description;
-          const rawFormat = extractPackFormat(data.pack);
-          if (rawFormat !== null) {
-            detectedSourcePackFormat = rawFormat;
-          }
-          const minFmt = extractMinPackFormat(data.pack);
-          if (minFmt !== null) {
-            detectedSourceMinPackFormat = minFmt;
-          }
-        }
-      } catch { }
-    }
+  // A second edition in the same ZIP is not part of the selected pack.
+  const otherDeclaration = fromJava ? 'manifest.json' : 'pack.mcmeta';
+  if (sourceFiles[packRoot + otherDeclaration] ||
+      packInput.warnings.some(code => code === 'warnMixedPack' || code === 'warnJavaStructure' || code === 'warnBedrockStructure')) {
+    const javaLayers = new Set(packInput.overlays.map(o => o.directory));
+    filePaths = filePaths.filter(path => {
+      if (!path.startsWith(packRoot)) return true;
+      const rel = path.slice(packRoot.length);
+      const foreign = packInput.editions.length > 1 && (fromJava
+        ? /^pack_icon\.(?:png|tga)$/i.test(rel)
+        : rel === 'pack.png' || /^[\w-]+\/(?:assets\/|pack\.(?:mcmeta|png)$)/.test(rel) && javaLayers.has(rel.split('/', 1)[0]));
+      const kind = resourceEdition(rel, true);
+      if (!foreign && rel !== otherDeclaration && (!kind || kind === sourceEdition)) return true;
+      recordClassifiedSkip(path, 'Belongs to the other edition in this archive', 'NON_RESOURCE', true);
+      delete sourceFiles[path];
+      return false;
+    });
   }
-  packDescription = direction.startsWith('java')
-    ? (mcmetaDesc ?? manifestDesc ?? packDescription)
-    : (manifestDesc ?? mcmetaDesc ?? packDescription);
-
-  // 2. Fallback: if no pack.mcmeta/manifest.json found at top level, check for nested assets/ or textures/ directories
-  if (bestRootDepth === Infinity) {
-    for (const path of filePaths) {
-      if (path.includes('__MACOSX') || path.split('/').pop()?.startsWith('.')) continue;
-      const lower = path.toLowerCase();
-      const assetsIdx = lower.indexOf('assets/');
-      const texturesIdx = lower.indexOf('textures/');
-      const targetIdx = assetsIdx !== -1 ? assetsIdx : texturesIdx;
-      if (targetIdx !== -1) {
-        const prefix = path.substring(0, targetIdx);
-        const depth = prefix.split('/').filter(Boolean).length;
-        if (depth > 0 && depth < bestRootDepth) {
-          bestRootDepth = depth;
-          packRoot = prefix;
-        }
-      }
-    }
-  }
-
-  // Determine source pack formats for Java migrations
-  const sourceJavaVersion = options.sourceJavaVersionId
-    ? JAVA_VERSIONS.find(v => v.id === options.sourceJavaVersionId)
-    : (detectedSourcePackFormat !== null ? JAVA_VERSIONS.find(v => v.packFormat === detectedSourcePackFormat) : null);
-  const sourcePackFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ?? targetJavaVersion.packFormat;
   const changingJavaVersion = direction === 'java-to-java' && (sourceJavaVersion
     ? sourceJavaVersion.id !== targetJavaVersion.id : sourcePackFormat !== targetJavaVersion.packFormat);
   const overlaySources = direction === 'java-to-bedrock' || changingJavaVersion
@@ -431,12 +382,6 @@ export async function convertBuffer(
   const layerSkips = report.details.length;
   const javaSourcePaths = direction === 'java-to-bedrock' || changingJavaVersion
     ? new Set(filePaths) : undefined;
-  const sourceBedrockVersion = options.sourceBedrockVersionId
-    ? BEDROCK_VERSIONS.find(v => v.id === options.sourceBedrockVersionId)
-    : null;
-  const sourceBedrockMinEngine: BedrockSemver =
-    detectedSourceBedrockMinEngine ?? sourceBedrockVersion?.minEngineVersion ?? targetBedrockVersion.minEngineVersion;
-
   const needsLegacyLangMap =
     (direction === 'bedrock-to-java' && targetJavaVersion.packFormat < 4) ||
     (direction === 'java-to-java' && (sourcePackFormat < 4 || targetJavaVersion.packFormat < 4 || filePaths.some((p) => p.toLowerCase().endsWith('.lang')))) ||
@@ -556,7 +501,6 @@ export async function convertBuffer(
     }
   };
   const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
-  const sourceBedrockId = sourceBedrockVersion?.id ?? detectedSourceBedrockMinEngine?.join('.');
   const changingBedrockVersion = direction === 'bedrock-to-bedrock' && !!sourceBedrockId && sourceBedrockId !== targetBedrockVersion.id;
   const explicitUiTgas = changingBedrockVersion && options.enableGuiConversion &&
     compareBedrockVersion(sourceBedrockMinEngine, [1, 16, 0]) < 0 &&
@@ -567,14 +511,13 @@ export async function convertBuffer(
   const bedrockAtlas = direction === 'bedrock-to-java' || changingBedrockVersion
     ? planBedrockAtlas(activeFiles(), bedrockSlots(sourceBedrockId), targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined) : undefined;
   const javaReferences = changingJavaVersion
-    ? planJavaPackReferences(activeFiles(), sourcePackFormat, targetJavaVersion, formatTargetJavaPath,
-        sourcePackFormat === 4 || sourcePackFormat === 5 ? options.sourceJavaVersionId : sourceJavaVersion?.id)
+    ? planJavaPackReferences(activeFiles(), sourcePackFormat, targetJavaVersion, formatTargetJavaPath, sourceJavaVersion?.id)
     : undefined;
   const javaSprites = direction === 'java-to-bedrock' && targetSlots ? planJavaSpriteAliases(activeFiles(), sourcePackFormat) : undefined;
   const soundChanges = planSoundReferences(
     activeFiles(),
     direction.startsWith('java-')
-      ? { id: sourcePackFormat === 4 ? options.sourceJavaVersionId : sourceJavaVersion?.id, packFormat: sourcePackFormat }
+      ? { id: sourceJavaVersion?.id, packFormat: sourcePackFormat }
       : { id: sourceBedrockId, minEngineVersion: sourceBedrockVersion?.minEngineVersion ?? sourceBedrockMinEngine },
     direction.endsWith('-java') ? targetJavaVersion : targetBedrockVersion,
   );
@@ -601,7 +544,7 @@ export async function convertBuffer(
   const isBedrock26LeatherToJava264 = isBedrock26ZombieSheepToJava264;
   // Do not infer a source from a default target, or extend the other vanilla gates.
   const referenceEngine = toBedrock ? options.bedrockVersionId ?? DEFAULT_BEDROCK_VERSION_ID
-    : options.sourceBedrockVersionId ?? detectedSourceBedrockMinEngine?.join('.');
+    : sourceBedrockId;
   const referenceBedrock = referenceEngine === '1.26.60' || referenceEngine === '1.26.70';
   const conduitPair = toBedrock && referenceBedrock && !!sourceJavaVersion && sourcePackFormat >= 63 && sourcePackFormat <= 104;
   const referencePair = crossEdition && (toBedrock ? sourceJavaVersion?.id : options.javaVersionId) === '26.4.0' && referenceBedrock;
@@ -2830,37 +2773,35 @@ export async function convertBuffer(
 
         // Same edition metadata update
         if (direction === 'java-to-java' && relativePath === 'pack.mcmeta') {
-          try {
-            const json = parseJsonc(strFromU8(finalBytes)) as Record<string, any>;
-            if (json.pack && (sourceJavaVersion?.id !== targetJavaVersion.id ||
-                extractPackFormat(json.pack) !== targetJavaVersion.packFormat)) {
-              json.pack.pack_format = targetJavaVersion.packFormat;
-              if (overlaySources) delete json.overlays;
-              delete json.pack.supported_formats;
-              if (targetJavaVersion.packFormat >= 69) {
-                json.pack.min_format = targetJavaVersion.packFormat;
-                json.pack.max_format = targetJavaVersion.packFormat === 97 ? [97, 1] : targetJavaVersion.packFormat;
-              } else {
-                delete json.pack.min_format;
-                delete json.pack.max_format;
-              }
-              finalBytes = strToU8(JSON.stringify(json, null, 2));
-            }
-          } catch {
+          const json = packInput.je;
+          if (!json || !packInput.range) {
+            finalBytes = strToU8(generateMcmetaContent(packDescription, targetJavaVersion.packFormat));
             isWarning = true;
-            note = 'Failed to parse metadata JSON, kept original';
+            note = 'Invalid pack.mcmeta. Generated metadata for the selected target';
+          } else if (sourceJavaVersion?.id !== targetJavaVersion.id || !packInput.range.matches(targetJavaVersion.packFormat)) {
+            json.pack.pack_format = targetJavaVersion.packFormat;
+            if (overlaySources) delete json.overlays;
+            delete json.pack.supported_formats;
+            if (targetJavaVersion.packFormat >= 69) {
+              json.pack.min_format = targetJavaVersion.packFormat;
+              json.pack.max_format = targetJavaVersion.packFormat === 97 ? [97, 1] : targetJavaVersion.packFormat;
+            } else {
+              delete json.pack.min_format;
+              delete json.pack.max_format;
+            }
+            finalBytes = strToU8(JSON.stringify(json, null, 2));
           }
         } else if (direction === 'bedrock-to-bedrock' && relativePath === 'manifest.json') {
-          try {
-            const json = parseJsonc(strFromU8(finalBytes)) as Record<string, any>;
-            if (json.header && (sourceBedrockId !== targetBedrockVersion.id ||
-                detectedSourceBedrockMinEngine?.join('.') !== targetBedrockVersion.id)) {
-              json.header.min_engine_version = targetBedrockVersion.minEngineVersion;
-              finalBytes = strToU8(JSON.stringify(json, null, 2));
-            }
-          } catch {
+          const json = packInput.be;
+          if (!json?.header || (!packInput.bedrockDeclared && detectedSourceBedrockMinEngine?.join('.') !== targetBedrockVersion.id)) {
+            finalBytes = strToU8(generateManifestContent(packName, packDescription, headerUuid, moduleUuid, targetBedrockVersion.minEngineVersion));
             isWarning = true;
-            note = 'Failed to parse metadata JSON, kept original';
+            note = 'Invalid manifest.json. Generated a resource manifest for the selected target';
+          } else if (sourceBedrockId !== targetBedrockVersion.id &&
+                     detectedSourceBedrockMinEngine?.join('.') !== targetBedrockVersion.id) {
+            json.header.min_engine_version = typeof json.header.min_engine_version === 'string'
+              ? targetBedrockVersion.id : targetBedrockVersion.minEngineVersion;
+            finalBytes = strToU8(JSON.stringify(json, null, 2));
           }
         } else if (direction === 'java-to-java' && /^assets\/minecraft\/(optifine|mcpatcher)\/sky\/.+\.properties$/i.test(relativePath)) {
           finalBytes = strToU8(migrateJavaSkyProperties(strFromU8(finalBytes), targetJavaVersion.packFormat));
@@ -4031,6 +3972,38 @@ export async function convertBuffer(
 
   // Finalization Phase
   // Only synthesize and append metadata if there was at least one legitimately converted pack file
+  if (report.convertedCount > 0) {
+    const targetEdition = direction.endsWith('java') ? 'java' : 'bedrock';
+    let foundResourcePath = false;
+    const activeLayers = new Set(overlayEntries.filter(o => o.range?.matches(targetJavaVersion.packFormat)).map(o => o.directory));
+    const hasResource = [...mergedLangs.values()].some(lang => lang.size > 0) || Object.keys(targetFiles).some(path => {
+      const file = targetFiles[path];
+      if (!Array.isArray(file) || !(file[0] instanceof Uint8Array)) return false;
+      const slash = path.indexOf('/');
+      let name = path;
+      const directory = path.slice(0, slash);
+      if (targetEdition === 'java' && activeLayers.has(directory) && path.startsWith('/assets/', slash)) {
+        name = path.slice(slash + 1);
+      }
+      if (resourceEdition(name, true) !== targetEdition) return false;
+      foundResourcePath = true;
+      return hasResourceContent(name, file[0]);
+    });
+    if (!hasResource) {
+      if (foundResourcePath) throw new Error('INVALID_PACK');
+      // A same-edition copy can contain only credits or inactive overlays.
+      for (const detail of report.details) {
+        if (detail.status !== 'converted') continue;
+        detail.status = 'skipped';
+        detail.reason = 'No active resource for the selected target';
+        delete detail.outputPath;
+        zeroConversionEvidence.set(detail, 'NON_RESOURCE');
+        report.skippedCount++;
+      }
+      for (const path of Object.keys(targetFiles)) delete targetFiles[path];
+      report.convertedCount = 0;
+    }
+  }
   if (report.convertedCount > 0) {
     if (direction === 'java-to-bedrock') {
       const conduitBody = sourcePackFormat >= 4 && targetFileWinners.get('textures/blocks/conduit_base.png') ===

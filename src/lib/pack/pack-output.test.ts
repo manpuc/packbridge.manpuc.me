@@ -167,7 +167,7 @@ it('adds a resource manifest for Bedrock version updates only when resources wer
   expect(manifest.modules[0].type).toBe('resources');
   expect(manifest.modules[0].uuid).not.toBe(manifest.header.uuid);
   expect(report.convertedCount).toBe(paths.length);
-  expect((await convert('bedrock-to-bedrock', {})).paths).toHaveLength(0);
+  await expect(convert('bedrock-to-bedrock', {})).rejects.toThrow('INVALID_PACK');
 });
 
 it('round-trips both stair and snow translations in either order', async () => {

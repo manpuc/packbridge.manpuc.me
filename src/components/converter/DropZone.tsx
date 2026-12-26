@@ -10,6 +10,7 @@ interface DropZoneProps {
   error: string | null;
   warning: string | null;
   notice?: string | null;
+  canConvert: boolean;
   isProcessing: boolean;
   progress?: { processed: number; total: number } | null;
   dropOrigin?: { x: number; y: number; seq: number } | null;
@@ -29,6 +30,7 @@ export function DropZone({
   error,
   warning,
   notice,
+  canConvert,
   isProcessing,
   progress,
   dropOrigin,
@@ -357,12 +359,12 @@ export function DropZone({
                 ) : (
                   <span>{t.dropzoneProcessing}</span>
                 )
-              ) : error ? (
-                <span role="alert" style={{ color: 'var(--color-danger)', fontWeight: 600 }}>{error}</span>
-              ) : warning ? (
-                <span style={{ color: 'var(--color-warning)', fontWeight: 600 }}>{warning}</span>
-              ) : notice ? (
-                <span style={{ color: 'var(--color-accent-blue)', fontWeight: 600 }}>{notice}</span>
+              ) : error || warning || notice ? (
+                <>
+                  {error && <span role="alert" style={{ color: 'var(--color-danger)', fontWeight: 600 }}>{error} </span>}
+                  {warning && <span role="status" style={{ color: 'var(--color-warning)', fontWeight: 600 }}>{warning} </span>}
+                  {notice && <span role="status" style={{ color: 'var(--color-accent-blue)', fontWeight: 600 }}>{notice}</span>}
+                </>
               ) : (
                 file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : t.dropzoneSubtitle
               )}
@@ -442,6 +444,7 @@ export function DropZone({
                   <button
                     type="button"
                     className="primary"
+                    disabled={!canConvert}
                     onClick={(e: React.MouseEvent) => { e.stopPropagation(); onConvert(); }}
                   >
                     {t.btnConvert}

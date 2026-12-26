@@ -71,7 +71,7 @@ export type AnalyticsEventMap = {
     bedrock_version: string;
     source_java_version?: string;
     source_bedrock_version?: string;
-    error_category: 'INVALID_ARCHIVE' | 'OUT_OF_MEMORY' | 'WORKER_CRASH' | 'FFMPEG_ERROR' | 'ZERO_CONVERTED' | 'UNKNOWN';
+    error_category: 'INVALID_ARCHIVE' | 'INVALID_PACK' | 'OUT_OF_MEMORY' | 'WORKER_CRASH' | 'FFMPEG_ERROR' | 'ZERO_CONVERTED' | 'UNKNOWN';
     error_message: string;
     opt_audio_reencode: boolean;
     size_tier: '<10MB' | '10-50MB' | '50-100MB' | '>100MB';
@@ -117,10 +117,13 @@ export type AnalyticsEventMap = {
     source: 'error_banner' | 'report_summary' | 'footer';
   };
   file_rejected: {
-    stage: 'extension_check' | 'archive_parse' | 'safety_limit';
+    stage: 'extension_check' | 'archive_parse' | 'pack_validation' | 'safety_limit';
     reason:
     | 'unsupported_extension'
     | 'corrupt_or_unreadable'
+    | 'invalid_pack'
+    | 'unsupported_version'
+    | 'compression_ratio'
     | 'too_many_files'
     | 'uncompressed_too_large'
     | 'empty_drop';
@@ -346,10 +349,11 @@ export function getConversionErrorMessageForAnalytics(
 /**
  * エラーの抽象化（生メッセージやスタックトレースは送信しない）
  */
-export function categorizeError(err: unknown): 'INVALID_ARCHIVE' | 'OUT_OF_MEMORY' | 'WORKER_CRASH' | 'FFMPEG_ERROR' | 'UNKNOWN' {
+export function categorizeError(err: unknown): 'INVALID_ARCHIVE' | 'INVALID_PACK' | 'OUT_OF_MEMORY' | 'WORKER_CRASH' | 'FFMPEG_ERROR' | 'UNKNOWN' {
   if (!err) return 'UNKNOWN';
   const str = String(err instanceof Error ? err.message : err).toLowerCase();
 
+  if (/^(?:invalid_pack(?:_java|_bedrock|_edition|_multiple)?|unsupported_pack_version)$/.test(str)) return 'INVALID_PACK';
   if (str.includes('ffmpeg') || str.includes('audio') || str.includes('sound')) {
     return 'FFMPEG_ERROR';
   }
