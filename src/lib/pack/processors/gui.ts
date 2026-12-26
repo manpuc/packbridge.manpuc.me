@@ -67,17 +67,9 @@ const JAVA_264_REMOVED_GUI_SPRITES = new Set<string>([
   'assets/minecraft/textures/gui/sprites/toast/social_interactions.png',
 ]);
 
-/**
- * Returns true when `path` is the non-target-version side of a Java 26.3 <-> 26.4
- * GUI sprite rename (e.g. `friends/button.png` when targeting 26.4+, or
- * `friends/tab.png` when targeting 26.3-). Also checks `.png.mcmeta` companions.
- */
-export function isJavaGuiSpriteRenameSource(path: string, targetPackFormat: number): boolean {
-  const basePath = path.endsWith('.mcmeta') ? path.slice(0, -7) : path;
-  if (targetPackFormat >= JAVA_264_PACK_FORMAT) {
-    return JAVA_264_GUI_SPRITE_RENAMES.some((r) => r.oldPath === basePath);
-  }
-  return JAVA_264_GUI_SPRITE_RENAMES.some((r) => r.newPath === basePath);
+// The color binding decides the winner for the complete sprite.
+export function guiSpriteColor(path: string) {
+  return path.startsWith(SPRITE_PREFIX) ? path.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png') : path;
 }
 
 /**
@@ -98,20 +90,11 @@ export function migrateJavaGuiSpritePath(path: string, targetPackFormat: number)
   return hit ? hit.oldPath : path;
 }
 
-export const BUTTON_WIDGET_METADATA = JSON.stringify(
-  {
-    gui: {
-      scaling: {
-        type: 'nine_slice',
-        width: 200,
-        height: 20,
-        border: 3,
-      },
-    },
-  },
-  null,
-  2
-);
+function buttonMetadata(border: number) {
+  return JSON.stringify({ gui: { scaling: { type: 'nine_slice', width: 200, height: 20, border } } }, null, 2);
+}
+
+export const BUTTON_WIDGET_METADATA = buttonMetadata(3);
 
 const SPRITE_PREFIX = 'assets/minecraft/textures/gui/sprites/';
 
@@ -249,7 +232,7 @@ export const JAVA_WIDGETS_SPRITES: GuiSpriteSpec[] = [
   { javaSprite: `${SPRITE_PREFIX}hud/hotbar_selection.png`, box: { x: 0, y: 22, w: 24, h: 23 }, bedrockPath: 'textures/ui/selected_hotbar_slot.png' },
   { javaSprite: `${SPRITE_PREFIX}hud/hotbar_offhand_left.png`, box: { x: 24, y: 22, w: 29, h: 24 }, minJavaFormat: 2 },
   { javaSprite: `${SPRITE_PREFIX}hud/hotbar_offhand_right.png`, box: { x: 53, y: 22, w: 29, h: 24 }, minJavaFormat: 2 },
-  { javaSprite: `${SPRITE_PREFIX}widget/button_disabled.png`, box: { x: 0, y: 46, w: 200, h: 20 }, mcmeta: BUTTON_WIDGET_METADATA },
+  { javaSprite: `${SPRITE_PREFIX}widget/button_disabled.png`, box: { x: 0, y: 46, w: 200, h: 20 }, mcmeta: buttonMetadata(1) },
   { javaSprite: `${SPRITE_PREFIX}widget/button.png`, box: { x: 0, y: 66, w: 200, h: 20 }, mcmeta: BUTTON_WIDGET_METADATA },
   { javaSprite: `${SPRITE_PREFIX}widget/button_highlighted.png`, box: { x: 0, y: 86, w: 200, h: 20 }, mcmeta: BUTTON_WIDGET_METADATA },
   { javaSprite: `${SPRITE_PREFIX}widget/locked_button.png`, box: { x: 0, y: 146, w: 20, h: 20 } },
@@ -281,7 +264,7 @@ export const EXTRA_MODERN_GUI_SPRITES: Array<{
   minJavaFormat?: number;
   minBedrockVersion?: BedrockSemver;
 }> = [
-  { javaSprite: `${SPRITE_PREFIX}hud/air_empty.png`, bedrockPath: 'textures/ui/bubble_empty.png', minJavaFormat: 42 },
+  { javaSprite: `${SPRITE_PREFIX}hud/air_empty.png`, bedrockPath: 'textures/ui/bubble_empty.png', minJavaFormat: 42, minBedrockVersion: [1, 21, 0] },
 ];
 
 const ALL_BEDROCK_MAPPED_SPECS = [
@@ -412,6 +395,17 @@ export function getModernJavaToBedrockGuiPath(
   return spec.bedrockPath;
 }
 
+export function bedrockGuiAvailable(path: string, target: BedrockSemver): boolean {
+  const name = path.toLowerCase().replace(/\.tga$/, '.png');
+  if (name === 'textures/ui/ingot_image.png') return compareBedrockVersion(target, [1, 16, 0]) >= 0;
+  if (name === 'textures/ui/effect_background_ambient.png') return compareBedrockVersion(target, [1, 26, 50]) >= 0;
+  if (/^textures\/ui\/(?:slot_disabled|redstone_arrow_(?:un)?powered)\.png$/.test(name)) {
+    return compareBedrockVersion(target, [1, 21, 0]) >= 0;
+  }
+  const spec = ALL_BEDROCK_MAPPED_SPECS.find(s => s.bedrockPath === name);
+  return !spec?.minBedrockVersion || compareBedrockVersion(target, spec.minBedrockVersion) >= 0;
+}
+
 export function getBedrockToModernJavaGuiPath(
   bedrockPath: string,
   targetJavaFormat: number
@@ -474,7 +468,7 @@ export function getJavaSheetToModernSprites(
 export function getJavaModernSpriteSheetTarget(
   javaSpritePath: string,
   targetJavaFormat: number
-): { sheet: 'icons' | 'widgets' | 'bars'; box: CropBox; isPrimary: boolean; isButton: boolean } | null {
+): { sheet: 'icons' | 'widgets' | 'bars'; box: CropBox; isPrimary: boolean } | null {
   const groups: Array<{ sheet: 'icons' | 'widgets' | 'bars'; specs: GuiSpriteSpec[] }> = [
     { sheet: 'icons', specs: JAVA_ICONS_SPRITES },
     { sheet: 'widgets', specs: JAVA_WIDGETS_SPRITES },
@@ -488,10 +482,6 @@ export function getJavaModernSpriteSheetTarget(
         sheet: g.sheet,
         box: spec.box,
         isPrimary: spec.primaryBoxOwner !== false,
-        isButton:
-          javaSpritePath === `${SPRITE_PREFIX}widget/button.png` ||
-          javaSpritePath === `${SPRITE_PREFIX}widget/button_highlighted.png` ||
-          javaSpritePath === `${SPRITE_PREFIX}widget/button_disabled.png`,
       };
     }
   }
@@ -521,6 +511,19 @@ export function getBedrockGuiSheetTarget(
   return null;
 }
 
+// Slicer only reads rows [22, 45). Bedrock draws the selection in a
+// 24x24 control. Never stretch the artwork or borrow row 45 of widgets.png.
+export async function bedrockSelection(bytes: Uint8Array, fromSheet: boolean) {
+  const image = await decodeImageToRgba(bytes);
+  if (!image) return;
+  const scale = image.width / 24;
+  if (!Number.isInteger(scale) || image.height !== (fromSheet ? 24 : 23) * scale ||
+      image.width ** 2 > MAX_IMAGE_PIXELS) return;
+  const data = new Uint8Array(image.width * image.width * 4);
+  data.set(image.rgba.subarray(0, image.width * 23 * scale * 4));
+  return encodeRgbaToPngSync(image.width, image.width, data);
+}
+
 export async function processGuiSpriteSheet(
   pngData: Uint8Array,
   mappings: Record<string, CropBox>,
@@ -540,6 +543,9 @@ export async function processGuiSpriteSheet(
   }
   const scaleX = decoded.width / baseWidth;
   const scaleY = options?.baseHeight ? decoded.height / options.baseHeight : scaleX;
+  if (!options?.baseWidth && (!Number.isInteger(scaleX) || decoded.height !== decoded.width)) {
+    throw new Error('GUI sheet must be a whole multiple of 256x256');
+  }
 
   const results: Record<string, Uint8Array> = {};
   for (const [targetPath, box] of Object.entries(mappings)) {
@@ -548,65 +554,4 @@ export async function processGuiSpriteSheet(
     results[targetPath] = encodeRgbaToPngSync(cropped.width, cropped.height, cropped.rgba);
   }
   return results;
-}
-
-export async function composeGuiSpriteSheet(
-  entries: Array<{ bytes: Uint8Array; box: CropBox; isPrimary?: boolean }>,
-  sheetWidth: number,
-  sheetHeight: number,
-  baseSheetBytes?: Uint8Array | null
-): Promise<Uint8Array | null> {
-  const rawBase = baseSheetBytes ? await decodeImageToRgba(baseSheetBytes, MAX_IMAGE_DIMENSION) : null;
-  const base = rawBase && rawBase.width * rawBase.height <= MAX_IMAGE_PIXELS ? rawBase : null;
-  const decodedEntries: Array<{ bytes: Uint8Array; box: CropBox; isPrimary?: boolean; img: DecodedRgbaImage }> = [];
-  for (const e of entries) {
-    const img = await decodeImageToRgba(e.bytes, MAX_IMAGE_DIMENSION);
-    if (img && img.width * img.height <= MAX_IMAGE_PIXELS) decodedEntries.push({ ...e, img });
-  }
-
-  if (!base && decodedEntries.length === 0) return null;
-
-  let scale = base ? Math.max(1, Math.round(base.width / sheetWidth)) : 1;
-  let reliableScale = 0;
-  let fallbackScale = 0;
-  for (const e of decodedEntries) {
-    if (e.box.w <= 0 || e.box.h <= 0) continue;
-    const entryScale = Math.min(Math.round(e.img.width / e.box.w), Math.round(e.img.height / e.box.h));
-    if (e.box.w >= 8 && e.box.h >= 8) {
-      reliableScale = Math.max(reliableScale, entryScale);
-    } else {
-      fallbackScale = Math.max(fallbackScale, entryScale);
-    }
-  }
-  scale = Math.max(scale, reliableScale > 0 ? reliableScale : fallbackScale);
-  const maxScaleByDim = Math.floor(Math.min(MAX_IMAGE_DIMENSION / sheetWidth, MAX_IMAGE_DIMENSION / sheetHeight));
-  const maxScaleByPixels = Math.floor(Math.sqrt(MAX_IMAGE_PIXELS / (sheetWidth * sheetHeight)));
-  const maxScale = Math.max(1, Math.min(maxScaleByDim, maxScaleByPixels));
-  scale = Math.min(scale, maxScale);
-
-  const outW = sheetWidth * scale;
-  const outH = sheetHeight * scale;
-  const outRgba = new Uint8Array(outW * outH * 4);
-
-  if (base) {
-    const baseDrawH = Math.min(outH, Math.max(1, Math.round(base.height * (outW / base.width))));
-    blitRgbaScaled(outRgba, outW, outH, base, 0, 0, outW, baseDrawH);
-  }
-
-  // Draw secondary/shared-box sprites first so primary sprites win overlapping slots
-  const ordered = [...decodedEntries].sort((a, b) => Number(a.isPrimary !== false) - Number(b.isPrimary !== false));
-  for (const e of ordered) {
-    blitRgbaScaled(
-      outRgba,
-      outW,
-      outH,
-      e.img,
-      Math.round(e.box.x * scale),
-      Math.round(e.box.y * scale),
-      Math.max(1, Math.round(e.box.w * scale)),
-      Math.max(1, Math.round(e.box.h * scale))
-    );
-  }
-
-  return encodeRgbaToPngSync(outW, outH, outRgba);
 }

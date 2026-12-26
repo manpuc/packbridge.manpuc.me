@@ -545,9 +545,7 @@ describe('convertBuffer', () => {
           header: { name: 'B', description: 'B', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 21, 50] },
           modules: [{ type: 'resources', uuid: '22222222-2222-4222-8222-222222222222', version: [1, 0, 0] }],
         })),
-        'textures/ui/hotbar_start_cap.png': j2bOut['textures/ui/hotbar_start_cap.png'],
-        'textures/ui/hotbar_0.png': j2bOut['textures/ui/hotbar_0.png'],
-        'textures/ui/hotbar_end_cap.png': j2bOut['textures/ui/hotbar_end_cap.png'],
+        ...Object.fromEntries(Object.entries(j2bOut).filter(([path]) => path.startsWith('textures/ui/hotbar_'))),
         'textures/ui/bubble_empty.png': encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4)),
       })),
       'b-hotbar.mcpack',
@@ -576,7 +574,7 @@ describe('convertBuffer', () => {
     expect(b2jOldOut['assets/minecraft/textures/gui/sprites/hud/air_empty.png']).toBeUndefined();
   });
 
-  it('synthesizes legacy Java < 1.20.2 icons.png from Bedrock UI and skips widgets.png when buttons are absent', async () => {
+  it('skips partial legacy icons and widgets without a supplied base', async () => {
     const heartRgba = new Uint8Array(9 * 9 * 4);
     heartRgba[0] = 220; heartRgba[3] = 255;
 
@@ -593,9 +591,8 @@ describe('convertBuffer', () => {
       'b-legacy.mcpack',
       { ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '1.16.2', enableGuiConversion: true }
     );
-    const out = unzipSync(b2jLegacy.buffer);
-    expect(getPngDimensions(out['assets/minecraft/textures/gui/icons.png'])).toEqual({ width: 256, height: 256 });
-    expect(out['assets/minecraft/textures/gui/widgets.png']).toBeUndefined();
+    expect(b2jLegacy.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+    expect(b2jLegacy.report.details.filter(d => d.warning && d.reason?.includes('Missing base GUI sheet'))).toHaveLength(2);
   });
 
   it('migrates GUI sheets and villager container paths in java-to-java upgrades and downgrades', async () => {
@@ -626,6 +623,9 @@ describe('convertBuffer', () => {
     const downgrade = await convertBuffer(
       toArrayBuffer(zipSync({
         'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'J121' } })),
+        'assets/minecraft/textures/gui/icons.png': png256,
+        'assets/minecraft/textures/gui/widgets.png': png256,
+        'assets/minecraft/textures/gui/bars.png': png256,
         'assets/minecraft/textures/gui/sprites/hud/heart/full.png': encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4)),
         'assets/minecraft/textures/gui/sprites/widget/button.png': encodeRgbaToPngSync(200, 20, new Uint8Array(200 * 20 * 4)),
         'assets/minecraft/textures/gui/sprites/boss_bar/pink_background.png': encodeRgbaToPngSync(182, 5, new Uint8Array(182 * 5 * 4)),
@@ -930,7 +930,7 @@ describe('convertBuffer', () => {
     const dialogBg = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(70));
     const cellImg = encodeRgbaToPngSync(10, 10, new Uint8Array(10 * 10 * 4).fill(35));
     const flame = encodeRgbaToPngSync(14, 14, new Uint8Array(14 * 14 * 4).fill(210));
-    const arrow = encodeRgbaToPngSync(22, 15, new Uint8Array(22 * 15 * 4).fill(230));
+    const arrow = encodeRgbaToPngSync(24, 16, new Uint8Array(24 * 16 * 4).fill(230));
     const helmet = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4).fill(120));
 
     const bedrockZip = zipSync({
@@ -943,6 +943,8 @@ describe('convertBuffer', () => {
       'textures/ui/cell_image.png': cellImg,
       'textures/ui/flame_full_image.png': flame,
       'textures/ui/arrow_active.png': arrow,
+      'textures/ui/flame_empty_image.png': flame,
+      'textures/ui/arrow_inactive.png': encodeRgbaToPngSync(22, 15, new Uint8Array(22 * 15 * 4).fill(130)),
       'textures/ui/empty_armor_slot_helmet.png': helmet,
     });
 
@@ -1257,8 +1259,8 @@ describe('convertBuffer', () => {
       'alpha-gui.mcpack',
       { ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '1.19.4', enableGuiConversion: true }
     );
-    const inv = decodePngToRgbaSync(unzipSync(b2jGui.buffer)['assets/minecraft/textures/gui/container/inventory.png'])!;
-    const slotPx = (85 * 256 + 9) * 4;
+    const inv = decodePngToRgbaSync(unzipSync(b2jGui.buffer)['assets/minecraft/textures/gui/container/generic_54.png'])!;
+    const slotPx = (141 * 256 + 9) * 4;
     expect(inv.rgba[slotPx + 3]).toBeGreaterThan(200);
     expect(inv.rgba[slotPx]).toBeLessThan(120);
 
@@ -1449,7 +1451,8 @@ describe('convertBuffer', () => {
       'wide-cap.mcpack',
       { ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '1.21.4' }
     );
-    expect(getPngDimensions(unzipSync(b2jWideCap.buffer)['assets/minecraft/textures/gui/sprites/hud/hotbar.png'])).toEqual({ width: 182, height: 22 });
+    expect(b2jWideCap.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+    expect(b2jWideCap.report.details.some(d => d.warning && d.reason?.includes('hotbar'))).toBe(true);
 
     const hdHotbar = await convertBuffer(
       toArrayBuffer(zipSync({
@@ -2598,7 +2601,8 @@ describe('convertBuffer', () => {
       toArrayBuffer(zipSync({
         'manifest.json': manifest,
         'textures/ui/Heart.PNG': encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4).fill(180)),
-        'textures/ui/HOTBAR_0.PNG': encodeRgbaToPngSync(20, 22, new Uint8Array(20 * 22 * 4).fill(180)),
+        ...Object.fromEntries(Object.entries(orderOut).filter(([path]) => path.startsWith('textures/ui/hotbar_'))
+          .map(([path, bytes]) => [path.toUpperCase().replace('TEXTURES/UI/', 'textures/ui/'), bytes])),
       })),
       'case-ui.mcpack',
       { ...baseOptions, direction: 'bedrock-to-java', javaVersionId: '1.21.4' }
@@ -2618,6 +2622,7 @@ describe('convertBuffer', () => {
     // 7. Downgrade without pack.mcmeta + untouched container passthrough + 16x16 horse slot inset
     const noMcmetaDown = unzipSync((await convertBuffer(
       toArrayBuffer(zipSync({
+        'assets/minecraft/textures/gui/icons.png': legacyWidgets,
         'assets/minecraft/textures/gui/sprites/hud/heart/full.png': encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4).fill(200)),
       })),
       'no-mcmeta-down.zip',
@@ -4684,6 +4689,7 @@ it('keeps the PNG heart over TGA when composing a legacy Java sheet and preserve
   const tga = encodeRgbaToTgaSync(9, 9, new Uint8Array(9 * 9 * 4).fill(155));
   for (const duplicate of [true, false]) {
     const files = {
+      'textures/gui/icons.png': encodeRgbaToPngSync(256, 256, new Uint8Array(256 * 256 * 4).fill(13)),
       'textures/ui/heart.tga': tga,
       ...(duplicate && { 'textures/ui/heart.png': png }),
     };

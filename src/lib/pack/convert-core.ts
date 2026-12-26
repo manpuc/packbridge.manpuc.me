@@ -57,12 +57,15 @@ import { alignVanillaSheet, bundledMobDefinitions, createVanillaReferences } fro
 import { createFontAssetFilter } from './processors/font-scope';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
 import { generateUUID, generateManifestContent, generateMcmetaContent, parseJsonc } from './metadata';
+import { planJavaGui, incompatibleUiSizing } from './processors/gui-inputs';
+import { guiMapPath, joinHotbar, patchGuiSheet, type GuiImage, type GuiSource, type GuiPart } from './processors/gui-sheets';
 import {
   processGuiSpriteSheet,
   WIDGETS_MAPPINGS,
   HOTBAR_SLICE_MAPPINGS,
   compareBedrockVersion,
-  composeGuiSpriteSheet,
+  bedrockGuiAvailable,
+  bedrockSelection,
   getLegacyIconsToBedrockMappings,
   getModernJavaToBedrockGuiPath,
   getBedrockToModernJavaGuiPath,
@@ -71,9 +74,8 @@ import {
   getBedrockGuiSheetTarget,
   migrateJavaGuiContainerPath,
   migrateJavaGuiSpritePath,
-  isJavaGuiSpriteRenameSource,
+  guiSpriteColor,
   type BedrockSemver,
-  type CropBox
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
 import { isStaticMobMetadata, planSameEditionMobs } from './processors/same-edition-mobs';
@@ -98,7 +100,7 @@ import {
   JAVA_DROWNED_BODY,
   JAVA_DROWNED_OUTER,
 } from './processors/drowned-textures';
-import { convertTgaToPng, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, getPngDimensions, normalizeJavaBlockAtlasPng, MAX_IMAGE_PIXELS } from './processors/image';
+import { convertTgaToPng, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, getPngDimensions, normalizeJavaBlockAtlasPng } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
   javaToBedrockGeometryDetailed,
@@ -138,13 +140,14 @@ import {
   composeBedrockCubemapToOptiFineSky,
 } from './processors/sky';
 import {
-  EFFECT_BG_MODERN_MCMETA,
+  effectBackgroundMetadata,
   cropInset1pxIfLegacySlotSprite,
   padInset1pxIfLegacySlotSprite,
   isJavaContainerSheetPath,
+  isMappedContainerSheet,
   isSharedBedrockThemeContainer,
   isBedrockContainerThemeOrPartPath,
-  getJavaSlotItemToBedrockUiPath,
+  javaSlotItem,
   getModernJavaContainerToBedrockPath,
   getBedrockContainerToModernJavaPaths,
   migrateJavaContainerSlotPath,
@@ -446,14 +449,18 @@ export async function convertBuffer(
     direction === 'java-to-java' &&
     filePaths.some((p) => p.startsWith(packRoot) && p.substring(packRoot.length).startsWith('assets/minecraft/textures/gui/sprites/'));
   const shouldSplitLegacyJavaGui =
-    direction === 'java-to-java' &&
+    changingJavaVersion &&
     targetJavaVersion.packFormat >= 18 &&
     (sourcePackFormat < 18 || (!hasModernSpritesInSource && (detectedSourceMinPackFormat ?? sourcePackFormat) < 18));
   const effectiveSourceJavaFormat = Math.min(sourcePackFormat, detectedSourceMinPackFormat ?? sourcePackFormat);
   const shouldComposeLegacyJavaGui =
     direction === 'java-to-java' &&
     targetJavaVersion.packFormat < 18 &&
-    (sourcePackFormat >= 18 || hasModernSpritesInSource);
+    (sourcePackFormat >= 18 || (!sourceJavaVersion && detectedSourcePackFormat === null && hasModernSpritesInSource));
+  const javaGui = direction === 'java-to-bedrock' || changingJavaVersion || shouldComposeLegacyJavaGui
+    ? planJavaGui(sourceFiles, packRoot, filePaths, sourcePackFormat, sourceJavaVersion?.id ?? '',
+        direction === 'java-to-bedrock' ? targetBedrockVersion : targetJavaVersion, shouldSplitLegacyJavaGui, shouldComposeLegacyJavaGui)
+    : undefined;
 
   const formatTargetJavaPath = (jPath: string): string => {
     if (direction === 'java-to-java' && !changingJavaVersion && /^assets\/minecraft\/textures\/(?:blocks?|items?)\//.test(jPath)) return jPath;
@@ -551,6 +558,11 @@ export async function convertBuffer(
   const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
   const sourceBedrockId = sourceBedrockVersion?.id ?? detectedSourceBedrockMinEngine?.join('.');
   const changingBedrockVersion = direction === 'bedrock-to-bedrock' && !!sourceBedrockId && sourceBedrockId !== targetBedrockVersion.id;
+  const explicitUiTgas = changingBedrockVersion && options.enableGuiConversion &&
+    compareBedrockVersion(sourceBedrockMinEngine, [1, 16, 0]) < 0 &&
+    compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 0]) >= 0
+    ? new Set(filePaths.filter(p => p.startsWith(packRoot + 'textures/ui/') && /\.tga$/i.test(p)).map(p => p.slice(packRoot.length).replace(/\.tga$/i, '.png')))
+    : undefined;
   const targetSlots = direction === 'java-to-bedrock' || changingBedrockVersion ? bedrockSlots(targetBedrockVersion.id) : undefined;
   const bedrockAtlas = direction === 'bedrock-to-java' || changingBedrockVersion
     ? planBedrockAtlas(activeFiles(), bedrockSlots(sourceBedrockId), targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined) : undefined;
@@ -682,7 +694,8 @@ export async function convertBuffer(
   const hasBedrockDrownedTga = adultDrownedPair && !toBedrock &&
     [...activeFiles()].some(([rel]) => rel.toLowerCase() === BEDROCK_DROWNED_TGA);
 
-  const supersededGuiTgas = new Set<string>();
+  const supersededGuiImages = new Set<string>();
+  const incompatibleUiImages = new Set<string>();
   const unsupportedMaterialMaps = new Map<string, string>();
   const javaPaintings = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
   let unpackedPaintingAtlas = false;
@@ -780,10 +793,14 @@ export async function convertBuffer(
     };
 
     for (const [lowerRel, entry] of bedrockActiveFiles.entries()) {
-      if (options.enableGuiConversion && targetJavaVersion.packFormat < 18 &&
-          lowerRel.endsWith('.tga') && getBedrockGuiSheetTarget(lowerRel, targetJavaVersion.packFormat)) {
-        const png = bedrockActiveFiles.get(lowerRel.slice(0, -4) + '.png');
-        if (png && decodePngToRgbaSync(png.bytes)) supersededGuiTgas.add(lowerRel);
+      if (lowerRel.endsWith('.json') && incompatibleUiSizing(lowerRel, entry.bytes)) {
+        incompatibleUiImages.add(lowerRel.slice(0, -5) + '.png');
+      }
+      if (lowerRel.endsWith('.tga') && (lowerRel.startsWith('textures/ui/') ||
+          lowerRel === 'textures/gui/icons.tga' || lowerRel === 'textures/gui/gui.tga')) {
+        const pngPath = lowerRel.slice(0, -4) + '.png';
+        const png = bedrockActiveFiles.get(pngPath);
+        if (png) supersededGuiImages.add(decodePngToRgbaSync(png.bytes) ? lowerRel : pngPath);
       }
       if (!/\.texture_set\.json(?:\.json)?$/i.test(lowerRel)) continue;
       const baseBedrockTexturePath = entry.relPath.replace(/\.texture_set\.json(?:\.json)?$/i, '.png');
@@ -940,21 +957,19 @@ export async function convertBuffer(
   const javaOutputPngDims = new Map<string, { width: number; height: number }>();
   const pendingJavaFlipbooks: Array<{ sourcePath: string; javaPngPath: string; entry: FlipbookEntry }> = [];
   const writtenJavaMcmetas = new Map<string, string>();
-  const pendingBedrockHotbarParts = new Map<string, Uint8Array>();
+  const pendingBedrockHotbarParts = new Map<string, GuiImage>();
   const pendingJavaSkyFiles = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
   const pendingBedrockCubemap = new Map<number, { sourcePath: string; bytes: Uint8Array; isTga: boolean }>();
   const pendingJavaContainers = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
   const pendingBedrockContainerUi = new Map<string, { sourcePath: string; bytes: Uint8Array; isTga: boolean; emittedAsModernSprite?: boolean }>();
-  const pendingJavaContainerBases = new Map<string, { sourcePath: string; bytes: Uint8Array; sheetW: number; sheetH: number }>();
-  const pendingJavaContainerSprites = new Map<string, Array<{ sourcePath: string; bytes: Uint8Array; box: CropBox }>>();
-  const pendingGuiSheetEntries: Record<'icons' | 'widgets' | 'bars', Array<{ sourcePath: string; bytes: Uint8Array; box: CropBox; isPrimary?: boolean }>> = {
-    icons: [],
-    widgets: [],
-    bars: [],
+  const pendingGuiSheets = new Map<string, { base?: GuiSource; parts: GuiPart[] }>();
+  const guiSheet = (out: string) => {
+    if (!pendingGuiSheets.has(out)) pendingGuiSheets.set(out, { parts: [] });
+    return pendingGuiSheets.get(out)!;
   };
-  const pendingGuiSheetBases: Partial<Record<'icons' | 'widgets' | 'bars', Uint8Array>> = {};
-  const pendingBedrockLegacyGuiSheets: Array<{ sourcePath: string; relativePath: string; bytes: Uint8Array }> = [];
-  let hasWidgetButtonSprite = false;
+  const sheetPath = (name: string) => `assets/minecraft/textures/gui/${name}.png`;
+  const pendingBedrockLegacyGuiSheets: Array<GuiImage & { relativePath: string }> = [];
+  const skipGui = (path: string, reason: string) => recordClassifiedSkip(path, reason, 'UNSUPPORTED_TARGET', true);
   let pendingJavaGrassSide: { sourcePath: string; bytes: Uint8Array } | null = null;
   let pendingJavaGrassSideOverlay: { sourcePath: string; bytes: Uint8Array } | null = null;
   const pendingJavaDialFrames = new Map<DialItemKind, Map<number, { sourcePath: string; bytes: Uint8Array }>>();
@@ -1143,15 +1158,20 @@ export async function convertBuffer(
   let sourceManifestPath: string | null = null;
 
   const guiSpriteWinningSourceBases = new Map<string, string>();
+  const guiSpriteTarget = (color: string) => {
+    const migrated = migrateJavaGuiSpritePath(color, targetJavaVersion.packFormat);
+    return changingJavaVersion && migrated?.startsWith('assets/minecraft/textures/gui/sprites/container/') &&
+      targetJavaVersion.packFormat >= 18 ? migrateJavaContainerSlotPath(migrated, targetJavaVersion.packFormat) : migrated;
+  };
   if (direction === 'java-to-java') {
     for (const p of filePaths) {
       if (!p.startsWith(packRoot)) continue;
       const rel = p.substring(packRoot.length);
       if (!rel.startsWith('assets/minecraft/textures/gui/sprites/') || !rel.endsWith('.png')) continue;
-      const migrated = migrateJavaGuiSpritePath(rel, targetJavaVersion.packFormat);
+      if (changingJavaVersion && guiSpriteColor(rel) !== rel) continue;
+      const migrated = guiSpriteTarget(rel);
       if (migrated === null) continue;
-      const isRenameSource = isJavaGuiSpriteRenameSource(rel, targetJavaVersion.packFormat);
-      if (!isRenameSource || !guiSpriteWinningSourceBases.has(migrated)) {
+      if (migrated === rel || !guiSpriteWinningSourceBases.has(migrated)) {
         guiSpriteWinningSourceBases.set(migrated, rel);
       }
     }
@@ -1185,6 +1205,14 @@ export async function convertBuffer(
     }
 
     let relativePath = path.substring(packRoot.length);
+    const guiSkip = javaGui?.skips.get(relativePath);
+    if (guiSkip) {
+      skipGui(path, guiSkip);
+      continue;
+    }
+    if (javaGui?.consumed.has(relativePath)) continue;
+    const guiMaps = javaGui?.maps.get(relativePath);
+    relativePath = javaGui?.aliases.get(relativePath) ?? relativePath;
 
     // Resolve the winning color before processing its animations or LabPBR
     // maps. The file index remains available after earlier bytes are released.
@@ -1202,6 +1230,33 @@ export async function convertBuffer(
       continue;
     }
     if (javaSourcePaths && !mob && !spriteRole) {
+      // Up to 1.21.2 these UI placeholders live in item/. Resolve them
+      // before ordinary item/PBR handling can emit an orphan texture set.
+      const slot = javaSlotItem(relativePath);
+      if (slot?.legacyItem && !javaReferences?.referenced.has(slot.legacyItem)) {
+        const color = slot.legacyItem;
+        if (toBedrock && options.enableGuiConversion) {
+          const out = slot.bedrockPath;
+          if (!out || !bedrockGuiAvailable(out, targetBedrockVersion.minEngineVersion)) {
+            skipGui(path, 'No separate slot image in target Bedrock. A shared UI overlay cannot be inferred');
+          } else if (relativePath !== color) {
+            skipGui(path, 'No Bedrock UI material or animation target for the slot');
+          } else if (targetFiles[out]) {
+            skipGui(path, 'Output collision with an explicit GUI slot');
+          } else {
+            writeSlicedOutputs(path, { [out]: content });
+          }
+          continue;
+        }
+        if (changingJavaVersion && targetJavaVersion.packFormat >= 46) {
+          const dest = migrateJavaContainerSlotPath(color, targetJavaVersion.packFormat);
+          if (javaSourcePaths.has(packRoot + dest) || !javaSourcePaths.has(packRoot + color)) {
+            skipGui(path, 'Missing or superseded legacy slot color. Kept the target sprite and its companions');
+            continue;
+          }
+          relativePath = dest.slice(0, -4) + relativePath.slice(color.length - 4);
+        }
+      }
       const waterSource = /^assets\/minecraft\/textures\/(blocks?)\/(water_(?:flow|still))(?:_[ns])?\.png(?:\.mcmeta)?$/.exec(relativePath);
       if (waterSource) {
         const versionFolder = sourcePackFormat <= 3 ? 'blocks' : 'block';
@@ -1245,6 +1300,19 @@ export async function convertBuffer(
       } else if (activeSubpackPaths.has(relativePath.toLowerCase())) {
         report.skippedCount++;
         report.details.push({ filename: path, status: 'skipped', reason: `Overridden by active subpack (${activeSubpackFolder})` });
+        continue;
+      }
+      if (supersededGuiImages.has(relativePath.toLowerCase())) {
+        skipGui(path, 'GUI PNG/TGA collision. Kept the valid PNG or the TGA fallback');
+        continue;
+      }
+      if (incompatibleUiImages.has(relativePath.toLowerCase().replace(/\.tga$/, '.png'))) {
+        skipGui(path, 'Custom UI scaling cannot be used for a fixed Java GUI region');
+        continue;
+      }
+      if (/^(?:ui\/.*|textures\/(?:ui|gui)\/.*)\.json$/i.test(relativePath) &&
+          !/\.texture_set\.json(?:\.json)?$/i.test(relativePath)) {
+        skipGui(path, 'Bedrock UI JSON layout, bindings and scaling cannot be applied to Java screens');
         continue;
       }
     }
@@ -1818,25 +1886,12 @@ export async function convertBuffer(
         continue;
       }
 
-      if (direction === 'java-to-bedrock' && options.enableGuiConversion) {
-        const slotUiPath = getJavaSlotItemToBedrockUiPath(relativePath);
-        if (slotUiPath && !targetFiles[slotUiPath]) {
-          targetFiles[slotUiPath] = [content, { level: getFileCompressionLevel(slotUiPath) }];
-          allTargetTextures.add(slotUiPath);
-          report.convertedCount++;
-          report.details.push({ filename: path, status: 'converted', outputPath: slotUiPath });
-          continue;
-        }
-      }
-
       if (direction === 'bedrock-to-java' && isBedrockContainerThemeOrPartPath(relativePath)) {
         const isTga = relativePath.toLowerCase().endsWith('.tga');
         const normUi = relativePath.toLowerCase().replace(/\.tga$/, '.png');
         let handled = false;
         if (options.enableGuiConversion) {
-          if (!pendingBedrockContainerUi.has(normUi) || !isTga) {
-            pendingBedrockContainerUi.set(normUi, { sourcePath: path, bytes: content, isTga });
-          }
+          pendingBedrockContainerUi.set(normUi, { sourcePath: path, bytes: content, isTga });
           handled = true;
         }
         if (targetJavaVersion.packFormat >= 18) {
@@ -1858,46 +1913,71 @@ export async function convertBuffer(
         }
       }
 
-      if (direction === 'java-to-java') {
-        if (shouldSplitLegacyJavaGui && isJavaContainerSheetPath(relativePath)) {
-          const sliced = await sliceJavaContainerSheetForModernJava(relativePath, content, targetJavaVersion.packFormat, effectiveSourceJavaFormat);
-          if (sliced) {
-            writeSlicedOutputs(path, sliced.sprites, sliced.mcmetas);
-            if (sliced.clippedSheet) {
-              const outSheet = formatTargetJavaPath(
-                migrateJavaGuiContainerPath(relativePath, targetJavaVersion.packFormat, targetJavaVersion.id)
-              );
-              if (isSafePath(outSheet) && isValidJavaAssetPath(outSheet) && !targetFiles[outSheet]) {
-                targetFiles[outSheet] = [sliced.clippedSheet, { level: getFileCompressionLevel(outSheet) }];
-                allTargetTextures.add(outSheet);
-                report.convertedCount++;
-                report.details.push({ filename: path, status: 'converted', outputPath: outSheet });
+      if (direction === 'java-to-java' && shouldSplitLegacyJavaGui) {
+        const spec = getJavaSheetToModernSprites(relativePath, effectiveSourceJavaFormat, targetJavaVersion.packFormat);
+        if (spec || isMappedContainerSheet(relativePath)) {
+          const outSheet = migrateJavaGuiContainerPath(relativePath, targetJavaVersion.packFormat, targetJavaVersion.id);
+          const color = getPngDimensions(content);
+          const split = async (input: GuiImage, suffix: string) => {
+            const dims = getPngDimensions(input.bytes);
+            if (suffix && (!dims || dims.width !== color?.width || dims.height !== color.height)) {
+              skipGui(input.sourcePath, 'GUI material size differs from the color sheet');
+              return;
+            }
+            const sliced = spec
+              ? { sprites: await processGuiSpriteSheet(input.bytes, spec.mappings), mcmetas: spec.mcmetas }
+              : await sliceJavaContainerSheetForModernJava(relativePath, input.bytes, targetJavaVersion.packFormat, effectiveSourceJavaFormat);
+            // The legacy input can also serve as an exact base for a later downgrade.
+            // A directly supplied color owns its metadata and all material channels.
+            const outputs: Record<string, Uint8Array> = { [guiMapPath(outSheet, suffix)]: input.bytes };
+            for (const [name, bytes] of Object.entries(sliced?.sprites ?? {})) {
+              if (!guiSpriteWinningSourceBases.has(name)) outputs[guiMapPath(name, suffix)] = bytes;
+            }
+            writeSlicedOutputs(input.sourcePath, outputs, suffix ? undefined : sliced?.mcmetas);
+          };
+          try {
+            await split({ sourcePath: path, bytes: content }, '');
+          } catch {
+            if (spec) {
+              skipGui(path, 'Invalid GUI sheet size or encoding. No sprites extracted');
+            } else {
+              writeSlicedOutputs(path, { [outSheet]: content });
+              const detail = targetFileDetails.get(outSheet);
+              if (detail?.filename === path) {
+                detail.warning = true;
+                detail.reason = 'Unverified container dimensions or encoding. Original sheet kept without sprite extraction';
               }
             }
+            guiMaps?.forEach(file => skipGui(file.sourcePath, 'Invalid GUI color or material sheet'));
             continue;
           }
-        } else if (shouldComposeLegacyJavaGui) {
-          if (isJavaContainerSheetPath(relativePath)) {
-            const outSheet = formatTargetJavaPath(
-              migrateJavaGuiContainerPath(relativePath, targetJavaVersion.packFormat, targetJavaVersion.id)
-            );
-            const isVillager = outSheet.endsWith('/villager.png') || outSheet.endsWith('/villager2.png');
-            pendingJavaContainerBases.set(outSheet, {
-              sourcePath: path,
-              bytes: content,
-              sheetW: isVillager ? 512 : 256,
-              sheetH: 256,
-            });
-            continue;
-          }
-          if (relativePath.startsWith('assets/minecraft/textures/gui/sprites/container/')) {
-            const hit = getJavaContainerModernSpriteTarget(relativePath, targetJavaVersion.packFormat, targetJavaVersion.id);
-            if (hit) {
-              const arr = pendingJavaContainerSprites.get(hit.sheetPath) ?? [];
-              arr.push({ sourcePath: path, bytes: content, box: hit.box });
-              pendingJavaContainerSprites.set(hit.sheetPath, arr);
-              continue;
+          for (const [suffix, map] of guiMaps ?? []) {
+            try {
+              await split(map, suffix);
+            } catch {
+              skipGui(map.sourcePath, 'Invalid GUI material sheet. No sprites extracted');
             }
+          }
+          continue;
+        }
+      } else if (shouldComposeLegacyJavaGui) {
+        const input = { sourcePath: path, bytes: content, maps: guiMaps };
+        if (isMappedContainerSheet(relativePath) || /^assets\/minecraft\/textures\/gui\/(?:icons|widgets|bars)\.png$/.test(relativePath)) {
+          const out = migrateJavaGuiContainerPath(relativePath, targetJavaVersion.packFormat, targetJavaVersion.id);
+          guiSheet(out).base = input;
+          continue;
+        }
+        if (relativePath.startsWith('assets/minecraft/textures/gui/sprites/')) {
+          const hit = getJavaContainerModernSpriteTarget(relativePath, targetJavaVersion.packFormat, targetJavaVersion.id);
+          if (hit) {
+            guiSheet(hit.sheetPath).parts.push({ ...input, box: hit.box });
+            continue;
+          }
+          if (migrateJavaContainerSlotPath(relativePath, targetJavaVersion.packFormat) === relativePath) {
+            const hud = getJavaModernSpriteSheetTarget(relativePath, targetJavaVersion.packFormat);
+            if (hud) guiSheet(sheetPath(hud.sheet)).parts.push({ ...input, box: hud.box, isPrimary: hud.isPrimary });
+            else skipGui(path, 'GUI sprite unsupported in target Java version (< 1.20.2)');
+            continue;
           }
         }
       }
@@ -1915,76 +1995,24 @@ export async function convertBuffer(
         continue;
       }
 
-      if (direction === 'bedrock-to-java' && targetJavaVersion.packFormat >= 18) {
-        const normalizedUiPath = relativePath.toLowerCase().replace(/\.tga$/, '.png');
-        if (Object.hasOwn(HOTBAR_SLICE_MAPPINGS, normalizedUiPath)) {
-          if (!pendingBedrockHotbarParts.has(normalizedUiPath) || !relativePath.toLowerCase().endsWith('.tga')) {
-            pendingBedrockHotbarParts.set(normalizedUiPath, content);
+      if (direction === 'bedrock-to-java') {
+        const ui = relativePath.toLowerCase().replace(/\.tga$/, '.png');
+        if (targetJavaVersion.packFormat >= 18 && Object.hasOwn(HOTBAR_SLICE_MAPPINGS, ui)) {
+          pendingBedrockHotbarParts.set(ui, { sourcePath: path, bytes: content });
+          continue;
+        }
+        if (options.enableGuiConversion && (ui === 'textures/gui/icons.png' || ui === 'textures/gui/gui.png')) {
+          if (targetJavaVersion.packFormat >= 18) {
+            pendingBedrockLegacyGuiSheets.push({ sourcePath: path, relativePath: ui, bytes: content });
+          } else {
+            guiSheet(sheetPath(ui === 'textures/gui/icons.png' ? 'icons' : 'widgets')).base = { sourcePath: path, bytes: content };
           }
           continue;
         }
-      }
-
-      if (direction === 'bedrock-to-java' && targetJavaVersion.packFormat < 18 && options.enableGuiConversion) {
-        const lowerRelGui = relativePath.toLowerCase();
-        if (lowerRelGui === 'textures/gui/icons.png') {
-          pendingGuiSheetBases.icons = content;
-          continue;
-        }
-        if (lowerRelGui === 'textures/gui/gui.png') {
-          pendingGuiSheetBases.widgets = content;
-          hasWidgetButtonSprite = true;
-          continue;
-        }
-        const sheetHit = getBedrockGuiSheetTarget(relativePath, targetJavaVersion.packFormat);
-        if (sheetHit) {
-          if (supersededGuiTgas.has(lowerRelGui)) {
-            report.skippedCount++;
-            report.details.push({ filename: path, status: 'skipped', reason: 'PNG equivalent already present' });
-            continue;
-          }
-          pendingGuiSheetEntries[sheetHit.sheet].push({ sourcePath: path, bytes: content, box: sheetHit.box, isPrimary: sheetHit.isPrimary });
-          continue;
-        }
-      }
-
-      if (direction === 'java-to-java') {
-        if (shouldSplitLegacyJavaGui) {
-          const sheetSpec = getJavaSheetToModernSprites(relativePath, effectiveSourceJavaFormat, targetJavaVersion.packFormat);
-          if (sheetSpec) {
-            try {
-              const sliced = await processGuiSpriteSheet(content, sheetSpec.mappings);
-              writeSlicedOutputs(path, sliced, sheetSpec.mcmetas);
-            } catch (e) {
-              console.warn('Failed to slice Java GUI spritesheet:', e);
-              report.errorCount++;
-              report.details.push({ filename: path, status: 'error', reason: 'GUI image processing failed' });
-            }
-            continue;
-          }
-        } else if (shouldComposeLegacyJavaGui) {
-          if (relativePath === 'assets/minecraft/textures/gui/icons.png') {
-            pendingGuiSheetBases.icons = content;
-            continue;
-          }
-          if (relativePath === 'assets/minecraft/textures/gui/widgets.png') {
-            pendingGuiSheetBases.widgets = content;
-            hasWidgetButtonSprite = true;
-            continue;
-          }
-          if (relativePath === 'assets/minecraft/textures/gui/bars.png') {
-            pendingGuiSheetBases.bars = content;
-            continue;
-          }
-          if (relativePath.startsWith('assets/minecraft/textures/gui/sprites/') && migrateJavaContainerSlotPath(relativePath, targetJavaVersion.packFormat) === relativePath) {
-            const hit = getJavaModernSpriteSheetTarget(relativePath, targetJavaVersion.packFormat);
-            if (hit) {
-              pendingGuiSheetEntries[hit.sheet].push({ sourcePath: path, bytes: content, box: hit.box, isPrimary: hit.isPrimary });
-              if (hit.isButton) hasWidgetButtonSprite = true;
-            } else {
-              report.skippedCount++;
-              report.details.push({ filename: path, status: 'skipped', reason: 'GUI sprite unsupported in target Java version (< 1.20.2)' });
-            }
+        if (options.enableGuiConversion && targetJavaVersion.packFormat < 18) {
+          const hit = getBedrockGuiSheetTarget(ui, targetJavaVersion.packFormat);
+          if (hit) {
+            guiSheet(sheetPath(hit.sheet)).parts.push({ sourcePath: path, bytes: content, box: hit.box, isPrimary: hit.isPrimary });
             continue;
           }
         }
@@ -2140,7 +2168,7 @@ export async function convertBuffer(
           isModernSpriteHandled = true;
         } else {
           const bContainer = getModernJavaContainerToBedrockPath(relativePath, targetBedrockVersion.minEngineVersion);
-          if (bContainer) {
+          if (bContainer && bedrockGuiAvailable(bContainer.path, targetBedrockVersion.minEngineVersion)) {
             targetPath = bContainer.path;
             isModernSpriteHandled = true;
             isLowPriorityGuiFallback = bContainer.isFallback;
@@ -2162,7 +2190,7 @@ export async function convertBuffer(
       }
 
       if (isJavaModernSpritePath && !isModernSpriteHandled) {
-        recordClassifiedSkip(path, 'Unmapped 1.20.2+ GUI sprite', 'UNSUPPORTED_TARGET');
+        skipGui(path, 'Unmapped 1.20.2+ GUI sprite for this Bedrock target');
         continue;
       }
 
@@ -2172,7 +2200,7 @@ export async function convertBuffer(
         relativePath.toLowerCase().startsWith('textures/ui/') &&
         !isPanoramaPath(relativePath)
       ) {
-        recordClassifiedSkip(path, 'Unmapped or unsupported Bedrock UI texture for target Java version', 'UNSUPPORTED_TARGET');
+        skipGui(path, 'Unmapped or unsupported Bedrock UI texture for target Java version');
         continue;
       }
 
@@ -2194,8 +2222,9 @@ export async function convertBuffer(
 
       if (!targetPath) {
         if (direction === 'java-to-java') {
-          const migratedGuiSprite = migrateJavaGuiSpritePath(relativePath, targetJavaVersion.packFormat);
-          if (migratedGuiSprite === null) {
+          const relativeGuiBase = changingJavaVersion ? guiSpriteColor(relativePath) : relativePath.replace(/\.mcmeta$/, '');
+          const migratedGuiBase = guiSpriteTarget(relativeGuiBase);
+          if (migratedGuiBase === null) {
             const detail: ConversionResult = {
               filename: path,
               status: 'skipped',
@@ -2207,9 +2236,8 @@ export async function convertBuffer(
             zeroConversionEvidence.set(detail, 'UNSUPPORTED_TARGET');
             continue;
           }
-          const isGuiSpriteMcmeta = migratedGuiSprite.endsWith('.mcmeta');
-          const migratedGuiBase = isGuiSpriteMcmeta ? migratedGuiSprite.slice(0, -7) : migratedGuiSprite;
-          const relativeGuiBase = isGuiSpriteMcmeta ? relativePath.slice(0, -7) : relativePath;
+          const migratedGuiSprite = relativeGuiBase === relativePath ? migratedGuiBase
+            : migratedGuiBase.slice(0, -4) + relativePath.slice(relativeGuiBase.length - 4);
           const winningGuiSourceBase = guiSpriteWinningSourceBases.get(migratedGuiBase);
           if (winningGuiSourceBase && relativeGuiBase !== winningGuiSourceBase) {
             report.skippedCount++;
@@ -2217,7 +2245,7 @@ export async function convertBuffer(
               filename: path,
               status: 'skipped',
               warning: true,
-              reason: `Output path collision with ${winningGuiSourceBase}${isGuiSpriteMcmeta ? '.mcmeta' : ''} (kept winning sprite pair)`,
+              reason: `Output path collision with ${winningGuiSourceBase} (kept winning sprite pair)`,
               outputPath: formatTargetJavaPath(migratedGuiSprite),
             });
             continue;
@@ -2356,9 +2384,16 @@ export async function convertBuffer(
 
         let finalBytes: Uint8Array = sound?.bytes ?? mob?.bytes ?? javaReference?.bytes ?? bedrockAtlas?.changed.get(atlasPath) ?? content;
         let note = sound?.warning ?? mob?.warning ?? javaReference?.warning ?? vanillaTextureWarning;
+        if (changingBedrockVersion && /^textures\/ui\//i.test(relativePath) &&
+            !bedrockGuiAvailable(relativePath, targetBedrockVersion.minEngineVersion)) {
+          note = 'Preserved the original GUI image. No verified binding in target Bedrock';
+        }
         if (crossEdition && !note && !reference && !water && !displayTextureFormat(relativePath) &&
             unverifiedFallback(relativePath, targetPath)) {
           note = 'Preserved at a fallback path outside sampled vanilla textures. A custom binding may be required';
+        }
+        if (direction === 'bedrock-to-java' && targetPath === 'assets/minecraft/textures/gui/sprites/hud/hotbar_selection.png') {
+          note = 'Bedrock selection retained without cropping. Check the 24x24 to 24x23 highlight in Java';
         }
         let isWarning = Boolean(note);
         let extractedFromFsb = false;
@@ -2586,17 +2621,20 @@ export async function convertBuffer(
           if (guiMappings) {
             try {
               const uiFiles = await processGuiSpriteSheet(content, guiMappings);
-              writeSlicedOutputs(path, uiFiles);
-              if (relativePath === 'assets/minecraft/textures/gui/icons.png') {
-                targetFiles['textures/gui/icons.png'] = [content, { level: getFileCompressionLevel('textures/gui/icons.png') }];
-                allTargetTextures.add('textures/gui/icons.png');
-              } else if (
-                relativePath === 'assets/minecraft/textures/gui/widgets.png' &&
-                compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 0]) < 0
-              ) {
-                targetFiles['textures/gui/gui.png'] = [content, { level: getFileCompressionLevel('textures/gui/gui.png') }];
-                allTargetTextures.add('textures/gui/gui.png');
+              // A sprite/atlas binding owns its role even when it has to be
+              // skipped (e.g. an animation). Never reintroduce stale pixels.
+              for (const name of Object.keys(uiFiles)) {
+                const role = Object.hasOwn(HOTBAR_SLICE_MAPPINGS, name)
+                  ? 'assets/minecraft/textures/gui/sprites/hud/hotbar.png'
+                  : getBedrockToModernJavaGuiPath(name, 18);
+                if (role && javaGui?.claimed.has(role)) delete uiFiles[name];
               }
+              if (relativePath === 'assets/minecraft/textures/gui/icons.png') {
+                uiFiles['textures/gui/icons.png'] = content;
+              } else if (compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 0]) < 0) {
+                uiFiles['textures/gui/gui.png'] = content;
+              }
+              writeSlicedOutputs(path, uiFiles);
             } catch (e) {
               console.warn("Failed to process GUI spritesheet:", e);
               report.errorCount++;
@@ -2605,26 +2643,15 @@ export async function convertBuffer(
             continue;
           }
         } else if (
-          options.enableGuiConversion &&
-          direction === 'bedrock-to-java' &&
-          targetJavaVersion.packFormat >= 18 &&
-          (relativePath.toLowerCase() === 'textures/gui/icons.png' || relativePath.toLowerCase() === 'textures/gui/gui.png')
+          explicitUiTgas && /^textures\/gui\/(?:icons|gui)\.(?:png|tga)$/.test(relativePath) &&
+          (!relativePath.endsWith('.tga') || !filePaths.includes(path.slice(0, -4) + '.png'))
         ) {
-          pendingBedrockLegacyGuiSheets.push({ sourcePath: path, relativePath: relativePath.toLowerCase(), bytes: content });
-          continue;
-        } else if (
-          options.enableGuiConversion &&
-          direction === 'bedrock-to-bedrock' &&
-          compareBedrockVersion(sourceBedrockMinEngine, [1, 16, 0]) < 0 &&
-          compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 0]) >= 0 &&
-          (relativePath === 'textures/gui/icons.png' || relativePath === 'textures/gui/gui.png')
-        ) {
-          const bMappings =
-            relativePath === 'textures/gui/icons.png'
-              ? getLegacyIconsToBedrockMappings(15, targetBedrockVersion.minEngineVersion)
+          const bMappings = relativePath.startsWith('textures/gui/icons.')
+              ? getLegacyIconsToBedrockMappings(6, targetBedrockVersion.minEngineVersion)
               : WIDGETS_MAPPINGS;
           try {
             const uiFiles = await processGuiSpriteSheet(content, bMappings);
+            for (const name of explicitUiTgas) delete uiFiles[name];
             writeSlicedOutputs(path, uiFiles);
           } catch (e) {
             console.warn('Failed to upgrade Bedrock GUI spritesheet:', e);
@@ -2744,14 +2771,14 @@ export async function convertBuffer(
           (direction === 'java-to-bedrock' && isModernSpriteHandled) ||
           (direction === 'java-to-java' && targetJavaVersion.packFormat >= 46 && targetPath !== relativePath)
         ) {
-          finalBytes = cropInset1pxIfLegacySlotSprite(relativePath, finalBytes);
+          finalBytes = cropInset1pxIfLegacySlotSprite(guiSpriteColor(relativePath), finalBytes);
         } else if (
           direction === 'java-to-java' &&
           targetJavaVersion.packFormat >= 18 &&
           targetJavaVersion.packFormat < 46 &&
           targetPath !== relativePath
         ) {
-          finalBytes = padInset1pxIfLegacySlotSprite(targetPath, finalBytes);
+          finalBytes = padInset1pxIfLegacySlotSprite(guiSpriteColor(targetPath), finalBytes);
         }
 
         if (direction === 'bedrock-to-java' && targetPath.endsWith('.png')) {
@@ -3057,128 +3084,65 @@ export async function convertBuffer(
     recordClassifiedSkip(pendingDrownedOuter.path, 'Drowned outer layer could not be merged with the matching body texture', 'UNSUPPORTED_TARGET', true);
   }
 
-  // GUI Composition Phase (Bedrock hotbar -> Java 1.20.2+, or split sprites -> Legacy Java < 1.20.2 sheets)
-  if (pendingBedrockHotbarParts.size > 0 && !targetFiles['assets/minecraft/textures/gui/sprites/hud/hotbar.png']) {
-    const entries: Array<{ bytes: Uint8Array; box: CropBox }> = [];
-    const startCap = pendingBedrockHotbarParts.get('textures/ui/hotbar_start_cap.png');
-    if (startCap) entries.push({ bytes: startCap, box: HOTBAR_SLICE_MAPPINGS['textures/ui/hotbar_start_cap.png'] });
-    const slot0 = pendingBedrockHotbarParts.get('textures/ui/hotbar_0.png');
-    for (let i = 0; i < 9; i++) {
-      const slotKey = `textures/ui/hotbar_${i}.png`;
-      const slotBytes = pendingBedrockHotbarParts.get(slotKey) ?? slot0;
-      if (slotBytes) entries.push({ bytes: slotBytes, box: HOTBAR_SLICE_MAPPINGS[slotKey] });
-    }
-    const endCap = pendingBedrockHotbarParts.get('textures/ui/hotbar_end_cap.png');
-    if (endCap) entries.push({ bytes: endCap, box: HOTBAR_SLICE_MAPPINGS['textures/ui/hotbar_end_cap.png'] });
-
-    try {
-      const stitchedHotbar = await composeGuiSpriteSheet(entries, 182, 22);
-      if (stitchedHotbar) {
-        const outPath = 'assets/minecraft/textures/gui/sprites/hud/hotbar.png';
-        targetFiles[outPath] = [stitchedHotbar, { level: getFileCompressionLevel(outPath) }];
-        allTargetTextures.add(outPath);
-        report.convertedCount++;
-        report.details.push({ filename: 'textures/ui/hotbar_*.png', status: 'converted', outputPath: outPath });
-      } else {
-        report.errorCount++;
-        report.details.push({ filename: 'textures/ui/hotbar_*.png', status: 'error', reason: 'Failed to decode Bedrock hotbar textures' });
-      }
-    } catch (e) {
-      console.warn('Failed to compose Bedrock hotbar:', e);
-      report.errorCount++;
-      report.details.push({ filename: 'textures/ui/hotbar_*.png', status: 'error', reason: 'GUI image processing failed' });
+  // Split the actual supplied sheet first. Direct sprites have priority,
+  // but a partial hotbar still needs the original strip for missing slots.
+  const selection = 'textures/ui/selected_hotbar_slot.png';
+  const highlight = targetFileDetails.get(selection);
+  if (direction === 'java-to-bedrock' && highlight) {
+    const selected = targetFiles[selection];
+    if (Array.isArray(selected) && selected[0] instanceof Uint8Array) {
+      const padded = await bedrockSelection(selected[0], highlight.filename.endsWith('/gui/widgets.png'));
+      if (padded) selected[0] = padded;
+      highlight.warning = true;
+      highlight.reason = padded
+        ? 'Java selection placed at native scale with a transparent bottom row for the 24x24 Bedrock control'
+        : 'Custom selection dimensions preserved. Verify the 24x24 Bedrock control';
     }
   }
 
+  const hotbar = 'assets/minecraft/textures/gui/sprites/hud/hotbar.png';
+  let hotbarBase: GuiImage | undefined;
   for (const sheet of pendingBedrockLegacyGuiSheets) {
-    const sheetSpec = getJavaSheetToModernSprites(sheet.relativePath, 15, targetJavaVersion.packFormat);
-    if (!sheetSpec) continue;
+    // The sampled Bedrock icons.png is identical before and after the
+    // freezing update. Only dedicated UI images identify the new states.
+    const spec = getJavaSheetToModernSprites(sheet.relativePath, 6, targetJavaVersion.packFormat);
+    if (!spec) continue;
     try {
-      const sliced = await processGuiSpriteSheet(sheet.bytes, sheetSpec.mappings, { skipTransparent: true });
-      if (Object.keys(sliced).length === 0) {
-        report.skippedCount++;
-        report.details.push({ filename: sheet.sourcePath, status: 'skipped', reason: 'No non-transparent GUI sprites found in sheet' });
-      } else {
-        writeSlicedOutputs(sheet.sourcePath, sliced, sheetSpec.mcmetas);
+      const sliced = await processGuiSpriteSheet(sheet.bytes, spec.mappings, { skipTransparent: true });
+      if (pendingBedrockHotbarParts.size && sliced[hotbar]) {
+        hotbarBase = { sourcePath: sheet.sourcePath, bytes: sliced[hotbar] };
+        delete sliced[hotbar];
       }
-    } catch (e) {
-      console.warn('Failed to slice Bedrock GUI spritesheet:', e);
-      report.errorCount++;
-      report.details.push({ filename: sheet.sourcePath, status: 'error', reason: 'GUI image processing failed' });
+      if (!Object.keys(sliced).length && sheet.sourcePath !== hotbarBase?.sourcePath) {
+        skipGui(sheet.sourcePath, 'No visible mapped GUI regions in the Bedrock sheet');
+      }
+      writeSlicedOutputs(sheet.sourcePath, sliced, spec.mcmetas);
+    } catch {
+      skipGui(sheet.sourcePath, 'Invalid Bedrock GUI sheet size or encoding');
     }
   }
-
-  const composeLegacyJavaSheet = async (
-    sheet: 'icons' | 'widgets' | 'bars',
-    outPath: string,
-    allowWithoutBase: boolean
-  ) => {
-    const base = pendingGuiSheetBases[sheet];
-    const entries = pendingGuiSheetEntries[sheet];
-    if (!base && entries.length === 0) return;
-    if (!base && !allowWithoutBase) {
-      for (const e of entries) {
-        report.skippedCount++;
-        report.details.push({
-          filename: e.sourcePath,
-          status: 'skipped',
-          reason: 'Skipped widgets.png synthesis (menu button textures missing)',
-        });
+  if (pendingBedrockHotbarParts.size) {
+    const joined = await joinHotbar(pendingBedrockHotbarParts, hotbarBase, skipGui);
+    if (joined) writeSlicedOutputs(joined.sourcePath, { [hotbar]: joined.bytes });
+  }
+  for (const [out, { base, parts }] of pendingGuiSheets) {
+    if (!isSafePath(out) || !isValidJavaAssetPath(out)) continue;
+    const width = /\/villager2?\.png$/.test(out) ? 512 : 256;
+    if (base && !parts.length && isJavaContainerSheetPath(out)) {
+      writeSlicedOutputs(base.sourcePath, { [out]: base.bytes });
+      for (const [suffix, map] of base.maps ?? []) {
+        writeSlicedOutputs(map.sourcePath, { [guiMapPath(out, suffix)]: map.bytes });
       }
-      return;
+      continue;
     }
-    // shortcut: cannot bundle copyrighted vanilla Java GUI sheets, so base-less synthesis leaves unprovided sprites transparent; require bundled/user base if full vanilla fallback is ever needed.
-    try {
-      let composed: Uint8Array | null = null;
-      if (entries.length > 0) {
-        composed = await composeGuiSpriteSheet(entries, 256, 256, base);
-      } else if (base) {
-        const validPng = convertTgaToPng(base);
-        const dims = validPng ? getPngDimensions(validPng) : null;
-        if (validPng && dims && dims.width * dims.height <= MAX_IMAGE_PIXELS) {
-          composed = validPng;
-        }
-      }
-      if (composed) {
-        targetFiles[outPath] = [composed, { level: getFileCompressionLevel(outPath) }];
-        allTargetTextures.add(outPath);
-        report.convertedCount++;
-        report.details.push({
-          filename: base ? outPath : `gui_${sheet}_sprites`,
-          status: 'converted',
-          outputPath: outPath,
-          ...(!base ? { reason: 'Synthesized partial legacy GUI sheet without base (unprovided sprites are transparent)' } : {}),
-        });
-      } else {
-        report.errorCount++;
-        report.details.push({
-          filename: base ? outPath : `gui_${sheet}_sprites`,
-          status: 'error',
-          reason: 'Failed to decode GUI sheet or sprites',
-        });
-      }
-    } catch (e) {
-      console.warn(`Failed to compose legacy GUI sheet ${outPath}:`, e);
-      report.errorCount++;
-      report.details.push({
-        filename: base ? outPath : `gui_${sheet}_sprites`,
-        status: 'error',
-        reason: 'GUI image processing failed',
-      });
+    const layers = await patchGuiSheet(base, parts, width, 256, skipGui);
+    for (const [suffix, image] of layers) {
+      writeSlicedOutputs(image.sourcePath, { [guiMapPath(out, suffix)]: image.bytes });
     }
-  };
-
-  await composeLegacyJavaSheet('icons', 'assets/minecraft/textures/gui/icons.png', true);
-  await composeLegacyJavaSheet('widgets', 'assets/minecraft/textures/gui/widgets.png', hasWidgetButtonSprite);
-  await composeLegacyJavaSheet('bars', 'assets/minecraft/textures/gui/bars.png', true);
+  }
+  pendingGuiSheets.clear();
   pendingBedrockHotbarParts.clear();
   pendingBedrockLegacyGuiSheets.length = 0;
-  pendingGuiSheetEntries.icons.length = 0;
-  pendingGuiSheetEntries.widgets.length = 0;
-  pendingGuiSheetEntries.bars.length = 0;
-  pendingGuiSheetBases.icons = undefined;
-  pendingGuiSheetBases.widgets = undefined;
-  pendingGuiSheetBases.bars = undefined;
 
   // Container GUI Composition Phase
   if (direction === 'java-to-bedrock' && pendingJavaContainers.size > 0) {
@@ -3222,38 +3186,23 @@ export async function convertBuffer(
       for (const [normPath, entry] of pendingBedrockContainerUi.entries()) {
         partBytes.set(normPath, entry.bytes);
       }
-      const synthesized = await synthesizeJavaContainersFromBedrock(partBytes, targetJavaVersion.packFormat);
-      const synthEntries = Object.entries(synthesized);
-      if (synthEntries.length > 0) {
-        const themeSource =
-          pendingBedrockContainerUi.get('textures/ui/dialog_background_opaque.png')?.sourcePath ??
-          pendingBedrockContainerUi.get('textures/ui/cell_image.png')?.sourcePath ??
-          pendingBedrockContainerUi.get('textures/ui/cell_image_normal.png')?.sourcePath ??
-          'textures/ui/dialog_background_opaque.png';
-        for (const [outPath, outBytes] of synthEntries) {
-          if (isSafePath(outPath) && isValidJavaAssetPath(outPath) && !targetFiles[outPath]) {
-            targetFiles[outPath] = [outBytes, { level: getFileCompressionLevel(outPath) }];
-            allTargetTextures.add(outPath);
-            report.convertedCount++;
-            report.details.push({ filename: themeSource, status: 'converted', outputPath: outPath });
-          }
-        }
-      } else {
-        for (const [normPath, entry] of pendingBedrockContainerUi.entries()) {
-          if (entry.emittedAsModernSprite) continue;
-          const isTheme =
-            normPath === 'textures/ui/dialog_background_opaque.png' ||
-            normPath === 'textures/ui/cell_image.png' ||
-            normPath === 'textures/ui/cell_image_normal.png';
-          report.skippedCount++;
-          report.details.push({
-            filename: entry.sourcePath,
-            status: 'skipped',
-            reason: isTheme
-              ? 'Invalid or corrupt container UI theme texture'
-              : 'Skipped container sheet synthesis (Bedrock panel/cell theme missing)',
-          });
-        }
+      const { out, used } = await synthesizeJavaContainersFromBedrock(partBytes, targetJavaVersion.packFormat, targetJavaVersion.id);
+      for (const [outPath, outBytes] of Object.entries(out)) {
+        if (!isSafePath(outPath) || !isValidJavaAssetPath(outPath) || targetFiles[outPath]) continue;
+        const theme = pendingBedrockContainerUi.get('textures/ui/dialog_background_opaque.png')!;
+        targetFiles[outPath] = [outBytes, { level: getFileCompressionLevel(outPath) }];
+        allTargetTextures.add(outPath);
+        report.convertedCount++;
+        report.details.push({
+          filename: theme.sourcePath, status: 'converted', outputPath: outPath, warning: true,
+          reason: 'Approximate GUI theme from supplied panel and cells. Bedrock screen layout and bindings are not transferred',
+        });
+      }
+      for (const [name, entry] of pendingBedrockContainerUi) {
+        if (entry.emittedAsModernSprite || used.has(name)) continue;
+        skipGui(entry.sourcePath, used.size
+          ? 'Incomplete or unsupported container state. Missing required sprites or incompatible sizes'
+          : 'Missing or incompatible panel/cell theme. Requires supplied images at a supported scale (1–4x)');
       }
     } catch (e) {
       console.warn('Failed to synthesize Java containers from Bedrock:', e);
@@ -3261,50 +3210,6 @@ export async function convertBuffer(
         if (entry.emittedAsModernSprite) continue;
         report.errorCount++;
         report.details.push({ filename: entry.sourcePath, status: 'error', reason: 'Container GUI processing failed' });
-      }
-    }
-  } else if (direction === 'java-to-java' && (pendingJavaContainerBases.size > 0 || pendingJavaContainerSprites.size > 0)) {
-    for (const [sheetPath, base] of pendingJavaContainerBases.entries()) {
-      const entries = pendingJavaContainerSprites.get(sheetPath) ?? [];
-      let outBytes: Uint8Array = base.bytes;
-      let isWarning = false;
-      let note: string | undefined;
-      if (entries.length > 0) {
-        try {
-          const composed = await composeGuiSpriteSheet(entries, base.sheetW, base.sheetH, base.bytes);
-          if (composed) {
-            outBytes = composed;
-          } else {
-            isWarning = true;
-            note = 'Failed to composite container sprites onto base sheet, kept original';
-          }
-        } catch (e) {
-          console.warn(`Failed to composite container sheet ${sheetPath}:`, e);
-          isWarning = true;
-          note = 'Failed to composite container sprites onto base sheet, kept original';
-        }
-      }
-      if (isSafePath(sheetPath) && isValidJavaAssetPath(sheetPath) && !targetFiles[sheetPath]) {
-        targetFiles[sheetPath] = [outBytes, { level: getFileCompressionLevel(sheetPath) }];
-        allTargetTextures.add(sheetPath);
-        report.convertedCount++;
-        report.details.push({
-          filename: base.sourcePath,
-          status: 'converted',
-          outputPath: sheetPath,
-          ...(isWarning ? { warning: true, reason: note } : {}),
-        });
-      }
-    }
-    for (const [sheetPath, entries] of pendingJavaContainerSprites.entries()) {
-      if (pendingJavaContainerBases.has(sheetPath)) continue;
-      for (const entry of entries) {
-        report.skippedCount++;
-        report.details.push({
-          filename: entry.sourcePath,
-          status: 'skipped',
-          reason: 'Skipped container sheet synthesis (base container PNG missing)',
-        });
       }
     }
   }
@@ -3421,8 +3326,6 @@ export async function convertBuffer(
   }
   pendingJavaContainers.clear();
   pendingBedrockContainerUi.clear();
-  pendingJavaContainerBases.clear();
-  pendingJavaContainerSprites.clear();
   pendingJavaSkyFiles.clear();
   pendingBedrockCubemap.clear();
 
@@ -4439,7 +4342,9 @@ export async function convertBuffer(
           const spritePath = `assets/minecraft/textures/gui/sprites/container/inventory/${name}`;
           const mcmetaPath = `${spritePath}.mcmeta`;
           if (targetFiles[spritePath] && !targetFiles[mcmetaPath]) {
-            targetFiles[mcmetaPath] = [strToU8(EFFECT_BG_MODERN_MCMETA), { level: getFileCompressionLevel(mcmetaPath) }];
+            const size = writtenColorLayout(spritePath);
+            const metadata = effectBackgroundMetadata(size && size.width === size.height ? 32 : 120);
+            targetFiles[mcmetaPath] = [strToU8(metadata), { level: getFileCompressionLevel(mcmetaPath) }];
             report.convertedCount++;
             report.details.push({ filename: spritePath, status: 'converted', outputPath: mcmetaPath });
           }
@@ -4524,6 +4429,17 @@ export async function convertBuffer(
         report.skippedCount++;
         report.details.push({ filename: sourcePath, status: 'skipped', reason: 'Matching block texture not found in terrain atlas' });
       }
+    }
+  }
+
+  const missingGuiSample = (id?: string) => id === '1.17.0' || id === '1.26.71';
+  if ((direction === 'bedrock-to-java' || changingBedrockVersion) && missingGuiSample(sourceBedrockId) ||
+      (direction === 'java-to-bedrock' || changingBedrockVersion) && missingGuiSample(targetBedrockVersion.id)) {
+    for (const detail of report.details) {
+      if (detail.status !== 'converted' || detail.warning ||
+          !/(?:^|\/)textures\/(?:ui|gui)\//.test(detail.outputPath ?? '')) continue;
+      detail.warning = true;
+      detail.reason = 'GUI image only. Bedrock bindings are unverified without an exact sample of this version';
     }
   }
 
