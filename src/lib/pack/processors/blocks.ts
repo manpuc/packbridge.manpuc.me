@@ -225,7 +225,7 @@ const BEDROCK_QUAD_TERRAIN_TILES = new Set(['flowing_water_grey', 'flowing_water
  * Generates Bedrock Edition terrain_texture.json content
  * based on the blocks encountered during conversion.
  */
-export function generateTerrainTexture(convertedBlocks: Set<string>): string {
+export function generateTerrainTexture(convertedBlocks: Set<string>, conduitBody: boolean): string {
   const terrainTexture: any = {
     resource_pack_name: "pack.name",
     texture_name: "atlas.terrain",
@@ -284,5 +284,6 @@ export function generateTerrainTexture(convertedBlocks: Set<string>): string {
     }
   }
 
+  if (conduitBody) terrainTexture.texture_data.conduit = { textures: 'textures/blocks/conduit_base' };
   return JSON.stringify(terrainTexture, null, 2);
 }

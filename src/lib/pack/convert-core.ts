@@ -2201,6 +2201,26 @@ export async function convertBuffer(
         let isWarning = Boolean(note);
         let extractedFromFsb = false;
 
+        // Since Java 1.13 the block sprite is a break particle, not the placed shell.
+        const conduitParticle = toBedrock && sourcePackFormat >= 4 &&
+          /^assets\/minecraft\/textures\/(?:block\/conduit|entity\/conduit\/break_particle)\.png(?:\.mcmeta)?$/.test(relativePath);
+        if (conduitParticle && relativePath.endsWith('.mcmeta')) {
+          recordClassifiedSkip(path, 'Conduit particle animation cannot animate the placed block', 'UNSUPPORTED_TARGET', true);
+          continue;
+        }
+        if (conduitParticle) {
+          note = 'Conduit break particle kept separately, not used for the placed block';
+          isWarning = true;
+        } else if (toBedrock && sourcePackFormat >= 4 &&
+                   /^assets\/minecraft\/textures\/entity\/conduit\/(base|open_eye|closed_eye)\.png$/.test(relativePath)) {
+          if (!decodePngToRgbaSync(content)) {
+            recordClassifiedSkip(path, 'Invalid Java conduit PNG', 'FORMAT_OR_DECODE_FAILED', true);
+            continue;
+          }
+          note = 'Conduit UV alignment is unverified. Original canvas preserved';
+          isWarning = true;
+        }
+
         if (needsProcessing) {
           if (direction === 'java-to-bedrock') {
             if (/\.(json|lang)$/i.test(relativePath) && targetPath.startsWith('texts/')) {
@@ -2634,7 +2654,7 @@ export async function convertBuffer(
         }
 
         if (direction === 'java-to-bedrock') {
-          if (relativePath.startsWith('assets/minecraft/textures/block/')) {
+          if (!conduitParticle && relativePath.startsWith('assets/minecraft/textures/block/')) {
             convertedBlockTextures.add(relativePath);
           } else if (relativePath.startsWith('assets/minecraft/textures/item/')) {
             convertedItemTextures.add(relativePath);
@@ -3903,7 +3923,10 @@ export async function convertBuffer(
   // Only synthesize and append metadata if there was at least one legitimately converted pack file
   if (report.convertedCount > 0) {
     if (direction === 'java-to-bedrock') {
-      const terrainTextureJson = convertedBlockTextures.size > 0 ? generateTerrainTexture(convertedBlockTextures) : null;
+      const conduitBody = sourcePackFormat >= 4 && targetFileWinners.get('textures/blocks/conduit_base.png') ===
+        packRoot + 'assets/minecraft/textures/entity/conduit/base.png';
+      const terrainTextureJson = convertedBlockTextures.size > 0 || conduitBody
+        ? generateTerrainTexture(convertedBlockTextures, conduitBody) : null;
       if (terrainTextureJson) {
         targetFiles['textures/terrain_texture.json'] = [strToU8(terrainTextureJson), { level: 1 }];
         report.convertedCount++;
