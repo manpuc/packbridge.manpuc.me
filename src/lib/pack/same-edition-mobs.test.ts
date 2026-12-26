@@ -34,6 +34,7 @@ async function run(edition: 'je' | 'be', source: string, target: string, files: 
 
 it.each([
   ['1.13.0', '1.14.0', 'entity/sign', 'entity/signs/oak'],
+  ['1.13.0', '1.14.0', 'entity/cow/mooshroom', 'entity/cow/red_mooshroom'],
   ['1.21.11', '26.1.0', 'entity/enchanting_table_book', 'entity/enchantment/enchanting_table_book'],
   ['1.12.2', '1.13.0', 'entity/llama/llama_white', 'entity/llama/white'],
   ['1.12.2', '26.4.0', 'entity/llama/decor/decor_silver', 'entity/equipment/llama_body/light_gray'],
@@ -230,6 +231,217 @@ it('keeps the original sign with a warning across the Java 26.2 block model chan
     const path = je + stem + '.png';
     const { out, report } = await run('je', from, to, { [path]: png });
     expect(out[path]).toEqual(png);
+    expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+  }
+});
+
+const pale = be + 'wolf/wolf';
+function wolfSheets(scale = 1) {
+  const width = 64 * scale, height = 32 * scale;
+  const skin = new Uint8Array(width * height * 4);
+  const old = new Uint8Array(skin.length), modern = new Uint8Array(skin.length);
+  for (let i = 0; i < width * height; i++) {
+    const x = i % width, y = Math.floor(i / width);
+    const covered = x < 51 * scale && y < 30 * scale && (x + y) % 19 !== 0;
+    const collar = covered && x >= 28 * scale && x < 36 * scale && y < scale;
+    skin.set([7, x, y, covered ? 255 : 0], 4 * i);
+    old.set([83, x, y, collar ? 255 : 0], 4 * i);
+    modern.set([83, x, y, collar ? 255 : covered ? 4 : 0], 4 * i);
+  }
+  return { skin: encodeRgbaToPngSync(width, height, skin), old: encodeRgbaToTgaSync(width, height, old),
+    modern: encodeRgbaToTgaSync(width, height, modern) };
+}
+
+it.each([1, 2, 3, 4, 8, 16])('moves only covered pale wolf fur between alpha 0 and 4 at %ix', async scale => {
+  const { skin, old, modern } = wolfSheets(scale);
+  for (const up of [true, false]) {
+    const prefix = up ? '' : 'subpacks/hi/';
+    const stem = prefix + pale + '_tame';
+    const path = stem + '.tga';
+    const files = {
+      [prefix + pale + '.png']: skin, [path]: up ? old : modern,
+      [stem + '_normal.png']: skin, [stem + '_mer.tga']: tga,
+      [stem + '.texture_set.json']: json({ 'minecraft:texture_set': {
+        color: 'wolf_tame', normal: 'wolf_tame_normal', metalness_emissive_roughness: 'wolf_tame_mer',
+      } }),
+      [prefix + pale + '_angry.png']: png, [prefix + pale + '_ashen_tame.tga']: alt,
+      [prefix + pale + '_tame_baby.tga']: tga,
+    };
+    const { out, report } = await run('be', up ? '1.20.50' : '1.26.70', up ? '1.20.80' : '1.20.0', files, true, up, !up);
+    for (const [name, original] of Object.entries(files)) {
+      expect(Buffer.from(out[name]).equals(name === path ? (up ? modern : old) : original), name).toBe(true);
+    }
+    expect(report.details.filter(d => d.filename === path)).toEqual([{ filename: path, status: 'converted', outputPath: path }]);
+  }
+});
+
+it('preserves ambiguous wolf masks, alternate materials, custom geometries and disabled model Beta', async () => {
+  const { skin, old, modern } = wolfSheets();
+  const path = pale + '_tame.tga';
+  const partial = old.slice();
+  partial[21] = 63;
+  const paired = { [pale + '.png']: skin, [path]: old };
+  const cases: Record<string, Uint8Array>[] = [
+    { [path]: old }, { ...paired, [path]: partial }, { ...paired, [path]: modern }, { ...paired, [pale + '.png']: alt },
+    { ...paired, [pale + '_tame.texture_set.json']: json({ 'minecraft:texture_set': { color: 'other' } }) },
+    { ...paired, 'models/entity/custom.geo.json': json({ 'geometry.wolf': { bones: [] } }) },
+    { ...paired, 'render_controllers/foo.json': json({ render_controllers: { 'controller.render.wolf.v2': {} } }) },
+    { ...paired, 'entity/foo.entity.json': json({ 'minecraft:client_entity': { description: { identifier: 'minecraft:wolf' } } }) },
+  ];
+  for (const files of cases) {
+    const { out, report } = await run('be', '1.20.50', '1.20.80', files, true);
+    expect(out[path]).toEqual(files[path]);
+    expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+  }
+  for (const model of [true, false, null]) {
+    const target = model ? '1.26.71' : '1.20.80';
+    const { out, report } = await run('be', '1.20.50', target, paired, model);
+    expect(out[path]).toEqual(old);
+    expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+  }
+});
+
+it('isolates subpack materials and honors a wolf entity override even without a namespace', async () => {
+  const { skin, old, modern } = wolfSheets();
+  const path = pale + '_tame.tga';
+  const files = { [pale + '.png']: skin, [path]: old };
+  for (const name of ['entity/wolf.entity.json', 'entity/alternate.entity.json']) {
+    const def = { 'minecraft:client_entity': { description: name.includes('wolf') ? {} : { identifier: 'wolf' } } };
+    const { out, report } = await run('be', '1.20.50', '1.20.80', { ...files, [name]: json(def) }, true);
+    expect(out[path]).toEqual(old);
+    expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+  }
+  const sub = 'subpacks/alternate/';
+  const { out, report } = await run('be', '1.20.50', '1.20.80', {
+    ...files, [sub + pale + '.png']: skin, [sub + path]: old,
+    [sub + pale + '_tame.texture_set.json']: json({ 'minecraft:texture_set': { color: 'different' } }),
+  }, true);
+  expect(out[path]).toEqual(modern);
+  expect(out[sub + path]).toEqual(old);
+  expect(report.details.find(d => d.filename === sub + path)?.warning).toBe(true);
+});
+
+it('keeps unused names, warns on mismatched wolf materials and does not rewrite PNG as a TGA', async () => {
+  const { skin, old, modern } = wolfSheets();
+  const path = pale + '_tame';
+  const files = { [pale + '.png']: skin, [path + '.tga']: old, [path + '.png']: png };
+  for (const extra of [
+    { 'models/entity/wild.geo.json': strToU8('{"geometry.wol\\u0066":{}}') },
+    { [path + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'wolf_tame.png' } }) },
+  ]) {
+    const { out, report } = await run('be', '1.20.50', '1.20.80', { ...files, ...extra }, true);
+    expect(out[path + '.tga']).toEqual(old);
+    expect(report.details.find(d => d.filename === path + '.tga')?.warning).toBe(true);
+  }
+  for (const reverse of [true, false]) {
+    const { out, report } = await run('be', '1.20.50', '1.20.80', files, true, true, reverse);
+    expect(out[path + '.tga']).toEqual(modern);
+    expect(out[path + '.png']).toEqual(png);
+    expect(report.details.find(d => d.filename === path + '.png')?.warning).toBe(true);
+  }
+});
+
+it('isolates a third mooshroom name and its companions from the 1.14 change', async () => {
+  const cow = je + 'entity/cow/';
+  const files = { [cow + 'mooshroom.png']: png, [cow + 'mooshroom_red.png']: alt,
+    [cow + 'mooshroom_red_n.png']: png, [cow + 'cow.png']: alt };
+  const { out, report } = await run('je', '1.13.0', '1.14.0', files, true);
+  expect(out[cow + 'red_mooshroom.png']).toEqual(png);
+  for (const key of ['mooshroom_red.png', 'mooshroom_red_n.png', 'cow.png']) expect(out[cow + key]).toEqual(files[cow + key]);
+  expect(report.details.find(d => d.filename === cow + 'mooshroom_red.png')?.warning).toBe(true);
+});
+
+it('uses the active Java equipment binding on downgrade and preserves uncertain layers', async () => {
+  const dir = 'assets/minecraft/models/equipment/';
+  const iron = je + 'entity/equipment/humanoid/iron', leg = je + 'entity/equipment/humanoid_leggings/iron';
+  const custom = iron.replace('minecraft', 'demo') + '_plate';
+  const old = je + 'models/armor/iron_layer_';
+  const skin = wolfSheets().skin;
+  const files = {
+    [dir + 'iron.json']: json({ layers: { humanoid: [{ texture: 'demo:iron_plate' }],
+      humanoid_leggings: [{ texture: 'iron' }], horse_body: [{ texture: 'iron' }] } }),
+    [iron + '.png']: png, [leg + '.png']: alt, [custom + '.png']: skin, [custom + '_n.png']: skin,
+  };
+  const { out, report } = await run('je', '1.21.2', '1.21.0', files, true);
+  expect(out[old + '1.png']).toEqual(skin);
+  expect(out[old + '1_n.png']).toEqual(skin);
+  expect(out[old + '2.png']).toEqual(alt);
+  expect(out[iron + '.png']).toEqual(png);
+  expect(report.details.find(d => d.filename === iron + '.png')?.warning).toBe(true);
+});
+
+it('leaves a custom mooshroom and the later raised muzzle intact', async () => {
+  const skin = je + 'entity/cow/mooshroom.png';
+  for (const target of ['1.14.0', '1.21.5', '26.4.0']) {
+    const files: Record<string, Uint8Array> = { [skin]: png };
+    if (target === '1.14.0') {
+      files['assets/minecraft/optifine/cem/mooshroom.jem'] = json({ models: [] });
+      files[je + 'entity/cow/red_mooshroom.png'] = alt;
+    }
+    const { out, report } = await run('je', '1.13.0', target, files, true);
+    for (const [name, data] of Object.entries(files)) expect(out[name]).toEqual(data);
+    expect(report.details.find(d => d.filename === skin)?.warning).toBe(true);
+  }
+});
+
+const dragon = je + 'entity/enderdragon/dragon';
+function wing(scale: number, back: 'empty' | 'same' | 'different', tag = 86) {
+  const width = 256 * scale;
+  const pixels = new Uint8Array(width * width * 4);
+  for (let y = 88 * scale; y < 200 * scale; y++) {
+    for (let x = 0; x < 56 * scale; x++) {
+      const color = [tag, x, y, x % 7 ? 255 : 0];
+      pixels.set(color, 4 * (y * width + x));
+      if (back !== 'empty') pixels.set(back === 'same' ? color : [8, y, x, 255], 4 * (y * width + x + 56 * scale));
+    }
+  }
+  pixels.set([1, 2, 3, 4], 4 * 200 * scale * width);
+  return encodeRgbaToPngSync(width, width, pixels);
+}
+
+it.each([1, 3])('restores both dragon membranes without scaling or mirroring at %ix', async scale => {
+  const src = wing(scale, 'empty'), map = wing(scale, 'empty', 213);
+  const files = { [dragon + '.png']: src, [dragon + '_n.png']: map, [dragon + '_exploding.png']: src };
+  const { out, report } = await run('je', '1.15.0', '1.14.0', files, true, true, true);
+  for (const name of Object.keys(files)) {
+    const expected = wing(scale, 'same', name.endsWith('_n.png') ? 213 : 86);
+    expect(Buffer.from(out[name]).equals(expected), name).toBe(true);
+    expect(report.details.filter(d => d.filename === name && d.status === 'converted')).toHaveLength(1);
+  }
+});
+
+it('marks a reconstructed dragon death effect and preserves unused RGB and independent PBR data', async () => {
+  const source = wing(1, 'empty');
+  const bytes = decodePngToRgbaSync(source)!;
+  const i = (88 * 256 + 56) * 4;
+  bytes.rgba.set([255, 255, 255, 0], i);
+  const effect = encodeRgbaToPngSync(256, 256, bytes.rgba);
+  bytes.rgba.set([21, 42, 87, 0], i);
+  const material = encodeRgbaToPngSync(256, 256, bytes.rgba);
+  const death = dragon + '_exploding.png', eyes = dragon + '_eyes.png';
+  const input = { [death]: effect, [dragon + '.png']: source, [dragon + '_s.png']: material, [eyes]: material };
+  const { out, report } = await run('je', '1.15.0', '1.14.0', input, true, true);
+  expect(out[death]).toEqual(wing(1, 'same'));
+  expect(report.details.find(d => d.filename === death && d.warning)?.reason).toMatch(/death/i);
+  for (const p of [dragon + '.png', dragon + '_s.png', eyes]) {
+    expect(out[p]).toEqual(input[p]);
+    expect(report.details.find(d => d.filename === p)?.warning).toBe(true);
+  }
+});
+
+it('retains distinct dragon undersides, unsafe material maps and custom wings with a warning', async () => {
+  const path = dragon + '.png', different = wing(1, 'different'), one = wing(1, 'empty');
+  for (const up of [true, false]) {
+    const { out, report } = await run('je', up ? '1.14.0' : '1.15.0', up ? '1.15.0' : '1.14.0', { [path]: different }, true);
+    expect(out[path]).toEqual(different);
+    expect(report.details.find(d => d.filename === path && d.warning)?.reason).toMatch(/wing/i);
+  }
+  for (const extra of [
+    { [dragon + '_s.png']: different }, { [dragon + '_n.png']: png },
+    { [path + '.mcmeta']: json({ animation: {} }) }, { 'assets/minecraft/optifine/cem/dragon.jem': json({}) },
+  ]) {
+    const { out, report } = await run('je', '1.15.0', '1.14.0', { [path]: one, ...extra }, true);
+    expect(out[path]).toEqual(one);
     expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
   }
 });

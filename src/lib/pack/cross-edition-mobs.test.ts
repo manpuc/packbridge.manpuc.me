@@ -1259,6 +1259,129 @@ it('uses the worn shell reference on both sides of Java 1.21.2 independently of 
   expect(report.details.find(d => d.filename.endsWith('turtle_scute.png'))?.warning).toBe(true);
 });
 
+it('keeps only the armor alias bound by a custom model out of the vanilla slots', async () => {
+  const base = je + 'equipment/humanoid/';
+  const files = {
+    'assets/minecraft/models/equipment/iron.json': json({ layers: { humanoid: [{ texture: 'plate' }] } }),
+    'assets/minecraft/models/equipment/gold.json': json({ layers: { humanoid: [{ texture: 'other' }] } }),
+    'assets/minecraft/optifine/cem/cow.jem': json({ texture: 'textures/entity/equipment/humanoid/other.png' }),
+    [base + 'plate.png']: sheet(64, 32, 23), [base + 'other.png']: sheet(64, 32, 31),
+  };
+  const { out, report } = await convert(true, files, { java: '1.21.2' });
+  same(out, 'textures/models/armor/iron_1.png', files[base + 'plate.png']);
+  expect(out['textures/models/armor/gold_1.png']).toBeUndefined();
+  expect(report.details.find(d => d.filename === base + 'other.png')?.warning).toBe(true);
+});
+
+it.each(['1.21.2', '1.21.4'])('follows a single custom armor texture and its own normal in Java %s', async java => {
+  const directory = 'assets/minecraft/' + (java === '1.21.2' ? 'models/' : '') + 'equipment/';
+  const body = je + 'equipment/humanoid/iron';
+  const horse = je + 'equipment/horse_body/iron';
+  const plate = body.replace('minecraft', 'demo') + '_coat';
+  const gear = horse + '_gear';
+  const files = {
+    [directory + 'iron.json']: json({ layers: {
+      humanoid: [{ texture: 'demo:iron_coat' }], humanoid_leggings: [{ texture: 'iron' }],
+      horse_body: [{ texture: 'minecraft:iron_gear' }],
+    } }),
+    [directory + 'gold.json']: json({ layers: {
+      humanoid: [{ texture: 'gold' }], humanoid_leggings: [{ texture: 'gold' }], horse_body: [{ texture: 'gold' }],
+    } }),
+    [body + '.png']: sheet(64, 32, 11), [body + '_n.png']: sheet(64, 32, 12),
+    [horse + '.png']: sheet(64, 64, 13), [horse + '_s.png']: sheet(64, 64, 14),
+    [plate + '.png']: sheet(192, 96, 41), [plate + '_n.png']: sheet(192, 96, 128),
+    [gear + '.png']: sheet(128, 128, 47),
+    ['assets/minecraft/textures/models/armor/iron_layer_1.png']: sheet(64, 32, 19),
+  };
+  for (const order of orders(files)) {
+    const { out, report } = await convert(true, order, { java });
+    const target = 'textures/models/armor/iron_1';
+    same(out, target + '.png', files[plate + '.png']);
+    same(out, be + 'horse2/armor/horse_armor_iron.png', files[gear + '.png']);
+    expect(out[target + '_normal.png']).toBeDefined();
+    expect(out[be + 'horse2/armor/horse_armor_iron_mer.png']).toBeUndefined();
+    expect(report.details.find(d => d.filename === body + '.png')?.warning).toBe(true);
+    expect(report.details.find(d => d.filename === directory + 'gold.json')?.warning).not.toBe(true);
+    expect(report.details.filter(d => d.outputPath === target + '.png').map(d => d.filename)).toEqual([plate + '.png']);
+  }
+});
+
+it('does not bind an ambiguous, shared or mismatched equipment alias to a vanilla slot', async () => {
+  const dir = 'assets/minecraft/models/equipment/';
+  const base = je + 'equipment/humanoid/';
+  const layer = { texture: 'minecraft:plate' };
+  for (const extra of [
+    { [dir + 'gold.json']: json({ layers: { humanoid: [layer] } }) },
+    { [dir + 'iron.json']: json({ layers: { humanoid: [layer, { texture: 'minecraft:gold' }] } }) },
+    { [base + 'plate.png']: sheet(64, 64, 77) },
+    { [base + 'plate.png.mcmeta']: json({ animation: {} }) },
+  ]) {
+    const files = {
+      [dir + 'iron.json']: json({ layers: { humanoid: [layer] } }),
+      [base + 'plate.png']: sheet(64, 32, 86), [base + 'iron.png']: sheet(64, 32, 67),
+      [base + 'plate_n.png']: sheet(64, 32, 128), [base + 'diamond.png']: sheet(64, 32, 70), ...extra,
+    };
+    const { out, report } = await convert(true, files, { java: '1.21.2' });
+    expect(out['textures/models/armor/iron_1.png']).toBeUndefined();
+    expect(out['textures/models/armor/iron_1_normal.png']).toBeUndefined();
+    same(out, 'textures/models/armor/diamond_1.png', files[base + 'diamond.png']);
+    same(out, base.slice('assets/minecraft/'.length) + 'plate.png', files[base + 'plate.png']);
+    for (const name of ['plate.png', 'iron.png', 'plate_n.png']) {
+      expect(report.details.find(d => d.filename === base + name)?.warning).toBe(true);
+    }
+  }
+});
+
+it.each(['1.21.2', '1.21.4', '26.4.0'])('uses only the active equipment directory and role in Java %s', async java => {
+  const old = 'assets/minecraft/models/equipment/iron.json', next = 'assets/minecraft/equipment/iron.json';
+  const active = java === '1.21.2' ? old : next;
+  const horse = je + 'equipment/horse_body/iron', body = je + 'equipment/humanoid/iron';
+  const actual = be + 'horse2/armor/horse_armor_iron', armor = 'textures/models/armor/iron_1';
+  const icon = 'assets/minecraft/textures/item/iron_chestplate.png';
+  const def = (custom: string) => json({ layers: {
+    horse_body: [{ texture: custom === 'horse' ? 'demo:different' : 'minecraft:iron' }],
+    humanoid: [{ texture: custom === 'body' ? 'demo:different' : 'minecraft:iron' }],
+  } });
+  for (const role of ['horse', 'body', 'neither']) {
+    const files = {
+      [active]: def(role), [active === old ? next : old]: def(role === 'horse' ? 'body' : 'horse'),
+      [active.replace('minecraft', 'demo')]: def('body'),
+      [horse + '.png']: sheet(64, 64, 21), [horse + '_n.png']: sheet(64, 64, 128),
+      [body + '.png']: sheet(64, 32, 22), [body + '_n.png']: sheet(64, 32, 128),
+      [icon]: sheet(16, 16, 31),
+    };
+    for (const order of orders(files)) {
+      const { out, report } = await convert(true, order, { java });
+      for (const [kind, src, dst] of [['body', body, armor], ['horse', horse, actual]]) {
+        if (role !== kind) {
+          same(out, dst + '.png', files[src + '.png']);
+          expect(out[dst + '_normal.png']).toBeDefined();
+        } else {
+          expect(out[dst + '.png'] ?? out[dst + '_normal.png'] ?? out[dst + '.texture_set.json']).toBeUndefined();
+          same(out, src.slice('assets/minecraft/'.length) + '.png', files[src + '.png']);
+          expect(report.details.find(d => d.filename === src + '.png')?.warning).toBe(true);
+        }
+      }
+      same(out, 'textures/items/iron_chestplate.png', files[icon]);
+      expect(report.details.filter(d => d.filename === active && d.status === 'skipped')).toHaveLength(1);
+    }
+  }
+});
+
+it('limits a custom equipment descriptor to its own llama carpet, not the animal or other colors', async () => {
+  const files = {
+    'assets/minecraft/models/equipment/red_carpet.json': json({ layers: { llama_body: [{ texture: 'demo:custom' }] } }),
+    [je + 'llama/white.png']: sheet(128, 64, 4),
+    [je + 'equipment/llama_body/red.png']: sheet(128, 64, 6),
+    [je + 'equipment/llama_body/blue.png']: sheet(128, 64, 7),
+  };
+  const { out, report } = await convert(true, files, { java: '1.21.2' });
+  expect(out[be + 'llama/decor/decor_red.png']).toBeUndefined();
+  same(out, be + 'llama/decor/decor_blue.png', files[je + 'equipment/llama_body/blue.png']);
+  same(out, be + 'llama/llama_white.png', files[je + 'llama/white.png']);
+  expect(report.details.find(d => d.filename.endsWith('llama_body/red.png'))?.warning).toBe(true);
+});
+
 it('does not count missing worn armor slots, even when a lookup table has a later name', async () => {
   const base = 'textures/models/armor/';
   const body = sheet(64, 32, 31);

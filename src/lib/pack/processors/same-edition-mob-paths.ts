@@ -50,6 +50,7 @@ for (const state of ['exposed', 'oxidized', 'weathered']) {
     java(['1.21.9', 'copper_golem/' + state + '_copper_golem' + layer], ['26.1.0', 'copper_golem/copper_golem' + layer + '_' + state]);
   }
 }
+bedrock(['1.12.0', 'wolf/wolf_tame']);
 for (const color of ['ashen', 'black', 'chestnut', 'rusty', 'snowy', 'spotted', 'striped', 'woods']) {
   for (const state of ['', '_angry', '_tame']) {
     const name = 'wolf/wolf_' + color + state;
@@ -79,7 +80,7 @@ java(['1.21.5', 'chicken/cold_chicken'], ['26.1.0', 'chicken/chicken_cold']);
 java(['1.21.5', 'chicken/warm_chicken'], ['26.1.0', 'chicken/chicken_warm']);
 java(['1.14.0', 'cow/brown_mooshroom'], ['26.1.0', 'cow/mooshroom_brown']);
 java(['1.21.5', 'cow/cold_cow'], ['26.1.0', 'cow/cow_cold']);
-java(['1.14.0', 'cow/red_mooshroom'], ['26.1.0', 'cow/mooshroom_red']);
+java(['1.8.0', 'cow/mooshroom'], ['1.14.0', 'cow/red_mooshroom'], ['26.1.0', 'cow/mooshroom_red']);
 java(['1.21.5', 'cow/temperate_cow'], ['26.1.0', 'cow/cow_temperate']);
 java(['1.21.5', 'cow/warm_cow'], ['26.1.0', 'cow/cow_warm']);
 java(['1.13.0', 'dolphin'], ['26.1.0', 'dolphin/dolphin']);
@@ -129,8 +130,9 @@ function available(index: Slots, since: string, names: string, until?: string) {
   }
 }
 
+available(javaMobSlots, '1.8.0', 'enderdragon/dragon enderdragon/dragon_eyes enderdragon/dragon_exploding');
 available(javaMobSlots, '1.8.0', `
-  villager/butcher villager/farmer villager/librarian villager/priest villager/smith cow/mooshroom
+  villager/butcher villager/farmer villager/librarian villager/priest villager/smith
 `, '1.14.0');
 available(javaMobSlots, '1.8.0', 'zombie_pigman', '1.16.0');
 available(javaMobSlots, '1.8.0', 'zombie/zombie_villager', '1.17.0');

@@ -5,10 +5,10 @@ import { type DecodedRgbaImage, decodeImageToRgbaSync, encodeRgbaToPngSync, enco
 
 // Only samples with a pinned release and a resolved renderer are eligible.
 // The Java and Bedrock folder/layout transitions are independent.
-const releases = ['1.20.0', '1.20.50', '1.20.80', '1.21.0', '1.21.50', '1.26.50', '1.26.60', '1.26.70'];
+export const bedrockMobReleases = ['1.20.0', '1.20.50', '1.20.80', '1.21.0', '1.21.50', '1.26.50', '1.26.60', '1.26.70'];
 
 export function mobVersions(java: JavaVersion | null | undefined, bedrock: string | undefined) {
-  if (!java || !bedrock || !releases.includes(bedrock)) return;
+  if (!java || !bedrock || !bedrockMobReleases.includes(bedrock)) return;
   return {
     java, bedrock,
     folders: java.packFormat >= 84,

@@ -57,22 +57,6 @@ interface VanillaReference {
   model?: string;
 }
 
-function usesStandardLayer(bytes: Uint8Array, layer: string, texture: string, hasTrim = false): boolean {
-  try {
-    const descriptor = parseJsonc(strFromU8(bytes)) as { layers?: Record<string, { texture?: string; dyeable?: unknown }[]> };
-    const layers = descriptor?.layers?.[layer];
-    if (!Array.isArray(layers) || layers.length !== (hasTrim ? 2 : 1) ||
-        layers[0]?.texture !== 'minecraft:' + texture) return false;
-    if (texture === 'leather') {
-      return !!layers[0].dyeable && Object.keys(layers[0]).length === 2 &&
-        (!hasTrim || (layers[1]?.texture === 'minecraft:leather_overlay' && Object.keys(layers[1]).length === 1));
-    }
-    return Object.keys(layers[0]).length === 1;
-  } catch {
-    return false;
-  }
-}
-
 // Mojang/bedrock-samples 46ba6ea, 15701fa and 8f675ac. An unmodified
 // definition bundled alongside a recolor is not a custom renderer.
 // Match the full parsed definition (including inactive generations), not
@@ -191,24 +175,7 @@ export function createVanillaReferences(
       if (path === slime) canonicalSlime = true;
       if (/\.tga$/i.test(path)) tga.add(png);
     }
-    if (toBedrock) {
-      const item = /^assets\/minecraft\/equipment\/([a-z_]+)\.json$/i.exec(path)?.[1] ??
-        (versions?.java.id === '1.21.2' && path === 'assets/minecraft/models/equipment/turtle_scute.json' ? 'turtle_scute' : undefined);
-      if (item === 'leather' && versions && !usesStandardLayer(bytes, 'horse_body', item, versions.java.packFormat >= 75)) {
-        overridden.add('horse_leather');
-      }
-      if (item === 'saddle') {
-        for (const type of ['nautilus', 'pig', 'strider', 'camel', 'camel_husk', 'horse', 'mule', 'donkey', 'skeleton_horse', 'zombie_horse']) {
-          if (!usesStandardLayer(bytes, type + '_saddle', 'saddle')) overridden.add(type);
-        }
-      }
-      if (item?.endsWith('_carpet') || item?.startsWith('trader_llama')) {
-        if (!usesStandardLayer(bytes, 'llama_body', item.replace(/_carpet$/, ''))) overridden.add('llama');
-      }
-      if (item && metals.includes(item) && !usesStandardLayer(bytes, 'nautilus_body', item)) overridden.add('nautilus');
-      if (item === 'turtle_scute' && !usesStandardLayer(bytes, 'humanoid', item)) overridden.add('helmet');
-      if (item && metals.includes(item) && !usesStandardLayer(bytes, 'horse_body', item)) overridden.add(item);
-    } else if (/^(?:models|render_controllers)\/.+\.json$/i.test(path)) {
+    if (!toBedrock && /^(?:models|render_controllers)\/.+\.json$/i.test(path)) {
       const text = strFromU8(bytes);
       if (path === 'render_controllers/zombie.v2.render_controllers.json' ||
           /"controller\.render\.zombie\.v2"/i.test(text)) overridden.add('frostbite');
@@ -258,7 +225,6 @@ export function createVanillaReferences(
       (pair.role === 'horse' && mapped === java + 'entity/horse/armor/horse_armor_' + pair.material + '.png');
     if ((generated || mapped !== generic) && !legacy) continue;
     const custom = overridden.has(pair.role === 'baby' ? 'turtle' : pair.role) ||
-      (pair.role === 'horse' && overridden.has(pair.material)) ||
       bindings.textures.has(source.slice(0, -4));
     references.set(source, {
       target: custom ? mapped : toBedrock ? pair.be : pair.je,
@@ -352,8 +318,6 @@ export function createVanillaReferences(
       (!!state && bindings.textures.has(state.slice(0, -4))) ||
       (tack && !model.startsWith('camel') && overridden.has('mount')) ||
       (legacyCollar && !toBedrock && bindings.textures.has(wolfPath.slice(0, -4))) ||
-      (model === 'horse' && !!be && overridden.has(be.split('horse_armor_').pop()!)) ||
-      (material === 'horse-leather' && overridden.has('horse_leather')) ||
       !!((toBedrock || combinedPig) && companion && bindings.textures.has(companion.slice(0, -4)));
     if (custom) {
       const original = getTargetContext(source, direction);
