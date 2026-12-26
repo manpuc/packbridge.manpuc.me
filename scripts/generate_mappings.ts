@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import minecraftData from 'minecraft-data';
+import mcPackage from 'minecraft-data/package.json' with { type: 'json' };
 import { writeMappingFiles } from './mapping-files.ts';
 import { minRequiredCount, retentionGuardPasses } from './mapping-guard.ts';
+import { FALLBACK_PAIR, LANGUAGE_SOURCES, PENDING_SOUND_TARGETS } from './mapping-sources.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -223,6 +226,15 @@ const REVIEWED_SOUND_ALIASES: SoundMappings = {
   },
 };
 
+// Preserve the order of existing keys even if an unrelated section needs a real write.
+function inSeedOrder(previous: Record<string, string> = {}, candidate: Record<string, string>) {
+  const ordered = { ...previous, ...candidate };
+  for (const key of Object.keys(previous)) {
+    if (!Object.hasOwn(candidate, key)) delete ordered[key];
+  }
+  return ordered;
+}
+
 export function applySoundUpdate(content: {
   sounds_java_to_bedrock?: Record<string, string>;
   sounds_bedrock_to_java?: Record<string, string>;
@@ -234,14 +246,12 @@ export function applySoundUpdate(content: {
       if (content[field]?.[key] !== alias) continue;
       if (direction === 'java_to_bedrock' || !Object.hasOwn(next, key)) next[key] = alias;
     }
-    content[field] = next;
+    content[field] = inSeedOrder(content[field], next);
   }
 }
 
-// Pinned to GeyserMC/mappings commit 03224e6f18805cfccff3bea37770320cb62193d2
-// (Update mappings for Minecraft BE 26.70 #132; 1,983 upstream events before vanilla adjustments).
-// When updating: pick a specific commit SHA from GeyserMC/mappings, verify both
-// direction counts and representative keys against that SHA, then bump this constant.
+// Review both directions and pending transport choices before changing either pin.
+const GEYSER_SOUNDS_SHA256 = '40caea9b5dfe121eebdd8758a78c95d7b0cf9b7df90d622f192579fac9e30432';
 export const GEYSER_SOUNDS_COMMIT = '03224e6f18805cfccff3bea37770320cb62193d2';
 export const GEYSER_SOUNDS_URL = `https://raw.githubusercontent.com/GeyserMC/mappings/${GEYSER_SOUNDS_COMMIT}/sounds.json`;
 // Minimum retention for regenerated tables: 4/5 = 80%, as an exact fraction
@@ -283,6 +293,21 @@ export function buildSoundMappings(rawJ2b: Record<string, string>): SoundMapping
   return { java_to_bedrock: j2b, bedrock_to_java: b2j };
 }
 
+// Resolve pending transport aliases before the many-to-one reverse choice.
+// For example, attack.weak must not displace the existing attack.nodamage.
+function standaloneSounds(generated: SoundMappings, previous: Record<string, string>) {
+  const forward = { ...generated.java_to_bedrock };
+  for (const [key, target] of Object.entries(PENDING_SOUND_TARGETS)) {
+    if (forward[key] !== target) continue;
+    if (Object.hasOwn(previous, key)) forward[key] = previous[key];
+    else delete forward[key];
+  }
+  for (const [key, alias] of Object.entries(REVIEWED_SOUND_ALIASES.java_to_bedrock)) {
+    if (previous[key] === alias) forward[key] = alias;
+  }
+  return buildSoundMappings(forward);
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -312,7 +337,7 @@ export function parseGeyserSounds(raw: unknown): Record<string, string> {
       bedrockEvent = mapping.play_sound.trim();
     }
 
-    if (!bedrockEvent) {
+    if (!bedrockEvent || UNSAFE_KEYS.has(bedrockEvent)) {
       throw new Error(`Invalid Geyser sound mapping value for "${javaEvent}"`);
     }
 
@@ -374,7 +399,7 @@ function validateBidirectionalMappings(
     }
 
     for (const [k, v] of entries) {
-      if (!k.trim() || typeof v !== 'string' || !v.trim()) {
+      if (!k.trim() || UNSAFE_KEYS.has(k) || typeof v !== 'string' || !v.trim() || UNSAFE_KEYS.has(v)) {
         throw new Error(`Invalid ${name} ${kind} mapping entry for ${label}: "${k}"`);
       }
     }
@@ -412,62 +437,43 @@ export function validateLanguageMappings(
   validateBidirectionalMappings('language', candidate, existing, label, minRetentionNumerator, minRetentionDenominator);
 }
 
-function requireExistingSoundTables(content: any, label: string): Record<string, string> {
-  if (!isPlainRecord(content?.sounds_java_to_bedrock) || countValidEntries(content.sounds_java_to_bedrock) === 0) {
-    throw new Error(`Missing or empty required sounds_java_to_bedrock in ${label}`);
+function validateInputTable(table: unknown, name: string, label: string, required: boolean): void {
+  if (!isPlainRecord(table) || (required && !Object.keys(table).length)) {
+    throw new Error(`Missing or empty required ${name} in ${label}`);
   }
-  if (!isPlainRecord(content?.sounds_bedrock_to_java) || countValidEntries(content.sounds_bedrock_to_java) === 0) {
-    throw new Error(`Missing or empty required sounds_bedrock_to_java in ${label}`);
+  for (const [k, v] of Object.entries(table)) {
+    if (!k.trim() || UNSAFE_KEYS.has(k) || typeof v !== 'string' || !v.trim() || UNSAFE_KEYS.has(v)) {
+      throw new Error(`Invalid ${name} mapping in ${label} for "${k}"`);
+    }
   }
-  return content.sounds_java_to_bedrock as Record<string, string>;
 }
 
 // Fetch authoritative sound mappings from pinned GeyserMC/mappings commit
 export async function fetchGeyserSounds(
   url: string = GEYSER_SOUNDS_URL,
-  fetchFn: typeof fetch = fetch
+  fetchFn?: typeof fetch
 ): Promise<SoundMappings> {
   console.log(`Fetching authoritative sound mappings from ${url}...`);
-  const res = await fetchFn(url);
+  const res = await (fetchFn ?? fetch)(url);
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url}: ${res.status} ${res.statusText}`.trim());
   }
-  const geyserSounds: unknown = await res.json();
+  let geyserSounds: unknown;
+  if (!fetchFn && url === GEYSER_SOUNDS_URL) {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (createHash('sha256').update(bytes).digest('hex') !== GEYSER_SOUNDS_SHA256) {
+      throw new Error(`Unexpected Geyser sounds payload for ${GEYSER_SOUNDS_COMMIT}, refusing to update`);
+    }
+    geyserSounds = JSON.parse(new TextDecoder().decode(bytes));
+  } else {
+    geyserSounds = await res.json();
+  }
   const rawJ2b = parseGeyserSounds(geyserSounds);
   const built = buildSoundMappings(rawJ2b);
   console.log(
     `  Loaded ${Object.keys(rawJ2b).length} Geyser sound events (j2b: ${Object.keys(built.java_to_bedrock).length}, b2j: ${Object.keys(built.bedrock_to_java).length})`
   );
   return built;
-}
-
-function parseVer(v: string): [number, number, number] {
-  const parts = v.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
-  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
-}
-
-function resolveClosestMcDataVersion(target: string, list: string[]): string {
-  const trimmed = target.replace(/\.0$/, '');
-  if (list.includes(target)) return target;
-  if (list.includes(trimmed)) return trimmed;
-
-  const targetSemver = parseVer(target);
-  let best = list[list.length - 1] || target;
-  let bestScore = Infinity;
-
-  for (const ver of list) {
-    if (!/^\d+\.\d+(\.\d+)?$/.test(ver)) continue;
-    const cand = parseVer(ver);
-    const score =
-      Math.abs(targetSemver[0] - cand[0]) * 1_000_000 +
-      Math.abs(targetSemver[1] - cand[1]) * 1_000 +
-      Math.abs(targetSemver[2] - cand[2]);
-    if (score < bestScore) {
-      bestScore = score;
-      best = ver;
-    }
-  }
-  return best;
 }
 
 const langCache = new Map<string, { java_to_bedrock: Record<string, string>; bedrock_to_java: Record<string, string> }>();
@@ -487,20 +493,22 @@ function getLangCategory(k: string): string {
   return 'other';
 }
 
-// Generate language and item mapping from PrismarineJS minecraft-data
+// Generate language keys only. Texture and item paths come from the existing tables and overrides.
 export function getPrismarineLanguageMappings(
   javaVerId: string,
   bedrockVerId: string,
   loadMcData: (version: string) => any = minecraftData
 ) {
-  const jClean = javaVerId.split('.').slice(0, 3).join('.');
-  const bClean = bedrockVerId.split('.').slice(0, 3).join('.');
-  const supported = (loadMcData as any).supportedVersions || (minecraftData as any).supportedVersions || {};
-  const pcList: string[] = Array.isArray(supported.pc) ? supported.pc : [];
-  const bedrockList: string[] = Array.isArray(supported.bedrock) ? supported.bedrock : [];
-
-  const resolvedJava = pcList.length > 0 ? resolveClosestMcDataVersion(jClean, pcList) : jClean;
-  const resolvedBedrock = bedrockList.length > 0 ? resolveClosestMcDataVersion(bClean, bedrockList) : bClean;
+  const pair = `${javaVerId}_to_${bedrockVerId}`;
+  if (!Object.hasOwn(LANGUAGE_SOURCES, pair)) {
+    throw new Error(`Unregistered mapping pair ${pair}, review the language sources first`);
+  }
+  const [resolvedJava, resolvedBedrock] = LANGUAGE_SOURCES[pair];
+  const supported = loadMcData === minecraftData ? minecraftData.supportedVersions : null;
+  if (supported && (mcPackage.version !== '3.120.0' ||
+      !supported.pc.includes(resolvedJava) || !supported.bedrock.includes(resolvedBedrock))) {
+    throw new Error(`Expected minecraft-data 3.120.0 inputs for ${pair}: ${resolvedJava}, ${resolvedBedrock}`);
+  }
   const cacheKey = `${resolvedJava}_${resolvedBedrock}`;
   const useCache = loadMcData === minecraftData;
 
@@ -514,17 +522,19 @@ export function getPrismarineLanguageMappings(
   const j2b: Record<string, string> = {};
   const b2j: Record<string, string> = {};
 
-  const javaData = loadMcData(resolvedJava);
-  const bedData = loadMcData(`bedrock_${resolvedBedrock}`);
-
-  if (!javaData?.language || !bedData?.language) {
-    throw new Error(
-      `Missing required PrismarineJS language data for Java ${resolvedJava} <-> Bedrock ${resolvedBedrock}`
-    );
+  const javaLang = loadMcData(resolvedJava)?.language;
+  const bedLang = loadMcData(`bedrock_${resolvedBedrock}`)?.language;
+  for (const table of [javaLang, bedLang]) {
+    // Empty translations exist in vanilla. The keys and value types must still be valid.
+    if (!isPlainRecord(table) || !Object.keys(table).length || Object.entries(table).some(
+      ([key, value]) => !key.trim() || UNSAFE_KEYS.has(key) || typeof value !== 'string'
+    )) {
+      throw new Error(
+        `Missing required PrismarineJS language data or invalid entries for Java ${javaVerId} <-> Bedrock ${bedrockVerId} (` +
+        `sources ${resolvedJava} / ${resolvedBedrock})`
+      );
+    }
   }
-
-  const bedLang = bedData.language as Record<string, unknown>;
-  const javaLang = javaData.language as Record<string, unknown>;
 
   // Pass 1: Exact key match
   for (const jk of Object.keys(javaLang)) {
@@ -1076,6 +1086,7 @@ const AUTHORITATIVE_TEXTURE_OVERRIDES: Record<string, string> = {
 
 // Many-to-one Bedrock -> Java aliases (preserved across `pnpm run update-mappings` without clobbering java_to_bedrock)
 const AUTHORITATIVE_B2J_ONLY_OVERRIDES: Record<string, string> = {
+  "textures/blocks/tallgrass.png": "assets/minecraft/textures/block/grass.png",
   "textures/entity/creeper/creeper_charged.png": "assets/minecraft/textures/entity/creeper/creeper_armor.png",
   "textures/blocks/leaves_oak_opaque.png": "assets/minecraft/textures/block/oak_leaves.png",
   "textures/blocks/leaves_spruce_opaque.png": "assets/minecraft/textures/block/spruce_leaves.png",
@@ -1125,17 +1136,8 @@ const AUTHORITATIVE_B2J_ONLY_OVERRIDES: Record<string, string> = {
 };
 
 function applyTextureOverrides(content: any, isFallback = false) {
-  for (const name of ['java_to_bedrock', 'bedrock_to_java']) {
-    const table = content?.[name];
-    if (!isPlainRecord(table)) throw new Error(`Invalid texture table ${name}: expected an object`);
-    for (const [key, value] of Object.entries(table)) {
-      if (!key.trim() || UNSAFE_KEYS.has(key) || typeof value !== 'string' || !value.trim() || UNSAFE_KEYS.has(value)) {
-        throw new Error(`Invalid texture mapping in ${name} for "${key}"`);
-      }
-    }
-  }
-
-  const oldForwardTargets = new Set(Object.values(content.java_to_bedrock));
+  const reverseOnly = Object.entries(content.bedrock_to_java as Record<string, string>)
+    .filter(([bedrock, java]) => content.java_to_bedrock[java] !== bedrock);
 
   delete content.java_to_bedrock['assets/minecraft/textures/block/grass_block_side_overlay.png'];
   delete content.java_to_bedrock['assets/minecraft/textures/blocks/grass_side_overlay.png'];
@@ -1188,7 +1190,12 @@ function applyTextureOverrides(content: any, isFallback = false) {
   for (const [bedrockPath, javaKey] of Object.entries(content.bedrock_to_java) as [string, string][]) {
     if (content.java_to_bedrock[javaKey] === bedrockPath) rebuiltB2J[bedrockPath] = javaKey;
   }
+  const explicitTargets = new Set<string>();
   for (const [javaFull, bedrockPath] of Object.entries(AUTHORITATIVE_TEXTURE_OVERRIDES)) {
+    if (explicitTargets.has(bedrockPath) && !Object.hasOwn(AUTHORITATIVE_B2J_ONLY_OVERRIDES, bedrockPath)) {
+      throw new Error(`Choose a reverse mapping for ${bedrockPath} in AUTHORITATIVE_B2J_ONLY_OVERRIDES`);
+    }
+    explicitTargets.add(bedrockPath);
     const javaKey = isFallback ? javaFull.replace(/^assets\/minecraft\//, 'assets/') : javaFull;
     rebuiltB2J[bedrockPath] = javaKey;
   }
@@ -1196,14 +1203,13 @@ function applyTextureOverrides(content: any, isFallback = false) {
     const javaKey = isFallback ? javaFull.replace(/^assets\/minecraft\//, 'assets/') : javaFull;
     rebuiltB2J[bedrockPath] = javaKey;
   }
-  // An orphan may be a hand-maintained Bedrock-only alias. Keep deliberate
-  // forward cleanups, but require review before removing a reverse-only key.
-  for (const key of Object.keys(content.bedrock_to_java)) {
-    if (!oldForwardTargets.has(key) && !Object.hasOwn(rebuiltB2J, key)) {
+  // A second forward alias may still point to the same Bedrock key.
+  for (const [key, java] of reverseOnly) {
+    if (rebuiltB2J[key] !== java && !explicitTargets.has(key) && !Object.hasOwn(AUTHORITATIVE_B2J_ONLY_OVERRIDES, key)) {
       throw new Error(`Review reverse-only texture "${key}" before removal or add it to AUTHORITATIVE_B2J_ONLY_OVERRIDES`);
     }
   }
-  content.bedrock_to_java = rebuiltB2J;
+  content.bedrock_to_java = inSeedOrder(content.bedrock_to_java, rebuiltB2J);
 }
 
 export type UpdateMappingsOptions = {
@@ -1224,7 +1230,6 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
   const soundsOnly = options.soundsOnly ?? process.argv.includes('--sounds-only');
   const mappingsDir = options.mappingsDir ?? path.join(__dirname, '../src/lib/pack/mappings');
   const baseMappingPath = options.baseMappingPath ?? path.join(__dirname, '../src/lib/pack/mappings.json');
-  const fetchFn = options.fetchFn ?? fetch;
   const getLangMappingsFn = options.getLangMappingsFn ?? getPrismarineLanguageMappings;
   const {
     minRetentionNumerator = MIN_RETENTION_NUMERATOR,
@@ -1238,152 +1243,108 @@ export async function updateMappings(options: UpdateMappingsOptions = {}) {
   }
   assertValidRetentionFraction(minRetentionNumerator, minRetentionDenominator);
 
-  // 1. Fetch and validate upstream Geyser sound mappings before touching any files
-  const shouldFetchSounds = !texturesOnly && !langOnly && !soundsOnly;
-  const geyserSounds = shouldFetchSounds
-    ? await fetchGeyserSounds(GEYSER_SOUNDS_URL, fetchFn)
-    : null;
+  if ([texturesOnly, langOnly, soundsOnly].filter(Boolean).length > 1) {
+    throw new Error('Select only one of --textures-only, --lang-only and --sounds-only');
+  }
+  if ((options.mappingsDir === undefined) !== (options.baseMappingPath === undefined)) {
+    throw new Error('Supply both mappingsDir and baseMappingPath to isolate a custom update');
+  }
 
+  // An explicit directory can contain a subset. The CLI must always cover the whole registry.
   const files = (await fs.readdir(mappingsDir)).filter(file => file.endsWith('.json')).sort();
-  console.log(`Found ${files.length} mapping files in ${mappingsDir}`);
+  if (!files.length) throw new Error('No versioned mapping tables found');
+  const targets = files.map(label => {
+    const pair = label.slice(0, -5);
+    if (!Object.hasOwn(LANGUAGE_SOURCES, pair)) {
+      throw new Error(`Invalid mapping filename "${label}": unregistered Java/Bedrock pair`);
+    }
+    return { label, filePath: path.join(mappingsDir, label), pair, fallback: false };
+  });
+  if (!options.mappingsDir) {
+    for (const pair of Object.keys(LANGUAGE_SOURCES)) {
+      if (!files.includes(`${pair}.json`)) throw new Error(`Missing mapping table ${pair}.json`);
+    }
+  }
+  if (targets.some(t => path.resolve(t.filePath) === path.resolve(baseMappingPath))) {
+    throw new Error('Fallback path overlaps a versioned mapping');
+  }
+  targets.push({ label: path.basename(baseMappingPath), filePath: baseMappingPath, pair: FALLBACK_PAIR, fallback: true });
 
-  // 2. Read and prepare ALL target files (versioned + fallback) in memory before writing anything
-  const stagedWrites: Array<{ filePath: string; label: string; content: any }> = [];
+  const geyserSounds = !texturesOnly && !langOnly && !soundsOnly
+    ? await fetchGeyserSounds(GEYSER_SOUNDS_URL, options.fetchFn)
+    : null;
+  const stagedWrites = [];
+  const retention = [minRetentionNumerator, minRetentionDenominator] as const;
 
-  for (const file of files) {
-    const filePath = path.join(mappingsDir, file);
-    const content = JSON.parse(await fs.readFile(filePath, 'utf8'));
-
-    if (soundsOnly) {
-      const existingJ2b = requireExistingSoundTables(content, file);
-      const rebuilt = buildSoundMappings(existingJ2b);
-      validateSoundMappings(
-        rebuilt,
-        {
-          java_to_bedrock: content.sounds_java_to_bedrock,
-          bedrock_to_java: content.sounds_bedrock_to_java,
-        },
-        file,
-        minRetentionNumerator,
-        minRetentionDenominator
-      );
-      applySoundUpdate(content, rebuilt);
-    } else {
-      // Parse versions from filename, e.g., "1.21.4_to_1.21.50.json"
-      const parts = file.replace('.json', '').split('_to_');
-      const javaVer = parts[0];
-      const bedrockVer = parts[1];
-
-      // Apply authoritative Mojang texture overrides
-      if (!langOnly) {
-        applyTextureOverrides(content, false);
+  for (const { label, filePath, pair, fallback } of targets) {
+    const original = await fs.readFile(filePath, 'utf8');
+    const seed = JSON.parse(original);
+    const content = { ...seed };
+    for (const direction of ['java_to_bedrock', 'bedrock_to_java']) {
+      if (!langOnly && !soundsOnly) {
+        validateInputTable(content?.[direction], 'texture ' + direction, label, !options.mappingsDir);
       }
+      if (soundsOnly || geyserSounds) {
+        const name = 'sounds_' + direction;
+        validateInputTable(content?.[name], name, label, true);
+      }
+      if (!texturesOnly && !soundsOnly) {
+        const name = 'lang_' + direction;
+        validateInputTable(content?.[name], name, label, !options.mappingsDir);
+      }
+    }
+    if (!langOnly && !soundsOnly) applyTextureOverrides(content, fallback);
+    if (soundsOnly || geyserSounds) {
+      const existing = {
+        java_to_bedrock: content.sounds_java_to_bedrock,
+        bedrock_to_java: content.sounds_bedrock_to_java,
+      };
+      // Do not let local aliases conceal a partial upstream catalog.
+      if (geyserSounds) validateSoundMappings(geyserSounds, existing, label, ...retention);
+      const candidate = geyserSounds
+        ? standaloneSounds(geyserSounds, existing.java_to_bedrock)
+        : buildSoundMappings(existing.java_to_bedrock);
+      applySoundUpdate(content, candidate);
+      validateSoundMappings({
+        java_to_bedrock: content.sounds_java_to_bedrock,
+        bedrock_to_java: content.sounds_bedrock_to_java,
+      }, existing, label, ...retention);
+    }
+    if (!texturesOnly && !soundsOnly) {
+      const [java, bedrock] = pair.split('_to_');
+      const lang = getLangMappingsFn(java, bedrock);
+      validateLanguageMappings(lang, {
+        java_to_bedrock: content.lang_java_to_bedrock,
+        bedrock_to_java: content.lang_bedrock_to_java,
+      }, label, ...retention);
+      content.lang_java_to_bedrock = inSeedOrder(content.lang_java_to_bedrock, lang.java_to_bedrock);
+      content.lang_bedrock_to_java = inSeedOrder(content.lang_bedrock_to_java, lang.bedrock_to_java);
 
-      if (!texturesOnly) {
-        if (!javaVer || !bedrockVer) {
-          throw new Error(`Invalid mapping filename "${file}": expected <javaVer>_to_<bedrockVer>.json`);
+      // Counts alone can hide removal of a manual key. The offline --sounds-only
+      // mode deliberately rebuilds the reverse table from local forward keys.
+      const refreshed = ['lang_java_to_bedrock', 'lang_bedrock_to_java'];
+      if (geyserSounds) refreshed.push('sounds_java_to_bedrock', 'sounds_bedrock_to_java');
+      for (const field of refreshed) {
+        for (const key of Object.keys(seed[field])) {
+          if (!Object.hasOwn(content[field], key)) {
+            throw new Error(`Review removal of ${field} key "${key}" in ${label} before regenerating`);
+          }
         }
-        if (!langOnly && geyserSounds) {
-          validateSoundMappings(
-            geyserSounds,
-            {
-              java_to_bedrock: content.sounds_java_to_bedrock,
-              bedrock_to_java: content.sounds_bedrock_to_java,
-            },
-            file,
-            minRetentionNumerator,
-            minRetentionDenominator
-          );
-          applySoundUpdate(content, geyserSounds);
-        }
-        const langMap = getLangMappingsFn(javaVer, bedrockVer);
-        validateLanguageMappings(
-          langMap,
-          {
-            java_to_bedrock: content.lang_java_to_bedrock,
-            bedrock_to_java: content.lang_bedrock_to_java,
-          },
-          file,
-          minRetentionNumerator,
-          minRetentionDenominator
-        );
-        content.lang_java_to_bedrock = langMap.java_to_bedrock;
-        content.lang_bedrock_to_java = langMap.bedrock_to_java;
       }
     }
-
-    stagedWrites.push({ filePath, label: file, content });
+    stagedWrites.push({ filePath, original, content });
   }
 
-  // Fallback mappings.json
-  const baseLabel = path.basename(baseMappingPath);
-  const baseContent = JSON.parse(await fs.readFile(baseMappingPath, 'utf8'));
-
-  if (soundsOnly) {
-    const existingJ2b = requireExistingSoundTables(baseContent, baseLabel);
-    const rebuilt = buildSoundMappings(existingJ2b);
-    validateSoundMappings(
-      rebuilt,
-      {
-        java_to_bedrock: baseContent.sounds_java_to_bedrock,
-        bedrock_to_java: baseContent.sounds_bedrock_to_java,
-      },
-      baseLabel,
-      minRetentionNumerator,
-      minRetentionDenominator
-    );
-    applySoundUpdate(baseContent, rebuilt);
-  } else {
-    // Apply authoritative Mojang texture overrides
-    if (!langOnly) {
-      applyTextureOverrides(baseContent, true);
-    }
-
-    if (!texturesOnly) {
-      if (!langOnly && geyserSounds) {
-        validateSoundMappings(
-          geyserSounds,
-          {
-            java_to_bedrock: baseContent.sounds_java_to_bedrock,
-            bedrock_to_java: baseContent.sounds_bedrock_to_java,
-          },
-          baseLabel,
-          minRetentionNumerator,
-          minRetentionDenominator
-        );
-        applySoundUpdate(baseContent, geyserSounds);
-      }
-      const defaultLang = getLangMappingsFn('26.3.0', '1.26.60');
-      validateLanguageMappings(
-        defaultLang,
-        {
-          java_to_bedrock: baseContent.lang_java_to_bedrock,
-          bedrock_to_java: baseContent.lang_bedrock_to_java,
-        },
-        baseLabel,
-        minRetentionNumerator,
-        minRetentionDenominator
-      );
-      baseContent.lang_java_to_bedrock = defaultLang.java_to_bedrock;
-      baseContent.lang_bedrock_to_java = defaultLang.bedrock_to_java;
-    }
-  }
-
-  stagedWrites.push({ filePath: baseMappingPath, label: baseLabel, content: baseContent });
-
-  // 3. Commit all validated outputs
-  await writeMappingFiles(stagedWrites);
-  for (const { label, content } of stagedWrites) {
-    console.log(
-      `  Updated ${label} with Geyser sounds (j2b: ${Object.keys(content.sounds_java_to_bedrock || {}).length}, b2j: ${Object.keys(content.sounds_bedrock_to_java || {}).length}) and Prismarine lang (${Object.keys(content.lang_java_to_bedrock || {}).length})`
-    );
-  }
+  const updated = await writeMappingFiles(stagedWrites);
+  console.log(`Validated ${targets.length} mapping files, replaced ${updated}`);
 }
 
 const isDirectRun =
   Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(__filename);
 
 if (isDirectRun) {
+  const unknown = process.argv.slice(2).find(arg => !['--lang-only', '--sounds-only', '--textures-only'].includes(arg));
+  if (unknown) throw new Error(`Unknown update-mappings option: ${unknown}`);
   updateMappings().catch((err) => {
     console.error(err);
     process.exitCode = 1;

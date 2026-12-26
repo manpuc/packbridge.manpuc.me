@@ -10,7 +10,7 @@ PackBridge は、Minecraft のリソースパック・テクスチャパック�
 - **相互変換**: Java Edition と Bedrock Edition 間の双方向変換に対応。
 - **バージョン更新**: 同一エディション内での旧バージョンから新バージョンへの変換に対応。
 - **ブラウザ完結**: クライアントサイドで処理を実行。サーバーへのアップロード不要。
-- **高精度マッピング**: GeyserMC（サウンド定義）および PrismarineJS（言語・アイテム定義）のデータを取り込んだマッピングを搭載。
+- **マッピング**は既存のテクスチャ対応表と手動規則、GeyserMC の音声イベント名、PrismarineJS の言語キーを組み合わせます。
 - **多言語対応**: 日本語、英語、韓国語、中国語、タガログ語、スペイン語、フランス語、ドイツ語をサポート。
 
 ---
@@ -57,13 +57,13 @@ pnpm preview
 
 `pnpm build` で生成された静的ファイルをローカルで配信・確認します。
 
-### マッピングデータの自動更新
+### マッピングデータの更新
 
 ```bash
 pnpm run update-mappings
 ```
 
-GeyserMC の最新サウンド定義および PrismarineJS の言語・アイテム定義を取得し、`src/lib/pack/mappings/` 配下の各バージョン別マッピングファイルおよびフォールバック用の `mappings.json` を一括更新します。
+固定した入力から版別17表とフォールバック1表を検査し、変更がある表だけを置換します。テクスチャ・アイテムのパスは既存表と手動規則に基づきます。版の追加、入力の更新、差分確認、失敗時の復旧は[マッピング保守手順](./docs/mapping-maintenance.md)を参照してください。
 
 ---
 
@@ -71,7 +71,9 @@ GeyserMC の最新サウンド定義および PrismarineJS の言語・アイテ
 
 ```text
 scripts/
-└── generate_mappings.ts  # マッピング自動取得・更新スクリプト
+├── generate_mappings.ts  # 既存表の検査と更新
+├── mapping-sources.ts    # 言語入力の版対応と音声イベントの保留候補
+└── mapping-files.ts      # 作業ファイルの作成・置換と復旧
 src/
 ├── components/           # React コンポーネント (Converter, Toggle など)
 ├── layouts/              # Astro レイアウト
@@ -91,7 +93,7 @@ src/
 ## デプロイについて
 
 Vercel や Cloudflare Pages にデプロイする際、`pnpm run update-mappings` をビルド時に実行する必要はありません。
-ローカルで更新済みのマッピングファイル（`src/lib/pack/mappings/`）をそのまま Git にコミットしてプッシュすることで反映されます。
+変換処理はリポジトリの `src/lib/pack/mappings/*.json` と `src/lib/pack/mappings.json` を読み込みます。更新時は生成規則と意図した差分を併せてレビューしてください。
 
 ---
 
