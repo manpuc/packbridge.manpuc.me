@@ -118,15 +118,20 @@ function mergeLeatherLayers(
   }
   const overlayBytes = readPeer(overlayPath);
   const target = info.bedrockStem;
-  const pngOutput = { path: target + '.png', bytes };
   const base = icon || overlayBytes ? decodePngToRgbaSync(bytes) : undefined;
   if (icon && !base) return { files: [], warning: 'Invalid Java leather icon PNG' };
-  if (!overlayBytes) return { files: [pngOutput] };
+  // Bedrock color layers require RGB(A). Expand grayscale (IHDR 0/4) only when lossless at 8 bits.
+  const pngOutput = () => ({
+    path: target + '.png',
+    bytes: icon && base && bytes[24] <= 8 && (bytes[25] === 0 || bytes[25] === 4)
+      ? encodeRgbaToPngSync(base.width, base.height, base.rgba) : bytes,
+  });
+  if (!overlayBytes) return { files: [pngOutput()] };
 
   const overlay = decodePngToRgbaSync(overlayBytes);
   if (!base || !overlay || base.width % info.width !== 0 || base.height !== base.width / info.width * info.height ||
       base.width !== overlay.width || base.height !== overlay.height) {
-    return { files: [pngOutput], warning: 'Leather overlay dimensions or format do not match the base; base preserved' };
+    return { files: [pngOutput()], warning: 'Leather overlay dimensions or format do not match the base; base preserved' };
   }
 
   const combined = base.rgba.slice();
@@ -144,7 +149,7 @@ function mergeLeatherLayers(
     }
     if ((dye !== 0 && dye !== 255) || (fixed !== 0 && fixed !== 255)) partial = true;
   }
-  if (!fixedPixels) return { files: [pngOutput], merged: [overlayPath] };
+  if (!fixedPixels) return { files: [pngOutput()], merged: [overlayPath] };
   if (partial) {
     // The same Bedrock alpha byte encodes tint membership. Keep visible RGB/opacity
     // as a flattened PNG when the source needs two independent alpha layers.

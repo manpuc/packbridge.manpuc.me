@@ -9,9 +9,11 @@
 ## アイコンと着用の切り分け
 
 1. **再現したビルドを特定する。** Preview URL と SHA、入力と出力のハッシュ、実ゲームの版・描画設定、パックの優先順位を控える。同じ親から分岐した候補は互いの変更を含まない。例として #24 単体には #23 の修正がない。古い出力と再変換後を別々に検査する。
+   - 本人の正常時と異常時の ZIP を端末内で比較する。許諾済みの公開版を使うときは出典と固定版を記録し、本人の実パックと区別する。ファイル名から版を決めず、`pack.mcmeta` の範囲と UI の検出版を確認する。JE 26.3 と 26.4 は革4部位のレイヤーが共通でも、変換の分岐が違うと固定色だけ欠ける。
 2. **JE の選択を確かめる。** [26.4 の item 定義](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/items/leather_chestplate.json) のトリム分岐と通常時の fallback → [モデル](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/item/leather_chestplate.json) の親・変数 → 染色対象の layer0 と固定色の layer1 を追う。明示の別名や単層を無視して未使用の同名 overlay を拾う失敗を再現する。親の上書き、別ベース、未解決の参照、特殊 tint は別に記録する。
 3. **BE の参照先から逆算する。** [1.26.70 の atlas.items](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/item_texture.json) と [1.26.60](https://github.com/Mojang/bedrock-samples/blob/15701fa9c13923f12662984c32c124327e40e3d3/resource_pack/textures/item_texture.json) を個別に照合する。生成パックの `textures/item_texture.json` で helmet・chestplate・leggings・boots の素材配列を同名の単一画像で上書きすると索引が壊れる。部位キーが省略された場合は下位パックの定義を確認する。各配列の先頭が革、3番目が鉄。最終パスの PNG/TGA 競合、texture_set の color・MERS、トリム、textures_list を調べる。全登録経路と他の配列キーにも同じ衝突がないか検索する。
 4. **マスクを検査する。** `processors/leather-textures.ts` で透明・染色・固定色の各画素を追う。対象版のアイコン用 TGA の固定色目印は α=3。完全に隠れた半透明の下地を可視と誤るとマスクを失う。可視の半透明は PNG への合成と警告を確認する。未染色・染色、トリム有無を分ける。正常な [着用経路](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/attachables/leather_chestplate.player.json) の `textures/models/armor/leather_1` と `leather_2`、馬鎧、鉄防具、通常アイテムを負の対照にする。
+   - RGBA 展開前に PNG の IHDR で色タイプ・ビット深度・Adam7 を比較する。外層が欠落・全透明のときもグレーとグレー＋αを試す。[BE の色レイヤー](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/documentation/Texture%20Sets.html#L91-L101) は RGB/RGBA。16bit の精度低下、TGA 優先、旧名・大小文字違いの材質混入、合成後に消えた外層への参照を検査する。各 `texture_set` の参照画像を同一パック内で解決し、別パックの定義と合成しない。
 5. **表示ごとに判定する。** 4部位を 16/32/48/64/128/256 px、矩形、異倍率、別名、欠落、ZIP 正逆順、旧版・同版・逆方向、モデルと PBR の ON/OFF で比較する。実 Worker の出力を調べてから単独パックの実機でインベントリ、手持ち、ドロップ、着用を独立に確認する。白点・枠・異色の原因は合成例や RGBA 一致だけでは確定しない。再現条件が一致するまで白色除去、染色の焼き込み、正常な着用経路への変更を避ける。
 
 ## ローカル監査

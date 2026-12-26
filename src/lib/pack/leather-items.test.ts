@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { convertBuffer } from './convert-core';
-import { decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './processors/image';
+import { decodePngToRgbaSync, decodeTgaToRgba, encodeGrayscaleToPngSync, encodeRgbaToPngSync, encodeRgbaToTgaSync } from './processors/image';
 import { generateItemTexture } from './processors/items';
 
 const slots = ['helmet', 'chestplate', 'leggings', 'boots'];
@@ -9,11 +9,11 @@ const item = 'assets/minecraft/textures/item/';
 const json = (data: unknown) => strToU8(JSON.stringify(data));
 const base = encodeRgbaToPngSync(32, 32, new Uint8Array(32 * 32 * 4).fill(255));
 
-async function convert(input: Record<string, Uint8Array>, bedrockVersionId = '1.26.70', model = false) {
+async function convert(input: Record<string, Uint8Array>, bedrockVersionId = '1.26.70', model = false, pbr = false) {
   const pack = zipSync({ 'pack.mcmeta': json({ pack: { pack_format: 104, description: 'Items' } }), ...input });
   const { buffer, report } = await convertBuffer(pack.slice().buffer, 'items.zip', {
     direction: 'java-to-bedrock', javaVersionId: '26.4.0', bedrockVersionId,
-    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: model, enablePbrConversion: false,
+    enableGuiConversion: false, enableAudioReencode: false, enableModelConversion: model, enablePbrConversion: pbr,
   });
   return { files: unzipSync(buffer), report };
 }
@@ -81,6 +81,72 @@ const sprite = item + 'leather_chestplate';
 const output = 'textures/items/leather_chestplate';
 const model = (textures: Record<string, string>) => json({
   parent: 'minecraft:item/generated', textures: { layer0: 'minecraft:item/leather_chestplate', ...textures },
+});
+
+it.each(['1.26.60', '1.26.70'])('writes grayscale leather icon colors as RGBA without changing alpha for %s', async version => {
+  // Synthetic 32x32 gray/alpha stripes: (255,0), (115,127), (34,255), (79,3).
+  const ga = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAAAJ0lEQVR42mP4z1Bcr/Tfn5lcmmHUgFEDRg0YNWDUgFEDRg0YbgYAAB/nZC6SlGyiAAAAAElFTkSuQmCC'), c => c.charCodeAt(0));
+  // Synthetic 16-bit gray/alpha (0x6f0d, 0x7f03) must retain the low bytes.
+  const ga16 = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgEAQAAACJ4248AAAAMElEQVR42u3OIREAAAgEMO7QZCUC1YnxZmJ+tXOdVAICAgICAgICAgICAgICAunAAxRN+C40SMvEAAAAAElFTkSuQmCC'), c => c.charCodeAt(0));
+  const gray = encodeGrayscaleToPngSync(32, 32, new Uint8Array(32 * 32).fill(67));
+  const { files } = await convert({
+    [sprite + '.png']: ga, [sprite + '_n.png']: base,
+    [item + 'leather_helmet.png']: gray, [item + 'leather_helmet_overlay.png']: layer(0),
+    [item + 'leather_boots.png']: ga16, [item + 'iron_chestplate.png']: ga,
+  }, version, false, true);
+  const set = JSON.parse(strFromU8(files[output + '.texture_set.json']))['minecraft:texture_set'];
+  expect(set.color).toBe('leather_chestplate');
+  for (const [file, source] of [[set.color, ga], ['leather_helmet', gray]] as const) {
+    const png = files['textures/items/' + file + '.png'];
+    expect(png[25]).toBe(6);
+    expect(decodePngToRgbaSync(png)).toEqual(decodePngToRgbaSync(source));
+    expect(files['textures/items/' + file + '.tga']).toBeUndefined();
+  }
+  expect(files['textures/items/iron_chestplate.png']).toEqual(ga);
+  expect(files['textures/items/leather_boots.png']).toEqual(ga16);
+});
+
+it.each(['1.26.60', '1.26.70'])('merges fixed icon details for detected Java 26.3 packs targeting %s', async version => {
+  const { files } = await convert({
+    'pack.mcmeta': json({ pack: { min_format: 84, max_format: 97, description: 'Icons' } }),
+    [item + 'leather_boots.png']: base, [item + 'leather_boots_overlay.png']: layer(),
+    [sprite + '.png']: base, [sprite + '_overlay.png']: base,
+    [modelPath]: model({ layer1: 'item/extra/buttons' }), [item + 'extra/buttons.png']: layer(),
+    [item + 'leather_horse_armor.png']: base, [item + 'leather_horse_armor_overlay.png']: layer(),
+  }, version);
+  for (const slot of ['boots', 'chestplate']) {
+    const path = 'textures/items/leather_' + slot;
+    expect(files[path + '.tga']).toBeDefined();
+    expect(decodeTgaToRgba(files[path + '.tga'])!.rgba.slice(0, 8))
+      .toEqual(new Uint8Array([255, 255, 255, 255, 91, 61, 31, 3]));
+    expect(files[path + '_overlay.png']).toBeUndefined();
+  }
+  expect(files['textures/items/leather_horse_armor_overlay.png']).toEqual(layer());
+});
+
+it('links leather PBR maps only to the emitted color, including a merged TGA', async () => {
+  const { files, report } = await convert({
+    [sprite + '.png']: base, [sprite + '_overlay.png']: layer(),
+    [sprite + '_n.png']: base, [sprite + '_overlay_s.png']: base,
+    [item + 'leather_boots_n.png']: base,
+  }, '1.26.70', true, true);
+  expect(files[output + '.tga']).toBeDefined();
+  expect(files[output + '_normal.png']).toBeDefined();
+  expect(files[output + '.texture_set.json']).toBeDefined();
+  expect(Object.keys(files).filter(path => /leather_(boots|chestplate_overlay)/.test(path))).toEqual([]);
+  for (const file of [sprite + '_overlay_s.png', item + 'leather_boots_n.png']) {
+    expect(report.details.find(d => d.filename === file)).toMatchObject({ status: 'skipped', warning: true });
+  }
+});
+
+it('keeps old and case-variant icons and their material maps from shadowing the current one', async () => {
+  const old = 'assets/minecraft/textures/items/leather_chestplate';
+  const { files } = await convert({
+    [sprite + '.png']: base, [sprite + '_overlay.png']: layer(),
+    [old + '.png']: layer(), [old + '_s.png']: base,
+    [item + 'Leather_Chestplate.png']: layer(), [item + 'Leather_Chestplate_n.png']: base,
+  }, '1.26.60', false, true);
+  expect(Object.keys(files).filter(path => /leather_chestplate/i.test(path))).toEqual([output + '.tga']);
 });
 
 it.each([false, true])('uses the generated icon model overlay and leaves shared textures available with models=%s', async enabled => {
