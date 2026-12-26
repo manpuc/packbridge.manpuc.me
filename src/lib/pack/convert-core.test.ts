@@ -1720,7 +1720,9 @@ describe('convertBuffer', () => {
     );
     const j2bOut = unzipSync(j2b.buffer);
     const flipbooks = JSON.parse(strFromU8(j2bOut['textures/flipbook_textures.json'])) as any[];
-    const stoneFb = flipbooks.find(f => f.atlas_tile === 'stone');
+    // Bedrock 1.21.50 blocks.json selects flattened_stone, not the legacy stone array.
+    const stoneFb = flipbooks.find(f => f.atlas_tile === 'flattened_stone');
+    expect(stoneFb.flipbook_texture).toBe('textures/blocks/stone');
     expect(stoneFb.blend_frames).toBe(false);
     expect(stoneFb.frames).toBeUndefined();
 
@@ -1743,6 +1745,7 @@ describe('convertBuffer', () => {
     expect(flipbooks.some(f => f.flipbook_texture.includes('conduit'))).toBe(false);
 
     const terrain = JSON.parse(strFromU8(j2bOut['textures/terrain_texture.json']));
+    expect(terrain.texture_data[stoneFb.atlas_tile].textures).toBe(stoneFb.flipbook_texture);
     expect(Array.isArray(terrain.texture_data.prismarine.textures)).toBe(true);
     expect(terrain.texture_data.respawn_anchor_top.textures).toHaveLength(5);
     expect(terrain.texture_data.flowing_water_grey.quad).toBe(1);

@@ -399,6 +399,7 @@ export const itemRenames: Record<string, string> = {
   "gold_sword": "golden_sword",
   "map_empty": "map",
   "map_filled": "filled_map",
+  "map_filled_markings": "filled_map_markings",
   "melon_speckled": "glistering_melon_slice",
   "minecart_chest": "chest_minecart",
   "minecart_command_block": "command_block_minecart",
@@ -464,8 +465,8 @@ export function normalizeLegacyPath(path: string, packFormat: number, targetVers
       if (name === 'grass' && packFormat >= 22) {
         return `${prefix}short_grass${suffix}`;
       }
-      if ((name === 'grass_path_side' || name === 'grass_path_top') && packFormat >= 4 && packFormat < 7) {
-        return `${prefix}${name}${suffix}`;
+      if (/^(?:grass|dirt)_path_(?:side|top)$/.test(name) && packFormat >= 4 && packFormat < 7) {
+        return prefix + name.replace('dirt_path_', 'grass_path_') + suffix;
       }
       if (is113) {
         if (name === 'stone_slab_side' || name === 'stone_slab_top') return `${prefix}${name}${suffix}`;
@@ -509,6 +510,8 @@ export function normalizeLegacyPath(path: string, packFormat: number, targetVers
 // Inverted lookup tables for 1.13+ -> 1.12- downgrades
 export const blockRenamesInverse: Record<string, string> = Object.entries(blockRenames).reduce(
   (acc, [legacy, modern]) => {
+    // fence_iron is an accepted alias, never the Java 1.8–1.12 vanilla name.
+    if (legacy === 'fence_iron') return acc;
     acc[modern] = legacy;
     return acc;
   },

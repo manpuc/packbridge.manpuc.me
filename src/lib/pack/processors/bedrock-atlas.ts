@@ -1,0 +1,279 @@
+import { strFromU8, strToU8 } from 'fflate';
+import { parseJsonc } from '../metadata';
+import { isSafePath, isUnsafeObjectKey } from '../security';
+import { BEDROCK_VERSIONS } from '../versions';
+import { displayTextureFormat, driedGhastTiles } from '../rules';
+import { unavailableSprite } from './texture-versions';
+import { classifyBedrockPbrPath } from './pbr';
+
+type Slot = {
+  key: string;
+  textures: string | string[];
+  index?: number;
+  block?: string;
+  face?: 'up' | 'down' | 'side';
+};
+export type BedrockSlots = ReadonlyMap<string, Slot>;
+
+// File stems are the stable roles here, not the atlas keys. The selected
+// samples use 5, 6 or 7 slots. No sampled layout for 1.17.0 or 1.26.71.
+export function bedrockSlots(id?: string): BedrockSlots | undefined {
+  const version = BEDROCK_VERSIONS.find(v => v.id === id);
+  if (!version || id === '1.17.0' || id === '1.26.71') return;
+  const [, minor, patch] = version.minEngineVersion;
+  const slots = new Map<string, Slot>();
+  const put = (key: string, textures: string[], block?: string, face?: Slot['face']) => {
+    textures.forEach((path, i) => {
+      if (textures.indexOf(path) !== i) return;
+      slots.set(path, { key, textures: textures.length > 1 ? textures : path,
+        index: textures.length > 1 ? i : undefined, block, face });
+    });
+  };
+  const blocks = 'textures/blocks/';
+  const items = 'textures/items/';
+  const count = minor >= 26 ? 7 : minor >= 18 ? 6 : 5;
+  for (const key of ['sword', 'pickaxe', 'shovel', 'axe', 'hoe', 'helmet', 'chestplate', 'leggings', 'boots']) {
+    const armor = ['helmet', 'chestplate', 'leggings', 'boots'].includes(key);
+    const types = [armor ? 'leather' : 'wood', armor ? 'chainmail' : 'stone', 'iron', 'gold', 'diamond', 'netherite', 'copper'];
+    put(key, types.slice(0, count).map(m => items + m + '_' + key));
+  }
+  if (minor >= 26) {
+    for (const m of ['wood', 'stone', 'iron', 'gold', 'diamond', 'netherite', 'copper']) {
+      put(m + '_spear', [items + 'spear/' + m + '_spear']);
+    }
+    for (const [key, paths] of Object.entries(driedGhastTiles)) put(key, paths);
+  }
+
+  const rocks = minor > 21 || (minor === 21 && patch >= 50);
+  const flowers = minor > 20 || (minor === 20 && patch >= 80);
+  put('turtle_shell_piece', [items + 'turtle_shell_piece']);
+  if (flowers) put('armadillo_scute', [items + 'armadillo_scute']);
+  if (rocks) {
+    const states = minor >= 26 ? ['inactive', 'dormant', 'active'] : ['inactive', 'active'];
+    for (const face of ['side', 'top']) {
+      const key = 'creaking_heart_' + face;
+      put(key, states.map(s => blocks + key + '_' + s), 'creaking_heart', face === 'top' ? 'up' : 'side');
+    }
+  }
+  if (flowers) put('cherry_planks', [blocks + 'cherry_planks'], 'cherry_planks');
+  const group = (flat: boolean, old: string, stems: string, keys: string, face?: Slot['face']) => {
+    const images = stems.split(' ').map(s => blocks + s);
+    if (!flat) put(old, images, face ? 'double_plant' : old, face);
+    else keys.split(' ').forEach((key, i) => {
+      const block = face ? key.replace(/_(top|bottom)$/, '') : key.replace(/^flattened_/, '');
+      put(key, [images[i]], block, face);
+    });
+  };
+  group(rocks, 'stone', 'stone stone_granite stone_granite_smooth stone_diorite stone_diorite_smooth stone_andesite stone_andesite_smooth',
+    'flattened_stone granite polished_granite diorite polished_diorite andesite polished_andesite');
+  group(rocks, 'dirt', 'dirt coarse_dirt', 'flattened_dirt coarse_dirt');
+  group(minor >= 26, 'planks', 'planks_oak planks_spruce planks_birch planks_jungle planks_acacia planks_big_oak',
+    'oak_planks spruce_planks birch_planks jungle_planks acacia_planks dark_oak_planks');
+  group(flowers, 'red_flower', 'flower_rose flower_blue_orchid flower_allium flower_houstonia flower_tulip_red flower_tulip_orange flower_tulip_white flower_tulip_pink flower_oxeye_daisy flower_cornflower flower_lily_of_the_valley',
+    'poppy blue_orchid allium azure_bluet red_tulip orange_tulip white_tulip pink_tulip oxeye_daisy cornflower lily_of_the_valley');
+  group(minor >= 26, 'yellow_flower', 'flower_dandelion', 'dandelion');
+  group(minor >= 21, 'tallgrass', minor >= 21 ? 'tallgrass fern' : 'tallgrass tallgrass fern fern', 'short_grass fern');
+  for (const side of ['bottom', 'top']) {
+    const stems = ['sunflower', 'syringa', 'grass', 'fern', 'rose', 'paeonia'].map(s => 'double_plant_' + s + '_' + side);
+    const keys = ['sunflower', 'lilac', 'tall_grass', 'large_fern', 'rose_bush', 'peony'].map(s => s + '_' + side);
+    group(minor >= 21, 'double_plant_' + side, stems.join(' '), keys.join(' '), side === 'top' ? 'up' : 'down');
+  }
+  put('grass_top', Array(17).fill(blocks + 'grass_top'), 'grass', 'up');
+  return slots;
+}
+
+const terrain = 'textures/terrain_texture.json', items = 'textures/item_texture.json';
+const atlasFile = (path: string) => path.startsWith('textures/items/') ? items : terrain;
+const fileKey = (path: string) => path.toLowerCase().replace(/\.tga$/, '.png');
+
+function readPath(value: unknown): string | undefined {
+  if (value && typeof value === 'object' && 'path' in value) value = value.path;
+  if (typeof value !== 'string') return;
+  const path = value.toLowerCase().replace(/\\/g, '/').replace(/\.(png|tga)$/, '') + '.png';
+  if (/^textures\/(?:items|blocks)\/.+/.test(path) && isSafePath(path) && !classifyBedrockPbrPath(path)) return path;
+}
+
+/** Find the effective input path before color, PBR and flipbook conversion.
+ * Do not assign a shared or malformed alias to whichever slot was seen last. */
+export function planBedrockAtlas(
+  files: Iterable<[string, Uint8Array]>, source?: BedrockSlots, target?: BedrockSlots,
+  targetId?: string,
+) {
+  const docs = new Map<string, Record<string, any>>();
+  const present = new Set<string>();
+  const warnings = new Map<string, string>();
+  const changed = new Map<string, Uint8Array>();
+  const flipbooks = new Map<string, Slot>();
+  const bound = new Map<string, { canonical: string; tile: string; index?: number }>();
+  const hidden = new Set<string>();
+  const custom = new Set<string>();
+  const dropped = new Set<string>();
+  const removedTiles = new Set<string>();
+  const removedIndices = new Set<string>();
+  for (const [path, bytes] of files) {
+    const lower = path.toLowerCase();
+    if (target && /^(?:textures\/)?flipbook_textures\.json$/.test(lower)) {
+      try {
+        const entries = parseJsonc(strFromU8(bytes));
+        if (Array.isArray(entries)) docs.set(lower, entries);
+      } catch {
+        warnings.set(lower, 'Invalid flipbook metadata. Original file preserved');
+      }
+    } else if (lower === items || lower === terrain || lower === 'blocks.json') {
+      try {
+        const doc = parseJsonc(strFromU8(bytes));
+        if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error();
+        docs.set(lower, doc);
+      } catch {
+        warnings.set(lower, 'Invalid Bedrock atlas metadata. No aliases resolved');
+      }
+    } else if (/^textures\/(?:items|blocks)\//.test(lower)) present.add(fileKey(lower));
+  }
+  const output = new Map<string, Record<string, any>>();
+  for (const file of [terrain, items]) {
+    const table = docs.get(file)?.texture_data;
+    if (!table) continue;
+    if ((!source || (targetId && !target)) && Object.keys(table).some(k => !/^(still|flowing)_water(_grey)?$/.test(k))) {
+      warnings.set(file, 'No verified atlas slot order for this Bedrock version');
+    }
+    if (targetId) output.set(file, { ...table });
+  }
+  const blockChanges = new Map<string, string>();
+  if (source && docs.size) {
+    for (const [stem, slot] of source) {
+      const file = atlasFile(stem), table = docs.get(file)?.texture_data;
+      const block = slot.block && docs.get('blocks.json')?.[slot.block]?.textures;
+      const override = typeof block === 'string' ? block : slot.face && block?.[slot.face];
+      const key = typeof override === 'string' ? override : slot.key;
+      const idx = slot.index ?? 0;
+      const next = target?.get(stem);
+      if (isUnsafeObjectKey(key)) continue;
+      if (!table || !Object.hasOwn(table, key)) {
+        // A flipbook may use a vanilla slot without shipping terrain_texture.
+        if (next && file === terrain && slot.key === key && (key !== next.key || slot.index !== next.index) &&
+            !table?.[next.key] && present.has(stem + '.png')) {
+          flipbooks.set(key + '/' + idx + '/' + stem + '.png', next);
+        }
+        if (target && !next && key === slot.key && key.startsWith('creaking_heart_')) removedIndices.add(key + '/' + idx);
+        continue;
+      }
+      const list = table[key]?.textures;
+      // Equipment slots were appended, but the new dormant heart state was
+      // inserted before active. Move references by role, not array position.
+      if (next && key === slot.key && key === next.key && idx === 0 && Array.isArray(list) &&
+          Array.isArray(slot.textures) && Array.isArray(next.textures) && list.length !== next.textures.length) {
+        if (list.length === slot.textures.length) {
+          const old = slot.textures;
+          output.get(file)![key] = { ...table[key], textures: next.textures.map(p => list[old.indexOf(p)] ?? p) };
+          if (list.length > next.textures.length) warnings.set(file, 'Target predates some material slots. Only supported indices retained');
+        } else warnings.set(file, 'Non-standard material slot count. Original array preserved');
+      }
+      const raw = Array.isArray(list) ? list[idx] : idx === 0 ? list : undefined;
+      if (raw === undefined) continue;
+      const sourcePath = readPath(raw), canonical = stem + '.png';
+      if (!sourcePath || atlasFile(sourcePath) !== file) {
+        warnings.set(file, 'Unsupported texture alias or atlas entry. No substitute chosen');
+        continue;
+      }
+      if (sourcePath !== canonical && !present.has(sourcePath) && !present.has(sourcePath.slice(0, -4) + '.texture_set.json')) {
+        warnings.set(file, 'Referenced atlas image missing. An override may require the lower resource pack');
+        if (present.has(canonical)) hidden.add(canonical);
+        continue;
+      }
+      if (target) {
+        if (!next) {
+          if (key === slot.key && key.startsWith('creaking_heart_') && Array.isArray(list) &&
+              Array.isArray(slot.textures) && list.length === slot.textures.length) {
+            removedIndices.add(key + '/' + idx);
+          }
+          if (key === slot.key && (displayTextureFormat(canonical) || unavailableSprite(canonical, targetId)) &&
+              ![...target.values()].some(v => v.key === key) && JSON.stringify(list) === JSON.stringify(slot.textures)) {
+            delete output.get(file)![key];
+            if (file === terrain) removedTiles.add(key);
+            warnings.set(file, 'Target predates these standard atlas entries. Omitted unsupported roles');
+            continue;
+          }
+          warnings.set(file, 'Unverified target atlas slot. Kept source definition');
+          continue;
+        }
+        if (key !== slot.key) continue;
+        if (key === next.key) {
+          if (slot.index !== next.index && Array.isArray(list) && Array.isArray(slot.textures) && list.length === slot.textures.length) {
+            flipbooks.set(key + '/' + idx + '/' + sourcePath, next);
+          }
+          continue;
+        }
+        const dest = output.get(file)!;
+        const current = dest[next.key]?.textures;
+        const position = next.index ?? 0;
+        const explicit = table[next.key]?.textures;
+        const other = Array.isArray(explicit) ? explicit[position] : explicit;
+        if (other !== undefined && readPath(other) !== sourcePath) {
+          warnings.set(file, 'Conflicting Bedrock atlas entries. Kept explicit target definition');
+          continue;
+        }
+        flipbooks.set(key + '/' + idx + '/' + sourcePath, next);
+        if (slot.block && block === slot.key && slot.block === next.block && !slot.face) {
+          blockChanges.set(slot.block, next.key);
+        }
+        if (Array.isArray(next.textures)) {
+          const refs = next.textures.map((p, i) => Array.isArray(current) ? current[i] ?? p : i === 0 && current || p);
+          refs[position] = raw;
+          dest[next.key] = { ...dest[next.key], textures: refs };
+        } else dest[next.key] = { ...dest[next.key], textures: raw };
+        continue;
+      }
+      if (sourcePath === canonical) continue;
+      hidden.add(canonical);
+      if (bound.has(sourcePath) || (source.has(sourcePath.slice(0, -4)) && present.has(sourcePath))) {
+        warnings.set(sourcePath, 'Ambiguous atlas alias. Kept the original path instead of choosing a material');
+        bound.delete(sourcePath);
+      } else if (!warnings.has(sourcePath)) {
+        bound.set(sourcePath, { canonical, tile: key, index: slot.index });
+      }
+    }
+  }
+  // The same input block can select multiple indices. Retarget the block
+  // only after resolving every slot against the original definition.
+  if (blockChanges.size) {
+    const blocks = docs.get('blocks.json')!;
+    for (const [id, key] of blockChanges) blocks[id].textures = key;
+    changed.set('blocks.json', strToU8(JSON.stringify(blocks, null, 2)));
+  }
+  for (const [file, table] of output) {
+    // Only final bindings keep a newer image alive as a custom material.
+    for (const entry of Object.values(table)) {
+      const refs = Array.isArray(entry?.textures) ? entry.textures : [entry?.textures];
+      for (const ref of refs) {
+        const path = readPath(ref);
+        if (path) custom.add(path);
+      }
+    }
+    const original = docs.get(file)!;
+    if (JSON.stringify(table) !== JSON.stringify(original.texture_data)) {
+      if (Object.keys(table).length === 0) dropped.add(file);
+      else changed.set(file, strToU8(JSON.stringify({ ...original, texture_data: table }, null, 2)));
+    }
+  }
+  for (const file of ['textures/flipbook_textures.json', 'flipbook_textures.json']) {
+    const book = docs.get(file);
+    if (!Array.isArray(book)) continue;
+    const retained = book.filter(frame => !removedTiles.has(frame?.atlas_tile) &&
+      !removedIndices.has(frame?.atlas_tile + '/' + (frame?.atlas_index ?? 0)));
+    let updated = retained.length !== book.length;
+    if (updated) warnings.set(file, 'Animation references a removed atlas key');
+    for (const frame of retained) {
+      if (typeof frame?.atlas_tile !== 'string') continue;
+      const next = flipbooks.get(frame.atlas_tile + '/' + (frame.atlas_index ?? 0) + '/' + readPath(frame.flipbook_texture));
+      if (next) {
+        frame.atlas_tile = next.key;
+        frame.atlas_index = next.index;
+        if ('atlas_tile_variant' in frame) frame.atlas_tile_variant = next.index;
+        updated = true;
+      }
+    }
+    if (updated && !retained.length) dropped.add(file);
+    else if (updated) changed.set(file, strToU8(JSON.stringify(retained, null, 2)));
+  }
+  return { bound, hidden, custom, warnings, changed, dropped };
+}

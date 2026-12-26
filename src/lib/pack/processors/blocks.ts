@@ -1,8 +1,30 @@
 import { driedGhastTiles, getTargetContext } from '../rules';
+import type { BedrockSlots } from './bedrock-atlas';
 import { isUnsafeObjectKey } from '../security';
 import { getBedrockAtlasTile } from './animation';
 import { cropRgbaBox } from './gui';
-import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, type DecodedRgbaImage } from './image';
+import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS, normalizeJavaBlockAtlasPng, type DecodedRgbaImage } from './image';
+
+// A custom rectangle may be a full face or an animation. Mipmap alignment
+// alone gives no authority to drop its last row or scale its frames.
+export function prepareJavaAtlasImage(path: string, bytes: Uint8Array) {
+  if (/^assets\/minecraft\/textures\/blocks?\//.test(path) &&
+      !/\/(?:bed_feet_.+|bed_head_.+|conduit_base|end_gateway|(?:water|lava)_(?:still|flow)(?:_[ns])?)\.png$/.test(path)) {
+    const dim = getPngDimensions(bytes);
+    if (!dim || dim.width * dim.height > MAX_IMAGE_PIXELS) return null;
+    const { width, height } = dim;
+    if (width % 16 || height % 16) {
+      const img = decodePngToRgbaSync(bytes);
+      if (!img) return null;
+      // Keep the existing 8px square-frame compatibility conversion. Only remove 16x17
+      // padding if the final row is an exact copy, including alpha.
+      const pad = width === 16 && height === 17 &&
+        img.rgba.subarray(-64).every((v, i) => v === img.rgba[15 * 64 + i]);
+      if (!pad && !(width === 8 && height % width === 0)) return bytes;
+    }
+  }
+  return normalizeJavaBlockAtlasPng(path, bytes);
+}
 
 export interface BedrockLeafSpec {
   bedrockBase: string;
@@ -250,7 +272,7 @@ export function alignJavaConduit(img: DecodedRgbaImage, body: boolean, material 
  * Generates Bedrock Edition terrain_texture.json content
  * based on the blocks encountered during conversion.
  */
-export function generateTerrainTexture(convertedBlocks: Set<string>, conduitBody: boolean): string {
+export function generateTerrainTexture(convertedBlocks: Set<string>, conduitBody: boolean, slots?: BedrockSlots): string {
   const terrainTexture: any = {
     resource_pack_name: "pack.name",
     texture_name: "atlas.terrain",
@@ -289,6 +311,11 @@ export function generateTerrainTexture(convertedBlocks: Set<string>, conduitBody
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
     if (bedrockPath && bedrockPath.startsWith('textures/blocks/')) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, ''); // Bedrock paths skip extension
+      const slot = slots?.get(texturePath);
+      if (slot) {
+        terrainTexture.texture_data[slot.key] = { textures: slot.textures };
+        continue;
+      }
       const shortName = getBedrockAtlasTile(texturePath);
       if (!shortName || isUnsafeObjectKey(shortName)) continue;
 

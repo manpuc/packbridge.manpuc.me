@@ -123,6 +123,28 @@ const typedMappings = mappings as MappingsData;
 let activeMappings: MappingsData = { java_to_bedrock: {}, bedrock_to_java: {} };
 const fallbackMappings: MappingsData = typedMappings; // The global mappings.json as fallback
 
+// Resolve before the nearest table, which can assign armadillo scute to
+// the former turtle ID or miss the flower prefix. Emit the modern Java name
+// here and let the selected target format choose its revision.
+const spritePairs = new Map<string, string>();
+function spritePair(je: string, be: string, alias?: string) {
+  const java = 'assets/minecraft/textures/' + je + '.png', bedrock = 'textures/' + be + '.png';
+  spritePairs.set(java, bedrock);
+  spritePairs.set(bedrock, java);
+  if (alias) spritePairs.set('assets/minecraft/textures/' + alias + '.png', bedrock);
+}
+spritePair('item/turtle_scute', 'items/turtle_shell_piece', 'item/scute');
+spritePair('item/armadillo_scute', 'items/armadillo_scute');
+spritePair('block/cornflower', 'blocks/flower_cornflower');
+spritePair('block/lily_of_the_valley', 'blocks/flower_lily_of_the_valley');
+for (const face of ['top', 'side']) {
+  const java = 'block/creaking_heart' + (face === 'top' ? '_top' : '');
+  const bedrock = 'blocks/creaking_heart_' + face;
+  spritePair(java, bedrock + '_inactive');
+  spritePair(java + '_awake', bedrock + '_active', java + '_active');
+  spritePair(java + '_dormant', bedrock + '_dormant');
+}
+
 // Java's item display_context and the Bedrock spear mesh select separate
 // images. Both editions also index dried ghasts from opposite facing axes.
 const displayTextures = new Map<string, { target: string; format: number }>();
@@ -262,6 +284,8 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
       const baseMapped = getTargetContext(path.slice(0, -7), 'java-to-bedrock');
       return baseMapped ? `${baseMapped}.mcmeta` : null;
     }
+    const role = spritePairs.get(path);
+    if (role && path.startsWith('assets/')) return role;
     // Active version mapping uses full Java path ('assets/minecraft/...')
     if (Object.hasOwn(activeMappings.java_to_bedrock, path)) {
       return activeMappings.java_to_bedrock[path];
@@ -294,6 +318,8 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
     }
   } else if (direction === 'bedrock-to-java') {
     const normalizedLookup = path.toLowerCase().replace(/\.tga$/i, '.png');
+    const role = spritePairs.get(normalizedLookup);
+    if (role && normalizedLookup.startsWith('textures/')) return role;
     // Active version mapping returns full Java path ('assets/minecraft/...')
     if (activeMappings !== fallbackMappings && Object.hasOwn(activeMappings.bedrock_to_java, path)) {
       return activeMappings.bedrock_to_java[path];

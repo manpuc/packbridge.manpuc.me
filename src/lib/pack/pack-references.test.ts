@@ -1,0 +1,854 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { expect, it } from 'vitest';
+import { convertBuffer } from './convert-core';
+import { encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './processors/image';
+import type { ConversionOptions } from './types';
+import { JAVA_VERSIONS } from './versions';
+
+const root = 'assets/minecraft/';
+const tex = root + 'textures/';
+type Files = Record<string, Uint8Array>;
+const json = (o: unknown) => strToU8(JSON.stringify(o));
+const read = (b: Uint8Array) => JSON.parse(strFromU8(b));
+function image(w: number, h: number, id: number) {
+  const pixels = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) pixels.set([id, i % w, Math.floor(i / w), i % 5 ? 255 : 0], i * 4);
+  return encodeRgbaToPngSync(w, h, pixels);
+}
+const first = image(16, 16, 81);
+const second = image(16, 16, 144);
+const frame = json({ animation: { frametime: 3 } });
+
+async function run(from: string, to: string, files: Files, options: Partial<ConversionOptions> = {}, reverse = false) {
+  const a = JAVA_VERSIONS.find(v => v.id === from);
+  const b = JAVA_VERSIONS.find(v => v.id === to);
+  from = from.replace(/^BE:/, '');
+  to = to.replace(/^BE:/, '');
+  const meta: Files = a
+    ? { 'pack.mcmeta': json({ pack: { pack_format: a.packFormat, description: 'Reference' } }) }
+    : { 'manifest.json': json({ format_version: 2, header: { min_engine_version: from.split('.').map(Number) } }) };
+  const entries = Object.entries({ ...meta, ...files });
+  const buf = zipSync(Object.fromEntries(reverse ? entries.reverse() : entries)).slice().buffer;
+  const { buffer, report } = await convertBuffer(buf, 'reference.zip', {
+    direction: a ? b ? 'java-to-java' : 'java-to-bedrock' : b ? 'bedrock-to-java' : 'bedrock-to-bedrock',
+    sourceJavaVersionId: a?.id, javaVersionId: b?.id ?? a?.id,
+    sourceBedrockVersionId: a ? undefined : from, bedrockVersionId: b ? a ? undefined : from : to,
+    enableGuiConversion: false, enableAudioReencode: false, ...options,
+  });
+  expect(report.errorCount).toBe(0);
+  return { out: buffer ? unzipSync(buffer) : {}, report };
+}
+
+it.each([
+  ['1.12.2', '1.13.0', 'blocks/iron_bars', 'block/iron_bars'],
+  ['1.12.2', '1.13.0', 'items/map_filled_markings', 'item/filled_map_markings'],
+  ['1.12.2', '1.13.0', 'items/leather_chestplate_overlay', 'item/leather_chestplate_overlay'],
+  ['1.12.2', '1.13.0', 'items/spectral_arrow', 'item/spectral_arrow'],
+  ['1.12.2', '1.13.0', 'blocks/fern', 'block/fern'],
+  ['1.12.2', '1.13.0', 'blocks/cactus_bottom', 'block/cactus_bottom'],
+  ['1.12.2', '1.13.0', 'blocks/destroy_stage_4', 'block/destroy_stage_4'],
+  ['1.16.2', '1.17.0', 'block/grass_path_top', 'block/dirt_path_top'],
+  ['1.19.4', '1.20.0', 'item/pottery_shard_archer', 'item/archer_pottery_sherd'],
+  ['1.20.3', '1.20.5', 'item/scute', 'item/turtle_scute'],
+  ['1.21.4', '1.21.5', 'block/creaking_heart_top_active', 'block/creaking_heart_top_awake'],
+  ['1.21.7', '1.21.9', 'block/chain', 'block/iron_chain'],
+  ['1.21.7', '1.21.9', 'item/chain', 'item/iron_chain'],
+])('moves the Java color, PBR and animation together at %s ↔ %s for %s', async (a, b, x, y) => {
+  for (const [src, dst, left, right] of [[a, b, x, y], [b, a, y, x]]) {
+    const input = { [tex + left + '.png']: first, [tex + left + '_n.png']: second, [tex + left + '.png.mcmeta']: frame };
+    const { out } = await run(src, dst, input, { enablePbrConversion: true });
+    for (const [path, data] of Object.entries(input)) expect(out[path.replace(left, right)], src + ' ' + path).toEqual(data);
+  }
+});
+
+it('warns when a standard role does not yet exist and never discards a custom texture of the same name', async () => {
+  const local = 'assets/paint/textures/item/wooden_spear.png';
+  const input = {
+    [tex + 'item/chain.png']: first, [tex + 'item/wooden_spear.png']: first, [tex + 'item/wooden_spear_n.png']: second,
+    [tex + 'block/cherry_planks.png']: second, [tex + 'block/stone.png']: first, [local]: second,
+  };
+  const { out, report } = await run('1.21.11', '1.12.2', input, { enablePbrConversion: true });
+  expect(out[local]).toEqual(second);
+  expect(out[tex + 'blocks/stone.png']).toEqual(first);
+  for (const path of ['item/wooden_spear.png', 'item/wooden_spear_n.png', 'block/cherry_planks.png']) {
+    expect(report.details.find(d => d.filename === tex + path)).toMatchObject({ status: 'skipped', warning: true });
+  }
+  const same = await run('1.21.11', '1.21.11', input);
+  for (const [path, data] of Object.entries(input)) expect(same.out[path]).toEqual(data);
+});
+
+it('chooses the declared source generation once, including its companions, in either ZIP order', async () => {
+  for (const reverse of [true, false]) {
+    const old = tex + 'items/map_filled_markings', current = tex + 'item/filled_map_markings';
+    const inputs = { [old + '.png']: first, [current + '.png']: second, [old + '_n.png']: first, [old + '.png.mcmeta']: frame };
+    const { out } = await run('1.21.4', '1.12.2', inputs, {}, reverse);
+    expect(out[old + '.png']).toEqual(second);
+    expect(out[old + '_n.png']).toBeUndefined();
+    expect(out[old + '.png.mcmeta']).toBeUndefined();
+  }
+});
+
+const block = root + 'models/block/', item = root + 'models/item/';
+const states = root + 'blockstates/', items = root + 'items/';
+const definition = (model: string) => ({ model: { type: 'minecraft:model', model } });
+
+it.each([['1.12.2', '1.13.0'], ['1.8.0', '26.4.0']])('links blockstates, weighted variants, faces and layers across %s ↔ %s', async (a, b) => {
+  const display = { gui: { scale: [0.9, 0.9, 0.9] } };
+  for (const upgrade of [true, false]) {
+    const folder = upgrade ? 'blocks/' : 'block/';
+    const model = upgrade ? 'oak_planks' : 'block/oak_planks';
+    const input = {
+      [item + 'diamond_sword.json']: json({
+        parent: upgrade && a === '1.8.0' ? 'builtin/generated' : 'item/handheld', display,
+        textures: { layer0: (upgrade ? 'items/' : 'item/') + 'diamond_sword', layer1: 'custom:block/stone', particle: '#layer0' },
+      }),
+      [block + 'oak_planks.json']: json({
+        parent: 'block/cube_all', textures: { all: 'minecraft:' + folder + (upgrade ? 'planks_oak' : 'oak_planks') },
+        elements: [{ faces: { up: { texture: '#all', tintindex: 0 }, down: { texture: folder + 'stone' } } }],
+      }),
+      [states + 'oak_planks.json']: json({ variants: { [upgrade ? 'normal' : '']: [{ model, y: 90, weight: 3 }] } }),
+      [states + 'custom.json']: json({ multipart: [{ when: { up: true }, apply: { model: 'demo:' + model } }] }),
+      [tex + folder + (upgrade ? 'planks_oak' : 'oak_planks') + '.png']: first,
+      [tex + folder + 'stone.png']: second, [tex + (upgrade ? 'items' : 'item') + '/diamond_sword.png']: first,
+      'assets/custom/textures/block/stone.png': first,
+    };
+    const { out } = await run(upgrade ? a : b, upgrade ? b : a, input);
+    const sword = read(out[item + 'diamond_sword.json']), oak = read(out[block + 'oak_planks.json']);
+    expect(out[tex + sword.textures.layer0 + '.png']).toEqual(first);
+    expect(sword).toMatchObject({ display, textures: { layer1: 'custom:block/stone', particle: '#layer0' } });
+    expect(sword.parent).toBe(!upgrade && a === '1.8.0' ? 'builtin/generated' : 'item/handheld');
+    expect(out[tex + oak.textures.all.split(':')[1] + '.png']).toEqual(first);
+    expect(out[tex + oak.elements[0].faces.down.texture + '.png']).toEqual(second);
+    expect(oak.elements[0].faces.up).toEqual({ texture: '#all', tintindex: 0 });
+    const dest = upgrade ? 'block/oak_planks' : 'oak_planks';
+    expect(read(out[states + 'oak_planks.json']).variants).toEqual({ [upgrade ? '' : 'normal']: [{ model: dest, y: 90, weight: 3 }] });
+    expect(read(out[states + 'custom.json']).multipart[0]).toEqual({ when: { up: true }, apply: { model: 'demo:' + dest } });
+  }
+});
+
+it('distinguishes the grass block, one-high plant and both halves of tall grass', async () => {
+  const input = {
+    [states + 'grass.json']: json({ variants: { 'snowy=true': { model: 'grass_snowed' } } }),
+    [states + 'tall_grass.json']: json({ variants: { normal: { model: 'tall_grass' } } }),
+    [states + 'double_grass.json']: json({ variants: { 'half=lower': { model: 'double_grass_bottom' }, 'half=upper': { model: 'double_grass_top' } } }),
+    [block + 'tall_grass.json']: json({ parent: 'block/tinted_cross', textures: { cross: 'blocks/tallgrass' } }),
+    [tex + 'blocks/tallgrass.png']: first,
+  };
+  for (const [to, name] of [['1.13.0', 'grass'], ['1.20.3', 'short_grass']]) {
+    const { out } = await run('1.12.2', to, input);
+    expect(read(out[states + 'grass_block.json']).variants['snowy=true'].model).toBe('block/grass_block_snow');
+    expect(read(out[states + name + '.json']).variants[''].model).toBe('block/' + name);
+    expect(read(out[block + name + '.json']).textures.cross).toBe('block/' + name);
+    expect(out[tex + 'block/' + name + '.png']).toEqual(first);
+    const both = read(out[states + 'tall_grass.json']).variants;
+    expect(Object.values(both)).toEqual([{ model: 'block/tall_grass_bottom' }, { model: 'block/tall_grass_top' }]);
+    const restored = await run(to, '1.12.2', out);
+    for (const p of Object.keys(input).filter(p => p.endsWith('.json'))) expect(read(restored.out[p])).toEqual(read(input[p]));
+  }
+});
+
+it('follows the selected item model and never replaces a dynamic or tinted definition with its first layer', async () => {
+  const custom = { parent: 'item/handheld', textures: { layer0: 'item/custom_blade' } };
+  const tinted = json({ model: { ...definition('minecraft:block/grass_block').model, tints: [{ type: 'minecraft:grass' }] } });
+  const selected = json({ model: { type: 'minecraft:select', cases: [], fallback: definition('minecraft:item/iron_sword').model } });
+  const old = await run('1.21.4', '1.12.2', {
+    [items + 'diamond_sword.json']: json(definition('minecraft:item/custom_blade')),
+    [item + 'custom_blade.json']: json(custom), [tex + 'item/custom_blade.png']: second,
+    [items + 'grass_block.json']: tinted, [items + 'iron_sword.json']: selected,
+  });
+  expect(read(old.out[item + 'diamond_sword.json'])).toEqual({ parent: 'minecraft:item/custom_blade' });
+  expect(read(old.out[item + 'custom_blade.json']).textures.layer0).toBe('items/custom_blade');
+  expect(old.out[tex + 'items/custom_blade.png']).toEqual(second);
+  for (const id of ['iron_sword', 'grass_block']) {
+    expect(old.out[item + id + '.json']).toBeUndefined();
+    expect(old.report.details.find(d => d.filename === items + id + '.json')?.warning).toBe(true);
+  }
+  expect(old.out[items + 'iron_sword.json']).toEqual(selected);
+  const modern = await run('1.21.2', '1.21.4', {
+    [item + 'stone.json']: json({ parent: 'block/local' }), [block + 'local.json']: json({ textures: { particle: 'block/stone' } }),
+    [item + 'leather_chestplate.json']: json(custom),
+  });
+  expect(read(modern.out[items + 'stone.json'])).toEqual(definition('minecraft:item/stone'));
+  expect(modern.out[items + 'leather_chestplate.json']).toBeUndefined();
+});
+
+it('renames the chain together across an item selector, model hierarchy and textures, without rewriting custom namespaces', async () => {
+  const graph = {
+    [items + 'chain.json']: json(definition('minecraft:item/chain')),
+    [item + 'chain.json']: json({ parent: 'item/generated', textures: { layer0: 'item/chain' } }),
+    [states + 'chain.json']: json({ variants: { 'axis=y': { model: 'minecraft:block/chain' } } }),
+    [tex + 'item/chain.png']: first, [tex + 'block/chain.png']: second,
+    'assets/demo/models/block/chain.json': json({ parent: 'demo:block/chain', textures: { custom: 'demo:item/chain', surface: 'minecraft:block/chain' } }),
+  };
+  const { out } = await run('1.21.7', '1.21.9', graph);
+  expect(read(out[items + 'iron_chain.json'])).toEqual(definition('minecraft:item/iron_chain'));
+  expect(read(out[item + 'iron_chain.json']).textures.layer0).toBe('item/iron_chain');
+  expect(read(out[states + 'iron_chain.json']).variants['axis=y'].model).toBe('minecraft:block/iron_chain');
+  expect(read(out['assets/demo/models/block/chain.json'])).toEqual({ parent: 'demo:block/chain', textures: { custom: 'demo:item/chain', surface: 'minecraft:block/iron_chain' } });
+  const same = await run('1.21.7', '1.21.7', graph);
+  for (const [p, bytes] of Object.entries(graph)) expect(same.out[p]).toEqual(bytes);
+});
+
+it('binds a single sprite alias to its real color before the atlas format and keeps referenced custom colors', async () => {
+  const result = await run('1.21.11', '1.12.2', {
+    [root + 'atlases/blocks.json']: json({ sources: [{ type: 'minecraft:single', resource: 'minecraft:block/cherry_planks', sprite: 'minecraft:block/panel' }] }),
+    [block + 'stone.json']: json({ parent: 'block/cube_all', textures: { all: 'minecraft:block/panel' } }),
+    [tex + 'block/cherry_planks.png']: second,
+  });
+  const ref = read(result.out[block + 'stone.json']).textures.all;
+  expect(ref).toBe('minecraft:blocks/cherry_planks');
+  expect(result.out[tex + ref.split(':')[1] + '.png']).toEqual(second);
+  expect(result.report.details.find(d => d.filename.includes('atlases/'))?.warning).toBe(true);
+});
+
+it('uses the selected layer before planning textures, models and companions, independently of ZIP order', async () => {
+  const stone = tex + 'block/stone.png';
+  const meta = json({
+    pack: { pack_format: 18, supported_formats: [18, 22], description: 'Layers' },
+    overlays: { entries: [
+      { formats: [18, 22], directory: 'shared' }, { formats: { min_inclusive: 18, max_inclusive: 18 }, directory: 'v18' },
+      { formats: 22, directory: 'v22' },
+    ] },
+  });
+  const files = {
+    'pack.mcmeta': meta, [stone]: first, [stone + '.mcmeta']: frame, [tex + 'block/stone_n.png']: first,
+    ['shared/' + stone]: first, ['v18/' + stone]: second, ['v22/' + stone]: first,
+    ['v18/' + block + 'stone.json']: json({ textures: { all: 'block/stone' } }),
+    ['v18/' + tex + 'item/diamond_sword.png']: first,
+  };
+  for (const reverse of [true, false]) {
+    const modern = await run('1.20.2', '1.20.3', files, {}, reverse);
+    expect(read(modern.out['pack.mcmeta']).overlays).toEqual(read(meta).overlays);
+    for (const path of [stone, 'v18/' + stone, 'v22/' + stone]) expect(modern.out[path]).toEqual(files[path]);
+    for (const to of ['1.12.2', '26.4.0', '1.26.70']) {
+      const { out, report } = await run('1.20.2', to, files, {}, reverse);
+      const stem = to === '1.26.70' ? 'textures/blocks/stone' : tex + (to === '1.12.2' ? 'blocks/' : 'block/') + 'stone';
+      expect(out[stem + '.png']).toEqual(second);
+      if (to !== '1.26.70') {
+        expect(out[stem + '.png.mcmeta']).toEqual(frame);
+        expect(out[stem + '_n.png']).toEqual(first);
+      }
+      expect(Object.keys(out).some(p => /^(shared|v18|v22)\//.test(p))).toBe(false);
+      expect(report.details.find(d => d.filename === 'v18/' + stone)).toMatchObject({ status: 'converted', outputPath: stem + '.png' });
+      expect(report.details.find(d => d.filename === stone)).toMatchObject({ status: 'skipped', warning: true });
+      if (to !== '1.26.70') {
+        expect(read(out['pack.mcmeta']).overlays).toBeUndefined();
+        expect(out[tex + read(out[block + 'stone.json']).textures.all + '.png']).toEqual(second);
+        expect(out[tex + (to === '1.12.2' ? 'items' : 'item') + '/diamond_sword.png']).toEqual(first);
+      }
+    }
+    const other = await run('1.20.3', '1.26.70', files, {}, reverse);
+    expect(other.out['textures/blocks/stone.png']).toEqual(first);
+    expect(other.report.details.find(d => d.filename === 'v22/' + stone)?.status).toBe('converted');
+  }
+});
+
+it('honors modern overlay minor bounds and ignores a directory that is not a declared layer', async () => {
+  const stone = tex + 'block/stone.png';
+  const { out } = await run('26.3.0', '1.13.0', {
+    'pack.mcmeta': json({ pack: { min_format: 97, max_format: [97, 1] }, overlays: { entries: [
+      { min_format: [97, 1], max_format: 97, directory: 'minor1' },
+      { min_format: [97, 0], max_format: [97, 0], directory: 'minor0' },
+    ] } }),
+    ['minor1/' + stone]: second, ['minor0/' + stone]: first, ['demo/' + stone]: first,
+  });
+  expect(out[stone]).toEqual(second);
+  expect(out['demo/' + stone]).toEqual(first);
+});
+
+const blocks = 'textures/blocks/', icons = 'textures/items/';
+const terrain = 'textures/terrain_texture.json', catalog = 'textures/item_texture.json';
+const data = (texture_data: Record<string, unknown>) => json({ texture_data });
+
+it.each([
+  ['1.12.0', 5, 'stone'], ['BE:1.18.0', 6, 'stone'], ['BE:1.21.0', 6, 'stone'], ['1.21.50', 6, 'flattened_stone'], ['1.26.70', 7, 'flattened_stone'],
+] as const)('resolves explicit Bedrock slots from %s in both orders with distinct animation and normal data', async (src, count, tile) => {
+  const names = (stem: string) => Array.from({ length: count }, (_, i) => icons + stem + i);
+  const stratum = blocks + 'panel';
+  const input = {
+    [terrain]: data({ [tile]: { textures: stratum } }),
+    [stratum + '.png']: image(16, 32, 84), [stratum + '_normal.png']: image(16, 32, 143),
+    [blocks + 'stone.png']: first, [blocks + 'stone_normal.png']: image(16, 32, 229),
+    'textures/flipbook_textures.json': json([
+      { atlas_tile: tile, flipbook_texture: blocks + 'stone', ticks_per_frame: 8 },
+      { atlas_tile: tile, flipbook_texture: stratum, ticks_per_frame: 3 },
+    ]),
+    [icons + 'blade4.png']: first, [icons + 'head2.png']: second,
+    [catalog]: data({ sword: { textures: names('blade') }, helmet: { textures: names('head') } }),
+  };
+  for (const reverse of [true, false]) for (const pbr of [false, true]) {
+    const { out, report } = await run(src, '1.12.2', input, { enablePbrConversion: pbr }, reverse);
+    expect(out[tex + 'blocks/stone.png']).toEqual(input[stratum + '.png']);
+    expect(out[tex + 'blocks/panel.png']).toBeUndefined();
+    expect(out[tex + 'items/diamond_sword.png']).toEqual(first);
+    expect(out[tex + 'items/iron_helmet.png']).toEqual(second);
+    expect(read(out[tex + 'blocks/stone.png.mcmeta']).animation.frametime).toBe(3);
+    expect(!!out[tex + 'blocks/stone_n.png']).toBe(pbr);
+    expect(out[tex + 'blocks/panel_n.png']).toBeUndefined();
+    expect(report.details.find(d => d.filename === blocks + 'stone.png')).toMatchObject({ status: 'skipped', warning: true });
+    expect(report.details.filter(d => d.status === 'converted' && d.outputPath === tex + 'blocks/stone_n.png')).toHaveLength(pbr ? 1 : 0);
+  }
+});
+
+it('respects blocks.json, texture_set references and PNG/TGA priority for a selected nonstandard tile', async () => {
+  const alias = blocks + 'carved';
+  const tga = encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4).fill(180));
+  for (const reverse of [false, true]) {
+    const { out } = await run('1.26.70', '26.4.0', {
+      'blocks.json': json({ stone: { textures: 'panel' } }),
+      [terrain]: data({ panel: { textures: { path: alias } }, flattened_stone: { textures: blocks + 'stone' } }),
+      [alias + '.png']: first, [alias + '.tga']: tga, [blocks + 'stone.png']: second,
+      [alias + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'carved', normal: 'lining' } }),
+      [blocks + 'lining.png']: second,
+    }, { enablePbrConversion: true }, reverse);
+    expect(out[tex + 'block/stone.png']).toEqual(first);
+    expect(out[tex + 'block/stone_n.png']).toBeDefined();
+    expect(out[tex + 'block/carved_n.png']).toBeUndefined();
+  }
+});
+
+it('keeps array roles, correct animation indices and unrelated materials when emitting Bedrock atlases', async () => {
+  for (const [version, stoneKey, count] of [['1.12.0', 'stone', 5], ['1.26.70', 'flattened_stone', 7]] as const) {
+    const { out } = await run('26.4.0', version, {
+      [tex + 'block/stone.png']: first, [tex + 'block/granite.png']: image(16, 32, 51),
+      [tex + 'block/granite.png.mcmeta']: frame,
+      [tex + 'block/rose_bush_top.png']: first, [tex + 'block/rose_bush_bottom.png']: second,
+      [tex + 'item/diamond_sword.png']: first, [tex + 'item/iron_helmet.png']: first,
+    });
+    const t = read(out[terrain]).texture_data, i = read(out[catalog]).texture_data;
+    const animation = read(out['textures/flipbook_textures.json'])[0];
+    expect(i.sword.textures).toHaveLength(count);
+    expect(out[i.sword.textures[4] + '.png']).toEqual(first);
+    expect(i.helmet).toBeUndefined(); // Let vanilla address all armor slots.
+    expect(out[i.iron_helmet.textures + '.png']).toEqual(first);
+    const flat = version !== '1.12.0';
+    expect(t[stoneKey].textures).toHaveLength(flat ? (blocks + 'stone').length : 7);
+    expect(animation.atlas_tile).toBe(flat ? 'granite' : 'stone');
+    expect(animation.atlas_index).toBe(flat ? undefined : 1);
+    const slot = t[animation.atlas_tile].textures;
+    expect(flat ? slot : slot[animation.atlas_index]).toBe(animation.flipbook_texture);
+    for (const side of ['top', 'bottom']) {
+      const ref = t[(flat ? 'rose_bush_' : 'double_plant_') + side].textures;
+      expect(out[(flat ? ref : ref[4]) + '.png']).toEqual(side === 'top' ? first : second);
+    }
+  }
+});
+
+it('migrates Bedrock slots between releases, keeping the custom file and the untouched array entries', async () => {
+  const path = blocks + 'my_rock';
+  const files = { [terrain]: data({ flattened_stone: { textures: path }, demo: { textures: blocks + 'extra' } }),
+    [path + '.png']: first, [blocks + 'extra.png']: second };
+  const older = await run('1.26.70', 'BE:1.18.0', files);
+  const rocks = read(older.out[terrain]).texture_data;
+  expect(rocks.stone.textures[0]).toBe(path);
+  expect(rocks.stone.textures[1]).toBe(blocks + 'stone_granite');
+  expect(rocks.demo.textures).toBe(blocks + 'extra');
+  expect(older.out[path + '.png']).toEqual(first);
+  const newer = await run('BE:1.18.0', '1.26.70', {
+    [terrain]: data({ stone: rocks.stone }), [path + '.png']: first,
+  });
+  expect(read(newer.out[terrain]).texture_data.flattened_stone.textures).toBe(path);
+  const same = await run('1.26.70', '1.26.70', files);
+  for (const [p, bytes] of Object.entries(files)) expect(same.out[p]).toEqual(bytes);
+});
+
+it('does not claim standard roles absent in the target edition, including companions and same-edition Bedrock', async () => {
+  for (const from of ['1.26.70', '26.4.0']) for (const to of ['1.12.0', '1.12.2']) {
+    const java = from === '26.4.0';
+    const unavailable = [(java ? tex + 'block/' : blocks) + 'cherry_planks.png',
+      (java ? tex + 'item/' : icons) + 'copper_sword.png', java ? tex + 'item/wooden_spear.png' : icons + 'spear/wood_spear.png'];
+    const input = { [(java ? tex + 'block/' : blocks) + 'stone.png']: first, ...Object.fromEntries(unavailable.map(p => [p, second])) };
+    const { report } = await run(from, to, input);
+    for (const path of unavailable) expect(report.details.find(d => d.filename === path), from + ' / ' + to + ' / ' + path)
+      .toMatchObject({ status: 'skipped', warning: true });
+  }
+});
+
+it.each(['1.12.2', '1.21.4', '26.4.0'])('follows a static Java model chain from %s, independently of geometry export', async from => {
+  const old = from === '1.12.2';
+  const blade = 'assets/demo/textures/item/blade';
+  const rock = tex + (old ? 'blocks/' : 'block/') + 'panel';
+  const custom = {
+    [item + 'diamond_sword.json']: json({ parent: 'item/unused' }),
+    [item + 'blade.json']: json({ parent: 'demo:item/base', textures: { paint: 'demo:item/blade' } }),
+    'assets/demo/models/item/base.json': json({ parent: 'minecraft:item/handheld', textures: { layer0: '#paint' } }),
+    [states + 'stone.json']: json({ variants: { [old ? 'normal' : '']: { model: old ? 'painted' : 'minecraft:block/painted' } } }),
+    [block + 'painted.json']: json({ parent: 'block/cube_all', textures: { all: old ? 'blocks/panel' : 'block/panel' } }),
+    [rock + '.png']: image(16, 32, 86), [rock + '.png.mcmeta']: frame,
+    [blade + '.png']: first, [blade + '_n.png']: second,
+    [tex + (old ? 'items/' : 'item/') + 'diamond_sword.png']: second,
+  };
+  if (old) custom[item + 'diamond_sword.json'] = json({ parent: 'item/blade' });
+  else custom[items + 'diamond_sword.json'] = json(definition('minecraft:item/blade'));
+  for (const reverse of [true, false]) for (const on of [true, false]) {
+    const { out, report } = await run(from, '1.26.70', custom, { enableModelConversion: on, enablePbrConversion: true }, reverse);
+    const sword = read(out[catalog]).texture_data.sword.textures[4];
+    expect(out[sword + '.png']).toEqual(first);
+    expect(out[sword + '.texture_set.json']).toBeDefined();
+    expect(out[blocks + 'stone.png']).toEqual(custom[rock + '.png']);
+    expect(read(out['textures/flipbook_textures.json'])[0]).toMatchObject({ atlas_tile: 'flattened_stone', ticks_per_frame: 3 });
+    expect(report.details.find(d => d.filename === blade + '.png')?.outputPath).toBe(sword + '.png');
+  }
+});
+
+it('does not guess a Bedrock item for multi-layered, missing, shared or cyclic custom model bindings', async () => {
+  for (const mode of ['layers', 'missing', 'cycle', 'shared']) {
+    const source: Files = { [tex + 'item/art.png']: first, [tex + 'block/stone.png']: second };
+    const model = { parent: 'item/handheld', textures: { layer0: mode === 'missing' ? 'item/missing' : 'item/art' } };
+    source[item + 'diamond_sword.json'] = json(mode === 'layers' ? { ...model, textures: { ...model.textures, layer1: 'item/other' } }
+      : mode === 'cycle' ? { parent: 'item/diamond_sword' } : model);
+    if (mode === 'shared') source[item + 'iron_sword.json'] = json(model);
+    const { out, report } = await run('1.21.2', '1.26.70', source);
+    expect(out[icons + 'diamond_sword.png']).toBeUndefined();
+    expect(out[icons + 'art.png']).toEqual(first);
+    expect(report.details.find(d => d.filename === item + 'diamond_sword.json')?.warning).toBe(true);
+  }
+});
+
+it('preserves non-mipmapped custom rectangles and their material resolution without guessing square frames', async () => {
+  for (const [w, h] of [[17, 19], [19, 38], [60, 31]]) {
+    const original = image(w, h, 24);
+    const { out, report } = await run('1.26.70', '26.4.0', {
+      [blocks + 'custom.png']: original, [blocks + 'custom_mer.png']: image(w, h, 151),
+    }, { enablePbrConversion: true });
+    expect(out[tex + 'block/custom.png']).toEqual(original);
+    expect(getPngDimensions(out[tex + 'block/custom_s.png'])).toEqual({ width: w, height: h });
+    expect(report.details.find(d => d.filename === blocks + 'custom.png')?.warning).toBe(true);
+  }
+});
+
+it('splits and merges unambiguous sprite sources at Java 1.21.11 and warns on mixed item models', async () => {
+  const ba = root + 'atlases/blocks.json', ia = root + 'atlases/items.json';
+  const tile = { type: 'single', resource: 'minecraft:block/surface' };
+  const icon = { type: 'minecraft:single', resource: 'demo:item/edge', sprite: 'minecraft:item/edge' };
+  const dir = { type: 'directory', source: 'extras', prefix: 'item/custom/' };
+  const input = {
+    [ba]: json({ sources: [tile, icon, dir] }),
+    [item + 'diamond_sword.json']: json({ textures: { layer0: 'item/edge', layer1: 'block/surface' } }),
+    [tex + 'block/surface.png']: first, 'assets/demo/textures/item/edge.png': second,
+  };
+  const split = await run('1.21.9', '1.21.11', input);
+  expect(read(split.out[ia]).sources).toEqual([icon, dir]);
+  expect(read(split.out[ba]).sources).toEqual([tile]);
+  expect(split.report.details.find(d => d.filename === item + 'diamond_sword.json')?.warning).toBe(true);
+  const merge = await run('1.21.11', '1.21.9', split.out);
+  expect(read(merge.out[ba]).sources).toEqual([tile, icon, dir]);
+  const preAtlas = await run('1.19.3', '1.19.0', {
+    [ba]: json({ sources: [dir] }), [item + 'paper.json']: json({ textures: { layer0: 'item/custom/paper' } }),
+    [tex + 'extras/paper.png']: first,
+  });
+  expect(read(preAtlas.out[item + 'paper.json']).textures.layer0).toBe('extras/paper');
+});
+
+it('keeps independent lower overlay files when a higher layer only replaces the color', async () => {
+  const path = tex + 'block/granite.png';
+  const { out, report } = await run('1.20.2', '1.12.2', {
+    'pack.mcmeta': json({ pack: { pack_format: 18 }, overlays: { entries: [{ directory: 'active', formats: 18 }] } }),
+    [path]: image(16, 32, 4), [path + '.mcmeta']: frame,
+    ['active/' + path]: image(16, 32, 66),
+  });
+  expect(out[tex + 'blocks/stone_granite.png.mcmeta']).toEqual(frame);
+  expect(report.details.find(d => d.filename === path + '.mcmeta')?.status).toBe('converted');
+});
+
+it('extends or truncates only standard indexed sets and updates the animated terrain tile across Bedrock versions', async () => {
+  const sword = ['wood', 'stone', 'iron', 'gold', 'diamond'].map(x => icons + x + '_sword');
+  sword[4] = icons + 'ruby';
+  const source = {
+    [catalog]: data({ sword: { textures: sword } }), [icons + 'ruby.png']: second,
+    [terrain]: data({ stone: { textures: [blocks + 'spark'] } }), [blocks + 'spark.png']: image(16, 32, 55),
+    'textures/flipbook_textures.json': json([{ atlas_tile: 'stone', atlas_index: 0, flipbook_texture: blocks + 'spark', ticks_per_frame: 6 }]),
+  };
+  const next = await run('1.12.0', '1.26.70', source);
+  expect(read(next.out[catalog]).texture_data.sword.textures).toEqual([...sword, icons + 'netherite_sword', icons + 'copper_sword']);
+  expect(read(next.out[terrain]).texture_data.flattened_stone.textures).toBe(blocks + 'spark');
+  const book = read(next.out['textures/flipbook_textures.json']);
+  expect(book).toEqual([{ atlas_tile: 'flattened_stone', flipbook_texture: blocks + 'spark', ticks_per_frame: 6 }]);
+  const old = await run('1.26.70', '1.12.0', next.out);
+  expect(read(old.out[catalog]).texture_data.sword.textures).toEqual(sword);
+  expect(read(old.out['textures/flipbook_textures.json'])).toEqual(read(source['textures/flipbook_textures.json']));
+});
+
+it('binds canonical and renamed stone slots without changing the source array during iteration', async () => {
+  const frames = 'textures/flipbook_textures.json';
+  const from = '1.12.0', to = '1.26.70';
+  const x = blocks + 'stone_granite', y = blocks + 'daub';
+  const aliases = [blocks + 'stone', x, y];
+  const input = {
+    'blocks.json': json({ stone: { textures: 'stone', sound: 'stone' } }),
+    [terrain]: data({ stone: { textures: aliases } }),
+    [x + '.png']: image(16, 32, 24), [y + '.png']: image(16, 32, 31),
+    [frames]: json([x, y].map((path, i) => ({
+      atlas_tile: 'stone', atlas_index: i + 1, flipbook_texture: path, ticks_per_frame: i + 4,
+    }))),
+  };
+  for (const reverse of [true, false]) {
+    const { out } = await run(from, to, input, {}, reverse);
+    expect(read(out['blocks.json']).stone).toEqual({ textures: 'flattened_stone', sound: 'stone' });
+    const table = read(out[terrain]).texture_data;
+    expect(table.stone.textures).toEqual(aliases);
+    for (const [i, key] of ['granite', 'polished_granite'].entries()) {
+      const entry = read(out[frames])[i];
+      expect(entry).toEqual({ atlas_tile: key, flipbook_texture: aliases[i + 1], ticks_per_frame: i + 4 });
+      expect(table[key].textures).toBe(entry.flipbook_texture);
+      expect(out[entry.flipbook_texture + '.png']).toEqual(input[aliases[i + 1] + '.png']);
+    }
+    const back = await run(to, from, out, {}, reverse);
+    expect(read(back.out[frames])).toEqual(read(input[frames]));
+    const strip = await run(from, to, { [frames]: json([read(input[frames])[0]]), [x + '.png']: first });
+    expect(read(strip.out[frames])[0].atlas_tile).toBe('granite');
+  }
+});
+
+it('does not redirect a source animation over an explicit conflicting target tile', async () => {
+  const frames = 'textures/flipbook_textures.json';
+  const old = blocks + 'old', fresh = blocks + 'new';
+  const input = {
+    [terrain]: data({ stone: { textures: [old] }, flattened_stone: { textures: fresh } }),
+    [old + '.png']: image(16, 32, 119), [fresh + '.png']: image(16, 32, 214),
+    [frames]: json([{ atlas_tile: 'stone', flipbook_texture: old, ticks_per_frame: 3 }]),
+  };
+  const { out, report } = await run('1.12.0', '1.26.70', input);
+  expect(read(out[terrain]).texture_data.flattened_stone.textures).toBe(fresh);
+  expect(read(out[frames])[0].atlas_tile).toBe('stone');
+  expect(report.details.find(d => d.filename === terrain)?.warning).toBe(true);
+});
+
+it('keeps a supplied pre-1.13 grass template separate from the one-high grass plant', async () => {
+  const grassTemplate = { parent: 'block/block', elements: [{ faces: { up: { texture: '#top', tintindex: 0 } } }] };
+  const input = {
+    [block + 'grass.json']: json(grassTemplate),
+    [block + 'grass_normal.json']: json({ parent: 'minecraft:block/grass', textures: { top: 'blocks/grass_top' } }),
+    [block + 'tall_grass.json']: json({ parent: 'block/tinted_cross', textures: { cross: 'blocks/tallgrass' } }),
+    [states + 'grass.json']: json({ variants: { 'snowy=false': { model: 'grass_normal' } } }),
+    [tex + 'blocks/grass_top.png']: first, [tex + 'blocks/tallgrass.png']: second,
+  };
+  for (const to of ['1.13.0', '1.20.3']) for (const reverse of [false, true]) {
+    const { out } = await run('1.12.2', to, input, {}, reverse);
+    const parent = read(out[block + 'grass_block.json']).parent;
+    expect(parent).not.toBe('minecraft:block/grass');
+    expect(read(out[root + 'models/' + parent.split(':')[1] + '.json'])).toEqual(grassTemplate);
+    const plant = to === '1.13.0' ? 'grass' : 'short_grass';
+    expect(read(out[block + plant + '.json']).textures.cross).toBe('block/' + plant);
+    expect(out[tex + 'block/' + plant + '.png']).toEqual(second);
+    expect(out[tex + 'block/grass_block_top.png']).toEqual(first);
+  }
+});
+
+it('moves item IDs independently from sprite names across the shared Java format 4', async () => {
+  const roles = [
+    ['dye_red', 'dye_powder_red', 'rose_red', 'red_dye'],
+    ['dye_green', 'dye_powder_green', 'cactus_green', 'green_dye'],
+    ['dye_yellow', 'dye_powder_yellow', 'dandelion_yellow', 'yellow_dye'],
+    ['sign', 'sign', 'sign', 'oak_sign'],
+  ];
+  const versions = ['1.12.2', '1.13.0', '1.14.0'];
+  for (const [a, from] of versions.entries()) for (const [b, to] of versions.entries()) {
+    const path = (which: number, r: string[]) => (which ? 'item/' : 'items/') + r[which + 1];
+    const files: Files = {};
+    for (const row of roles) {
+      files[item + row[a ? a + 1 : 0] + '.json'] = json({ parent: 'item/generated', textures: { layer0: path(a, row) } });
+      files[tex + path(a, row) + '.png'] = first;
+    }
+    const { out } = await run(from, to, files);
+    for (const row of roles) {
+      const key = item + row[b ? b + 1 : 0] + '.json';
+      expect(out[key], from + ' -> ' + to + ' ' + key).toBeDefined();
+      expect(read(out[key]).textures.layer0).toBe(path(b, row));
+      expect(out[tex + path(b, row) + '.png']).toEqual(first);
+    }
+  }
+});
+
+it('binds the old smooth slab by its role instead of using the new plain stone slab', async () => {
+  const input = {
+    [states + 'stone_slab.json']: json({ variants: { 'half=bottom': { model: 'half_slab_stone' }, 'half=top': { model: 'upper_slab_stone' } } }),
+    [block + 'half_slab_stone.json']: json({ parent: 'block/half_slab', textures: { side: 'blocks/stone_slab_side' } }),
+    [block + 'upper_slab_stone.json']: json({ parent: 'block/upper_slab', textures: { side: 'blocks/stone_slab_side' } }),
+    [item + 'stone_slab.json']: json({ parent: 'block/half_slab_stone' }),
+    [tex + 'blocks/stone_slab_side.png']: first,
+  };
+  const v13 = await run('1.12.2', '1.13.0', input);
+  const v14 = await run('1.13.0', '1.14.0', v13.out);
+  const v13again = await run('1.14.0', '1.13.0', {
+    ...v14.out, [block + 'stone_slab.json']: json({ parent: 'block/slab', textures: { side: 'block/stone' } }),
+  });
+  for (const [name, out] of [['stone_slab', v13.out], ['smooth_stone_slab', v14.out], ['stone_slab', v13again.out]] as const) {
+    const variants = read(out[states + name + '.json']).variants;
+    expect(variants).toEqual({
+      'type=bottom': { model: 'block/' + name }, 'type=top': { model: 'block/' + name + '_top' },
+      'type=double': { model: 'block/' + name + '_double' },
+    });
+    expect(read(out[item + name + '.json']).parent).toBe('block/' + name);
+    const model = read(out[block + name + '.json']);
+    expect(model.parent).toBe('block/slab');
+    expect(out[tex + model.textures.side + '.png']).toEqual(first);
+  }
+  const back = await run('1.14.0', '1.12.2', v14.out);
+  for (const p of Object.keys(input).filter(p => p.endsWith('.json'))) expect(read(back.out[p])).toEqual(read(input[p]));
+  expect(read(back.out[states + 'stone_double_slab.json']).variants.normal.model).toBe('double_stone');
+});
+
+it('does not count a new vanilla selector, its own model or its companions as support for an older Java target', async () => {
+  const files: Files = {
+    [items + 'wooden_spear.json']: json(definition('minecraft:item/wooden_spear')),
+    [item + 'wooden_spear.json']: json({ parent: 'item/generated', textures: { layer0: 'item/wooden_spear' } }),
+    [item + 'wooden_spear_in_hand.json']: json({ textures: { layer0: 'item/wooden_spear_in_hand' } }),
+    [tex + 'item/wooden_spear.png']: first, [tex + 'item/wooden_spear_in_hand.png']: second,
+    [tex + 'item/wooden_spear_n.png']: second, [tex + 'item/wooden_spear.png.mcmeta']: frame,
+    [block + 'cherry_planks.json']: json({ parent: 'block/cube_all', textures: { all: 'block/cherry_planks' } }),
+    [tex + 'block/cherry_planks.png']: first,
+    [states + 'dried_ghast.json']: json({ variants: { 'hydration=0': { model: 'block/dried_ghast_hydration_0' } } }),
+    [block + 'dried_ghast_hydration_0.json']: json({ textures: { north: 'block/dried_ghast_hydration_0_north' } }),
+    [tex + 'block/dried_ghast_hydration_0_north.png']: second,
+  };
+  for (const reverse of [true, false]) {
+    const { out, report } = await run('26.4.0', '1.12.2', files, {}, reverse);
+    expect(report.convertedCount).toBe(0);
+    expect(report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+    for (const name of Object.keys(files)) {
+      expect(out[name]).toBeUndefined();
+      expect(report.details.find(v => v.filename === name)).toMatchObject({ status: 'skipped', warning: true });
+    }
+    const override = await run('26.4.0', '1.12.2', {
+      ...files, [item + 'diamond_sword.json']: json({ parent: 'minecraft:item/wooden_spear' }),
+      [block + 'stone.json']: json({ textures: { all: 'block/cherry_planks' } }),
+    }, {}, reverse);
+    expect(read(override.out[item + 'wooden_spear.json']).textures.layer0).toBe('items/wooden_spear');
+    expect(override.out[tex + 'items/wooden_spear.png']).toEqual(first);
+    expect(override.out[tex + 'blocks/cherry_planks.png']).toEqual(first);
+    const current = await run('26.4.0', '1.21.11', files);
+    for (const name of Object.keys(files)) expect(current.out[name], name).toEqual(files[name]);
+  }
+});
+
+it('flags fallback names absent in sampled target textures, retaining the bytes for custom references', async () => {
+  for (const [from, to, src, dest] of [
+    ['26.4.0', '1.12.0', tex + 'block/bamboo_fence_gate_particle.png', blocks + 'bamboo_fence_gate_particle.png'],
+    ['1.26.70', '1.12.2', blocks + 'beehive_top.png', tex + 'blocks/beehive_top.png'],
+  ]) {
+    const { out, report } = await run(from, to, { [src]: first });
+    expect(out[dest]).toEqual(first);
+    expect(report.details.find(d => d.filename === src)).toMatchObject({ status: 'converted', warning: true });
+  }
+});
+
+it('filters unavailable Bedrock atlas roles with their flipbooks and texture sets, but keeps a shared dependency', async () => {
+  const blade = icons + 'copper_sword', cherry = blocks + 'cherry_planks', frames = 'textures/flipbook_textures.json';
+  const spear = icons + 'spear/wood_spear';
+  const maps = (name: string) => ({
+    [name + '.png']: first, [name + '_normal.png']: second,
+    [name + '.texture_set.json']: json({ 'minecraft:texture_set': { color: name.split('/').pop(), normal: name.split('/').pop() + '_normal' } }),
+  });
+  const input: Files = {
+    ...maps(blade), ...maps(cherry), ...maps(spear),
+    [terrain]: data({ cherry_planks: { textures: cherry } }),
+    [catalog]: data({ wood_spear: { textures: spear } }),
+    [frames]: json([{ atlas_tile: 'cherry_planks', flipbook_texture: cherry, ticks_per_frame: 4 }]),
+  };
+  for (const reverse of [true, false]) {
+    const old = await run('1.26.70', '1.12.0', input, {}, reverse);
+    expect(old.report.convertedCount).toBe(0);
+    expect(old.report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+    const shared = await run('1.26.70', '1.12.0', {
+      ...input, [terrain]: data({ cherry_planks: { textures: cherry }, flattened_stone: { textures: cherry } }),
+    }, {}, reverse);
+    for (const [name, bytes] of Object.entries(maps(cherry))) expect(shared.out[name]).toEqual(bytes);
+    expect(read(shared.out[terrain]).texture_data.stone.textures[0]).toBe(cherry);
+    expect(read(shared.out[terrain]).texture_data.cherry_planks).toBeUndefined();
+    expect(shared.out[frames]).toBeUndefined();
+    expect(shared.report.details.find(d => d.filename === terrain)?.warning).toBe(true);
+    const unknown = await run('1.26.70', 'BE:1.17.0', input, {}, reverse);
+    for (const name of [catalog, terrain]) {
+      expect(unknown.out[name]).toEqual(input[name]);
+      expect(unknown.report.details.find(d => d.filename === name)?.warning).toBe(true);
+    }
+  }
+});
+
+it('keeps turtle and armadillo scutes distinct even when a nearest mapping aliases both to scute', async () => {
+  const turtle = icons + 'turtle_shell_piece', other = icons + 'armadillo_scute';
+  for (const [v, role] of [['1.13.0', 'scute'], ['1.20.3', 'scute'], ['1.20.5', 'turtle_scute'], ['26.4.0', 'turtle_scute']]) {
+    const path = tex + 'item/' + role;
+    for (const reverse of [true, false]) {
+      const { out, report } = await run('1.26.70', v, {
+        [turtle + '.png']: first, [other + '.png']: second, [turtle + '_normal.png']: second,
+      }, { enablePbrConversion: true }, reverse);
+      expect(out[path + '.png']).toEqual(first);
+      expect(out[path + '_n.png']).toBeDefined();
+      if (role === 'scute') expect(report.details.find(r => r.filename === other + '.png')).toMatchObject({ status: 'skipped', warning: true });
+      else expect(out[tex + 'item/armadillo_scute.png']).toEqual(second);
+      for (const to of ['1.12.0', '1.26.70']) {
+        const be = await run(v, to, { [path + '.png']: first, [path + '_n.png']: second }, { enablePbrConversion: true }, reverse);
+        expect(be.out[turtle + '.png']).toEqual(first);
+        expect(be.out[turtle + '.texture_set.json']).toBeDefined();
+        expect(read(be.out[catalog]).texture_data.turtle_shell_piece.textures).toBe(turtle);
+        expect(be.out[other + '.png']).toBeUndefined();
+      }
+    }
+  }
+});
+
+it('keeps the creaking heart face, animation and actual active index together across both Bedrock layouts', async () => {
+  const book = 'textures/flipbook_textures.json';
+  const source = tex + 'block/creaking_heart', target = blocks + 'creaking_heart';
+  for (const v of ['1.21.4', '1.21.5']) for (const [to, index] of [['1.21.50', 1], ['1.26.70', 2]] as const) {
+    const active = v === '1.21.4' ? '_active' : '_awake';
+    const path = source + active + '.png', color = image(16, 32, 44);
+    const input = {
+      [path]: color, [path + '.mcmeta']: frame, [source + '_top' + active + '.png']: second,
+      [source + '.png']: first, [source + '_top.png']: first,
+    };
+    const { out } = await run(v, to, input);
+    const terrainData = read(out[terrain]).texture_data;
+    for (const side of ['side', 'top']) {
+      const slot = terrainData['creaking_heart_' + side].textures;
+      expect(slot[index]).toBe(target + '_' + side + '_active');
+      expect(out[slot[index] + '.png']).toEqual(side === 'side' ? color : second);
+    }
+    expect(read(out[book])[0]).toMatchObject({ atlas_tile: 'creaking_heart_side', atlas_index: index, ticks_per_frame: 3 });
+    const opposite = index === 1 ? '1.26.70' : '1.21.50';
+    const other = await run(to, opposite, out);
+    const converted = read(other.out[book])[0];
+    expect(converted.atlas_index).toBe(3 - index);
+    expect(read(other.out[terrain]).texture_data[converted.atlas_tile].textures[3 - index]).toBe(converted.flipbook_texture);
+    const restored = await run(opposite, v, other.out);
+    for (const path of Object.keys(input).filter(p => p.endsWith('.png'))) expect(restored.out[path]).toEqual(input[path]);
+    expect(read(restored.out[path + '.mcmeta']).animation.frametime).toBe(3);
+  }
+});
+
+it('moves creaking heart variant keys and horizontal models, without equating dormant with awake', async () => {
+  const state = states + 'creaking_heart.json', old = 'creaking_heart_active_horizontal', next = 'creaking_heart_awake_horizontal';
+  const active = { model: 'minecraft:block/' + old, x: 90, y: 90 };
+  for (const from of ['1.21.2', '1.21.4']) {
+    const key = from === '1.21.2' ? 'axis=x,creaking=active' : 'active=true,axis=x';
+    const input = {
+      [state]: json({ variants: { [key]: active } }), [tex + 'block/creaking_heart_active.png']: first,
+      [block + old + '.json']: json({ parent: 'block/cube_column_horizontal', textures: { side: 'block/creaking_heart_active' } }),
+    };
+    const { out } = await run(from, '1.21.5', input);
+    expect(read(out[state]).variants['axis=x,creaking_heart_state=awake']).toEqual({ ...active, model: 'minecraft:block/' + next });
+    expect(read(out[block + next + '.json']).textures.side).toBe('block/creaking_heart_awake');
+    const back = await run('1.21.5', from, out);
+    expect(read(back.out[state]).variants[key]).toEqual(active);
+  }
+  const limited = await run('1.21.5', '1.21.4', {
+    [state]: json({ variants: {
+      'axis=y,creaking_heart_state=awake': { model: 'block/creaking_heart_awake' },
+      'axis=y,creaking_heart_state=dormant': { model: 'block/creaking_heart_dormant' },
+    } }),
+  });
+  expect(read(limited.out[state]).variants).toEqual({ 'active=true,axis=y': { model: 'block/creaking_heart_active' } });
+  expect(limited.report.details.find(d => d.filename === state)?.warning).toBe(true);
+});
+
+it('does not shadow legacy chain geometry with a missing template or change a supplied parent', async () => {
+  const template = block + 'template_chain.json', path = block + 'iron_chain.json';
+  const files = {
+    [path]: json({ parent: 'minecraft:block/template_chain', textures: { texture: 'minecraft:block/iron_chain' } }),
+    [states + 'iron_chain.json']: json({ variants: { 'axis=y': { model: 'minecraft:block/iron_chain' } } }),
+    [tex + 'block/iron_chain.png']: first,
+  };
+  for (const reverse of [false, true]) {
+    const { out, report } = await run('1.21.9', '1.21.7', files, {}, reverse);
+    expect(out[tex + 'block/chain.png']).toEqual(first);
+    expect(out[block + 'chain.json']).toBeUndefined();
+    expect(read(out[states + 'chain.json']).variants['axis=y'].model).toBe('minecraft:block/chain');
+    expect(report.details.find(d => d.filename === path)).toMatchObject({ status: 'skipped', warning: true });
+    const parent = json({ parent: 'block/cube_all', textures: { all: '#texture' } });
+    const custom = await run('1.21.9', '1.21.7', { ...files, [template]: parent }, {}, reverse);
+    expect(custom.out[template]).toEqual(parent);
+    expect(read(custom.out[block + 'chain.json'])).toEqual({ parent: 'minecraft:block/template_chain', textures: { texture: 'minecraft:block/chain' } });
+  }
+});
+
+it('checks the lifetime of renamed IDs too, with explicit and detected input versions', async () => {
+  const files = {
+    [items + 'turtle_scute.json']: json(definition('minecraft:item/turtle_scute')),
+    [item + 'turtle_scute.json']: json({ parent: 'item/generated', textures: { layer0: 'item/turtle_scute' } }),
+    [tex + 'item/turtle_scute.png']: first,
+    [states + 'iron_chain.json']: json({ variants: { 'axis=y': { model: 'block/iron_chain' } } }),
+    [block + 'iron_chain.json']: json({ textures: { texture: 'block/iron_chain' } }),
+    [tex + 'block/iron_chain.png']: second,
+  };
+  for (const opts of [{}, { sourceJavaVersionId: undefined }]) {
+    const { report } = await run('1.21.11', '1.12.2', files, opts);
+    expect(report.convertedCount).toBe(0);
+    for (const path of Object.keys(files)) expect(report.details.find(d => d.filename === path))
+      .toMatchObject({ status: 'skipped', warning: true });
+    const introduced = await run('1.21.11', '1.16.0', files, opts);
+    expect(introduced.out[tex + 'block/chain.png']).toEqual(second);
+    expect(introduced.out[tex + 'item/scute.png']).toEqual(first);
+  }
+});
+
+it('keeps only valid heart animation slots when the target has no dormant state', async () => {
+  const base = blocks + 'creaking_heart_side_', tile = 'creaking_heart_side', fb = 'textures/flipbook_textures.json';
+  const paths = ['inactive', 'dormant', 'active'].map(s => base + s);
+  const input = { [paths[1] + '.png']: first, [paths[2] + '.png']: second,
+    [fb]: json([1, 2].map(i => ({ atlas_tile: tile, atlas_index: i, flipbook_texture: paths[i], ticks_per_frame: i }))) };
+  const variants: Files[] = [{}, { [terrain]: data({ [tile]: { textures: paths } }) }];
+  for (const extra of variants) {
+    const { out, report } = await run('1.26.70', '1.21.50', { ...input, ...extra });
+    expect(read(out[fb])).toEqual([{ atlas_tile: tile, atlas_index: 1, flipbook_texture: paths[2], ticks_per_frame: 2 }]);
+    expect(out[paths[2] + '.png']).toEqual(second);
+    expect(out[paths[1] + '.png']).toBeUndefined();
+    expect(report.details.find(d => d.filename === fb)?.warning).toBe(true);
+  }
+});
+
+it('uses a supplied single or directory sprite before binding Java colors to Bedrock, including companions', async () => {
+  const blocksFile = root + 'atlases/blocks.json', itemFile = root + 'atlases/items.json';
+  const src = 'assets/custom/textures/coat.png', edge = tex + 'paint/blade.png';
+  for (const from of ['1.19.3', '1.21.9', '1.21.11']) {
+    const all = { type: 'single', resource: 'custom:coat', sprite: 'minecraft:block/panel' };
+    const blade = { type: 'directory', source: 'paint', prefix: 'item/own/' };
+    const files = {
+      [block + 'stone.json']: json({ parent: 'block/cube_all', textures: { all: 'block/panel' } }),
+      [item + 'diamond_sword.json']: json({ parent: 'item/handheld', textures: { layer0: 'minecraft:item/own/blade' } }),
+      [src]: first, [edge]: second, [edge.replace('.png', '_n.png')]: first,
+      [blocksFile]: json({ sources: from === '1.21.11' ? [all] : [all, blade] }),
+      ...(from === '1.21.11' ? { [itemFile]: json({ sources: [blade] }) } : {}),
+    };
+    for (const reverse of [false, true]) {
+      const { out } = await run(from, '1.26.70', files, { enablePbrConversion: true }, reverse);
+      expect(out[blocks + 'stone.png']).toEqual(first);
+      expect(out[icons + 'diamond_sword.png']).toEqual(second);
+      expect(out[icons + 'diamond_sword.texture_set.json']).toBeDefined();
+      expect(read(out[catalog]).texture_data.sword.textures[4]).toBe(icons + 'diamond_sword');
+    }
+  }
+});
+
+it('does not preserve an obsolete overlay declaration as an active 1.21.9+ layer', async () => {
+  const stone = tex + 'block/stone.png';
+  const { out } = await run('1.21.7', '1.21.9', {
+    'pack.mcmeta': json({ pack: { pack_format: 64 }, overlays: { entries: [{ directory: 'art', formats: [64, 69] }] } }),
+    [stone]: first, ['art/' + stone]: second,
+  });
+  expect(out[stone]).toEqual(second);
+  expect(read(out['pack.mcmeta']).overlays).toBeUndefined();
+});
+
+it('resolves the two 1.14 flowers by the Bedrock array or the flattened key, never a pre-1.14 Java role', async () => {
+  const names = ['cornflower', 'lily_of_the_valley'];
+  for (const name of names) {
+    const java = tex + 'block/' + name, bedrock = blocks + 'flower_' + name;
+    for (const version of ['1.12.0', '1.26.70']) {
+      const be = await run('1.14.0', version, { [java + '.png']: first, [java + '_n.png']: second }, { enablePbrConversion: true });
+      expect(be.out[bedrock + '.png']).toEqual(first);
+      expect(be.out[bedrock + '.texture_set.json']).toBeDefined();
+      const entries = read(be.out[terrain]).texture_data;
+      expect(version === '1.12.0' ? entries.red_flower.textures[9 + names.indexOf(name)] : entries[name].textures).toBe(bedrock);
+      const back = await run(version, '1.14.0', be.out, { enablePbrConversion: true });
+      expect(back.out[java + '.png']).toEqual(first);
+      expect(back.out[java + '_n.png']).toBeDefined();
+      for (const old of ['1.12.2', '1.13.0']) {
+        const missing = await run(version, old, { [bedrock + '.png']: first });
+        expect(missing.report.convertedCount).toBe(0);
+        expect(missing.report.details.find(d => d.filename === bedrock + '.png')).toMatchObject({ status: 'skipped', warning: true });
+      }
+    }
+  }
+});
