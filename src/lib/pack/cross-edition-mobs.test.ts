@@ -56,6 +56,51 @@ function orders(files: Files) {
   return [files, Object.fromEntries(Object.entries(files).reverse())];
 }
 
+it('limits unverified model warnings to entity textures, including when a sound has the same folder name', async () => {
+  const sound = 'assets/minecraft/sounds/entity/cow/milk1.ogg';
+  const texture = je + 'cow/cow.png';
+  const input = { [sound]: strToU8('synthetic'), [texture]: sheet(64, 32, 69) };
+  const { report } = await convert(true, input, { java: '1.21.4', bedrock: '1.19.0' });
+  expect(report.details.find(d => d.filename === texture)?.warning).toBe(true);
+  const audio = report.details.find(d => d.filename === sound);
+  expect(audio?.status).toBe('converted');
+  expect(audio?.reason ?? '').not.toMatch(/renderer|UV/);
+});
+
+it('uses the target book and oak sign references, including the shared Java format 4', async () => {
+  const book = sheet(64, 32, 30), sign = sheet(64, 32, 42);
+  for (const java of ['1.12.2', '1.13.0', '1.14.0', '1.21.11', '26.1.0']) {
+    const js = je + (['1.12.2', '1.13.0'].includes(java) ? 'sign' : 'signs/oak');
+    const jb = je + (java === '26.1.0' ? 'enchantment/' : '') + 'enchanting_table_book';
+    const bs = be + 'sign', bb = be + 'enchanting_table_book';
+    for (const [s, b, os, ob] of [[js, jb, bs, bb], [bs, bb, js, jb]]) {
+      const { out } = await convert(s === js, { [s + '.png']: sign, [b + '.png']: book }, { java, beta: false });
+      same(out, os + '.png', sign);
+      same(out, ob + '.png', book);
+    }
+  }
+});
+
+it('treats double_normal as a chest color and keeps its actual normal map separate', async () => {
+  const b = be + 'chest/double_normal', j = je + 'chest/normal_double';
+  const chest = sheet(128, 64, 19, (x, y) => (x + y) & 255);
+  const normal = sheet(128, 64, 170);
+  const files = { [b + '.png']: chest, [b + '_normal.png']: normal,
+    [b + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'double_normal', normal: 'double_normal_normal' } }) };
+  for (const pbr of [false, true]) {
+    for (const input of orders(files)) {
+      const { out } = await convert(false, input, { java: '1.12.2', beta: null, pbr });
+      same(out, j + '.png', chest);
+      expect(!!out[j + '_n.png']).toBe(pbr);
+      expect(out[je + 'chest/double_n.png']).toBeUndefined();
+    }
+    const { out } = await convert(true, { [j + '.png']: chest }, { java: '1.14.0', beta: false, pbr });
+    same(out, b + '.png', chest);
+  }
+  const { report } = await convert(false, { [b + '.png']: chest }, { java: '1.15.0' });
+  expect(report.details.find(d => d.filename === b + '.png')?.warning).toBe(true);
+});
+
 const direct = [
   ['bear/polarbear', 'polar_bear', 128, 64],
   ['bear/polarbear_baby', 'polar_bear/polar_bear_baby', 64, 64],
@@ -1112,6 +1157,257 @@ for (const bedrock of ['1.20.0', '1.20.50']) {
     }
   });
 }
+
+it.each([1, 2, 3, 4, 8, 16])('projects the visible cow muzzle onto the old flat head at %ix', async scale => {
+  const w = 64 * scale;
+  for (const forward of [false, true]) {
+    const src = forward ? je + 'cow/temperate_cow.png' : be + 'cow/cow_v2.tga';
+    const dest = (forward ? be : je) + 'cow/cow.png';
+    const pixels = sheet(w, w, 66, (x, y) => y < w / 2 ? (x % 3 ? 255 : 0)
+      : y >= 34 * scale && y < 37 * scale && x >= 2 * scale && x < 8 * scale ? 255 : 0, !forward);
+    const { out, report } = await convert(forward, { [src]: pixels }, forward
+      ? { java: '1.21.5', bedrock: '1.21.50' } : { java: '1.12.2' });
+    const input = decodeImageToRgbaSync(pixels)!;
+    expect(out[dest], dest).toBeDefined();
+    const dst = decodeImageToRgbaSync(out[dest])!;
+    expect([dst.width, dst.height]).toEqual([w, w / 2]);
+    const source = new Uint32Array(input.rgba.buffer), actual = new Uint32Array(dst.rgba.buffer);
+    let mismatches = 0;
+    for (let i = 0; i < actual.length; i++) {
+      const x = i % w, y = Math.floor(i / w);
+      const nose = x >= 7 * scale && x < 13 * scale && y >= 11 * scale && y < 14 * scale;
+      if (actual[i] !== source[nose ? i + (23 * w - 5) * scale : i]) mismatches++;
+    }
+    expect(mismatches).toBe(0);
+    expect(report.details.find(d => d.filename === src)).toMatchObject({ status: 'converted', warning: true });
+  }
+});
+
+it('projects only the winning muzzle material and warns on a texture set color alias', async () => {
+  const src = be + 'cow/cow_v2', dest = je + 'cow/cow';
+  const color = sheet(64, 64, 71, (x, y) => y < 32 || (x >= 2 && x < 8 && y >= 34 && y < 37) ? 255 : 0);
+  const oldMap = be + 'cow/cow_normal.png';
+  for (const input of orders({ [src + '.png']: color, [oldMap]: sheet(64, 32, 116) })) {
+    const { out, report } = await convert(false, input, { java: '1.12.2' });
+    expect(out[dest + '.png']).toBeDefined();
+    expect(out[dest + '_n.png']).toBeUndefined();
+    expect(report.details.find(d => d.filename === oldMap)).toMatchObject({ status: 'skipped', warning: true });
+  }
+  const alias = be + 'cow/base.png';
+  for (const size of [64, 128]) {
+    const { out, report } = await convert(false, {
+      [src + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'base', normal: 'bump' } }),
+      [alias]: color, [be + 'cow/bump.png']: sheet(size, size, 116),
+    }, { java: '1.12.2' });
+    expect(report.details.find(d => d.filename === alias)).toMatchObject({ status: 'converted', warning: true });
+    const normal = out[dest + '_n.png'];
+    if (size !== 64) expect(normal).toBeUndefined();
+    else {
+      const img = decodeImageToRgbaSync(normal)!;
+      // The normal's green channel encodes x. The front starts at x=2 and lands at x=7.
+      expect([img.width, img.height, img.rgba[(11 * 64 + 7) * 4 + 1]]).toEqual([64, 32, 2]);
+    }
+  }
+});
+
+it('does not flatten a two-frame strip as a single Java cow', async () => {
+  const src = je + 'cow/temperate_cow.png';
+  const { out, report } = await convert(true, {
+    [src]: sheet(64, 64, 32, (x, y) => y < 32 || (y >= 34 && y < 37 && x >= 2 && x < 8) ? 255 : 0),
+    [src + '.mcmeta']: json({ animation: { height: 32 } }),
+  }, { java: '1.21.5', bedrock: '1.21.50' });
+  expect(out[be + 'cow/cow.png']).toBeUndefined();
+  expect(report.details.find(d => d.filename === src)).toMatchObject({ status: 'skipped', warning: true });
+});
+
+it('does not cut a custom or ambiguous cow skin or invent the missing muzzle faces', async () => {
+  const src = be + 'cow/cow_v2.png', dst = je + 'cow/cow.png';
+  for (const data of [sheet(64, 64, 43), sheet(64, 64, 44, (_, y) => y < 32 ? 255 : 0), sheet(96, 96, 45)]) {
+    const { out, report } = await convert(false, { [src]: data }, { java: '1.12.2' });
+    expect(out[dst]).toBeUndefined();
+    expect(report.details.find(d => d.filename === src)).toMatchObject({ status: 'skipped', warning: true });
+  }
+  const flat = sheet(64, 32, 70);
+  expect((await convert(true, { [dst]: flat }, { java: '1.12.2' })).out[src]).toBeUndefined();
+  const custom = sheet(64, 64, 60);
+  const { out } = await convert(false, {
+    [src]: custom, 'models/entity/custom.geo.json': json({ 'geometry.cow.v2': { bones: [] } }),
+  }, { java: '1.12.2' });
+  same(out, je + 'cow/cow_v2.png', custom);
+});
+
+it('uses the worn shell reference on both sides of Java 1.21.2 independently of the icon', async () => {
+  const shell = sheet(64, 32, 61);
+  const b = 'textures/models/armor/turtle_1';
+  for (const java of ['1.13.0', '1.21.0', '1.21.2', '1.21.4', '26.1.0']) {
+    const j = ['1.13.0', '1.21.0'].includes(java)
+      ? 'assets/minecraft/textures/models/armor/turtle_layer_1' : je + 'equipment/humanoid/turtle_scute';
+    for (const [src, dst] of [[b, j], [j, b]]) {
+      const toBedrock = src === j;
+      const { out } = await convert(toBedrock, {
+        [src + '.png']: shell, [src + (toBedrock ? '_n.png' : '_normal.png')]: sheet(64, 32, 120),
+      }, { java });
+      same(out, dst + '.png', shell);
+      expect(out[dst + (toBedrock ? '_normal.png' : '_n.png')]).toBeDefined();
+    }
+  }
+  const { out, report } = await convert(true, {
+    [je + 'equipment/humanoid/turtle_scute.png']: shell,
+    'assets/minecraft/models/equipment/turtle_scute.json': json({ layers: { humanoid: [{ texture: 'demo:helmet' }] } }),
+  }, { java: '1.21.2' });
+  expect(out[b + '.png']).toBeUndefined();
+  expect(report.details.find(d => d.filename.endsWith('turtle_scute.png'))?.warning).toBe(true);
+});
+
+it('does not count missing worn armor slots, even when a lookup table has a later name', async () => {
+  const base = 'textures/models/armor/';
+  const body = sheet(64, 32, 31);
+  for (const [java, missing, present] of [
+    ['1.8.0', 'elytra', 'iron_1'],
+    ['1.12.2', 'turtle_1', 'diamond_2'],
+    ['1.15.0', 'netherite_1', 'turtle_1'],
+    ['1.16.0', 'copper_2', 'netherite_1'],
+    ['1.21.7', 'copper_1', 'netherite_2'],
+    ['1.21.9', 'iron_baby', 'copper_1'],
+    ['1.21.11', 'turtle_scute_baby', 'copper_2'],
+  ]) {
+    const absent = base + missing;
+    const { report } = await convert(false, {
+      [absent + '.png']: missing.endsWith('_baby') ? sheet(64, 64, 30) : body,
+      [absent + '_normal.png']: body, [base + present + '.png']: body,
+    }, { java });
+    for (const suffix of ['.png', '_normal.png']) {
+      expect(report.details.find(d => d.filename === absent + suffix), absent + suffix)
+        .toMatchObject({ status: 'skipped', warning: true });
+    }
+    expect(report.details.find(d => d.filename === base + present + '.png')?.status).toBe('converted');
+  }
+  const { report } = await convert(true, {
+    [je + 'equipment/humanoid/copper.png']: body,
+    [je + 'equipment/humanoid_baby/iron.png']: sheet(64, 64, 33),
+    [je + 'equipment/humanoid/iron.png']: body,
+  }, { bedrock: '1.21.50' });
+  expect(report.details.filter(d => d.status === 'skipped' && d.warning)).toHaveLength(2);
+});
+
+it('keeps the normal PNG priority for old horse and cow skins when a competing TGA exists', async () => {
+  for (const [stem, side, height] of [['horse/horse_white', 128, 128], ['cow/cow', 64, 32], ['cow/cow_v2', 64, 64]] as const) {
+    const alpha = (x: number, y: number) => y < 32 || (x >= 2 && x < 8 && y >= 34 && y < 37) ? 255 : 0;
+    const files = {
+      [be + stem + '.png']: sheet(side, height, 12, alpha),
+      [be + stem + '.tga']: sheet(side, height, 27, alpha, true),
+    };
+    const path = je + stem.replace('_v2', '') + '.png';
+    for (const input of orders(files)) {
+      const { out, report } = await convert(false, input, { java: '1.12.2' });
+      expect(decodeImageToRgbaSync(out[path])!.rgba[0]).toBe(12);
+      expect(report.details.filter(d => d.outputPath === path && d.status === 'converted')).toHaveLength(1);
+      expect(report.details.find(d => d.filename.endsWith('.tga')))
+        .toMatchObject({ status: 'skipped', reason: 'PNG equivalent already present' });
+    }
+  }
+});
+
+it('selects only matching Bedrock legacy sheets for Java 1.12.2, including armor and baked jobs', async () => {
+  const compatible = [
+    ['horse/horse_white', 'horse2/horse_white', 128, 128],
+    ['horse/armor/horse_armor_iron', 'horse2/armor/horse_armor_iron', 128, 128],
+    ['cow/cow', 'cow/cow_v2', 64, 32],
+    ['villager/villager', 'villager2/villager', 64, 64],
+    ['zombie_villager/zombie_villager', 'zombie_villager2/zombie-villager', 64, 64],
+    ['villager/farmer', 'villager2/professions/farmer', 64, 64],
+    ['zombie_villager/zombie_farmer', 'zombie_villager2/professions/farmer', 64, 64],
+  ] as const;
+  const files: Files = {};
+  for (const [old, current, w, h] of compatible) {
+    files[be + old + '.png'] = sheet(w, h, 28, x => x % 2 ? 255 : 0);
+    files[be + current + '.png'] = sheet(64, 64, 81);
+  }
+  files[be + 'cow/cow_v2_normal.png'] = sheet(64, 64, 111);
+  files[be + 'zombie_villager2/zombie-villager_normal.png'] = sheet(64, 64, 112);
+  for (const order of orders(files)) {
+    const { out, report } = await convert(false, order, { java: '1.12.2', auto: true });
+    for (const [old] of compatible) same(out, je + old + '.png', files[be + old + '.png']);
+    expect(Object.keys(out).filter(p => p.startsWith(je) && !p.endsWith('/'))).toHaveLength(compatible.length);
+    expect(report.skippedCount).toBe(Object.keys(files).length - compatible.length);
+  }
+});
+
+it('keeps villager badges separate from the unsupported zombie villager badge layer', async () => {
+  const levels = ['stone', 'iron', 'gold', 'emerald', 'diamond'];
+  const files: Files = {};
+  for (const level of levels) {
+    files[je + 'villager/profession_level/' + level + '.png'] = sheet(64, 64, 31);
+    files[je + 'zombie_villager/profession_level/' + level + '.png'] = sheet(64, 64, 95);
+  }
+  for (const java of ['1.14.0', '26.4.0']) {
+    const { report, out } = await convert(true, files, { java });
+    expect(report.skippedCount).toBe(5);
+    for (const level of levels) {
+      same(out, be + 'villager2/levels/level_' + level + '.png', files[je + 'villager/profession_level/' + level + '.png']);
+      expect(report.details.find(d => d.filename === je + 'zombie_villager/profession_level/' + level + '.png'))
+        .toMatchObject({ status: 'skipped', warning: true });
+    }
+  }
+});
+
+it('reports empty horse slots, unused clothing and version-specific zombie jobs separately', async () => {
+  const outfit = be + 'zombie_villager/zombie_farmer.png';
+  const garment = 'textures/models/armor/cloth_1.png';
+  const none = [be + 'horse/horse_markings_none.png', be + 'horse/armor/horse_armor_none.png'];
+  for (const java of ['1.8.0', '1.9.0', '1.12.2', '1.13.0', '1.14.0']) {
+    const { report, out } = await convert(false, {
+      [outfit]: sheet(64, 64, 18), [garment]: sheet(64, 32, 19),
+      [none[0]]: sheet(16, 16, 21, 0), [none[1]]: sheet(16, 16, 22, 0),
+    }, { java });
+    for (const filename of none) {
+      expect(report.details.find(d => d.filename === filename)).toMatchObject({ status: 'skipped', warning: true });
+    }
+    expect(report.details.find(d => d.filename === garment)?.warning).toBe(true);
+    const hasJob = java !== '1.8.0' && java !== '1.14.0';
+    expect(!!out['assets/minecraft/' + outfit]).toBe(hasJob);
+    if (!hasJob) expect(report.details.find(d => d.filename === outfit)?.warning).toBe(true);
+  }
+});
+
+it('keeps legacy dye layers as unverified and rejects the unused zombie path on Bedrock', async () => {
+  const obsolete = je + 'zombie/zombie_villager.png';
+  const leather = 'assets/minecraft/textures/models/armor/leather_layer_1';
+  const { report } = await convert(true, {
+    [obsolete]: sheet(64, 64, 17), [leather + '.png']: sheet(64, 32, 31),
+    [leather + '_overlay.png']: sheet(64, 32, 32),
+  }, { java: '1.12.2' });
+  expect(report.details.find(d => d.filename === obsolete)).toMatchObject({ status: 'skipped', warning: true });
+  for (const name of [leather + '.png', leather + '_overlay.png']) {
+    expect(report.details.find(d => d.filename === name)).toMatchObject({ status: 'converted', warning: true });
+  }
+});
+
+it('keeps the Java horse and village reworks separate and checks legacy layouts', async () => {
+  const files = {
+    [be + 'horse/horse_white.png']: sheet(128, 128, 21),
+    [be + 'horse2/horse_white.png']: sheet(64, 64, 35),
+    [be + 'villager/villager.png']: sheet(64, 64, 14),
+    [be + 'villager2/villager.png']: sheet(64, 64, 37),
+  };
+  for (const java of ['1.13.0', '1.14.0']) {
+    const { out } = await convert(false, files, { java });
+    same(out, je + 'horse/horse_white.png', files[be + 'horse2/horse_white.png']);
+    same(out, je + 'villager/villager.png', files[be + (java === '1.13.0' ? 'villager/' : 'villager2/') + 'villager.png']);
+  }
+  const { out, report } = await convert(false, {
+    [be + 'horse/horse_white.png']: sheet(64, 64, 20),
+    [be + 'horse/horse_zombie.png']: sheet(128, 128, 21),
+    [be + 'villager/farmer.png']: sheet(64, 32, 22),
+    [be + 'zombie/zombie_baby.png']: sheet(64, 64, 24),
+    [be + 'phantom.tga']: sheet(64, 64, 27, 18, true),
+    [be + 'zombie/zombie.png']: sheet(64, 32, 33),
+  }, { java: '1.12.2' });
+  expect(Object.keys(out).filter(p => p.startsWith(je) && !p.endsWith('/'))).toEqual([je + 'zombie/zombie.png']);
+  expect(report.skippedCount).toBe(5);
+  expect(report.details.find(d => d.filename.endsWith('zombie_baby.png'))?.reason).toMatch(/baby/i);
+  expect(report.details.find(d => d.filename.endsWith('phantom.tga'))?.reason).toMatch(/phantom/i);
+});
 
 it.each(['1.8.0', '1.9.0', '1.13.0'])('rejects flattened villager skins across the Java village rework at %s', async java => {
   const j = je + (java === '1.8.0' ? 'zombie' : 'zombie_villager') + '/zombie_villager';

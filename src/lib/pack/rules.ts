@@ -10,6 +10,7 @@ export interface PathRule {
 
 export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
   // Specific structural mappings before generic fallbacks
+  { match: /^assets\/minecraft\/textures\/entity\/chest\/normal_double\.png$/, replace: 'textures/entity/chest/double_normal.png' },
   { match: /^assets\/minecraft\/textures\/entity\/decorated_pot\/(.*_pottery_pattern)\.png$/, replace: 'textures/blocks/$1.png' },
   { match: /^assets\/minecraft\/textures\/entity\/signs\/hanging\/(.*)\.png$/, replace: 'textures/entity/$1_hanging_sign.png' },
   { match: /^assets\/minecraft\/textures\/entity\/villager\/(.*)$/, replace: 'textures/entity/villager2/$1' },
@@ -54,6 +55,7 @@ export const JAVA_TO_BEDROCK_RULES: PathRule[] = [
 
 export const BEDROCK_TO_JAVA_RULES: PathRule[] = [
   // Specific structural mappings before generic fallbacks
+  { match: /^textures\/entity\/chest\/double_normal\.(png|tga)$/i, replace: 'assets/minecraft/textures/entity/chest/normal_double.png' },
   { match: /^textures\/blocks?\/candles\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },
   { match: /^textures\/blocks?\/deepslate\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },
   { match: /^textures\/blocks?\/huge_fungus\/(.*)\.(png|tga)$/i, replace: 'assets/minecraft/textures/block/$1.png' },

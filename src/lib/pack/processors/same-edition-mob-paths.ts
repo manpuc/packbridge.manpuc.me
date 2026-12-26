@@ -99,6 +99,8 @@ java(['1.21.5', 'pig/cold_pig'], ['26.1.0', 'pig/pig_cold']);
 java(['1.8.0', 'pig/pig'], ['1.21.5', 'pig/temperate_pig'], ['26.1.0', 'pig/pig_temperate']);
 java(['1.21.5', 'pig/warm_pig'], ['26.1.0', 'pig/pig_warm']);
 java(['1.8.0', 'silverfish'], ['26.1.0', 'silverfish/silverfish']);
+java(['1.8.0', 'slime/magmacube']);
+java(['1.8.0', 'sign'], ['1.14.0', 'signs/oak'], ['26.2.0', '']);
 java(['1.8.0', 'spider_eyes'], ['26.1.0', 'spider/spider_eyes']);
 java(['1.13.0', 'turtle/big_sea_turtle'], ['26.1.0', 'turtle/turtle']);
 java(['1.14.0', 'wandering_trader'], ['26.1.0', 'wandering_trader/wandering_trader']);

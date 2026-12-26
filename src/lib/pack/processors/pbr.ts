@@ -505,6 +505,7 @@ const VANILLA_BEDROCK_NORMAL_DIFFUSE = new Set([
   'textures/blocks/rail_normal',
   'textures/blocks/red_sandstone_normal',
   'textures/blocks/sandstone_normal',
+  'textures/entity/chest/double_normal',
   'textures/items/book_normal',
   'textures/items/minecart_normal',
 ]);

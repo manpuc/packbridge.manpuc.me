@@ -8,6 +8,8 @@ function register(since: number, before: string, after: string) {
   aliases.set(after, entry);
 }
 
+register(4, 'entity/sign', 'entity/signs/oak');
+register(84, 'entity/enchanting_table_book', 'entity/enchantment/enchanting_table_book');
 for (const material of ['chainmail', 'diamond', 'gold', 'iron', 'netherite']) {
   register(42, 'models/armor/' + material + '_layer_1', 'entity/equipment/humanoid/' + material);
   register(42, 'models/armor/' + material + '_layer_2', 'entity/equipment/humanoid_leggings/' + material);
@@ -28,10 +30,12 @@ for (const pillar of ['quartz_pillar', 'purpur_pillar']) {
 }
 
 /** The mapping tables use the earlier stems. Keep color, animation and PBR companions together. */
-export function javaTextureForFormat(path: string, format: number): string {
+export function javaTextureForFormat(path: string, format: number, version?: string): string {
   const match = /^(assets\/minecraft\/textures\/)(.+?)((?:_[ns])?\.png(?:\.mcmeta)?)$/.exec(path);
   if (!match) return path;
   const alias = aliases.get(match[2]);
-  if (!alias) return path;
-  return match[1] + (format >= alias.since ? alias.after : alias.before) + match[3];
+  if (!alias || (alias.before === 'entity/sign' && format >= 88)) return path;
+  // 1.13 and 1.14 share format 4. The wood-specific sign starts in 1.14.
+  const useNew = format >= alias.since && !(alias.before === 'entity/sign' && version === '1.13.0');
+  return match[1] + (useNew ? alias.after : alias.before) + match[3];
 }

@@ -19,9 +19,9 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'tame-cat' | 'worn-strider' | 'tack' | 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'frostbite' | 'horse-leather';
+export type Material = 'tame-cat' | 'worn-strider' | 'tack' | 'saddled-pig' | 'glow' | 'magma' | 'muzzle' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'frostbite' | 'horse-leather';
 
-export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
+export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, toBedrock: boolean, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
   material?: Material, old?: string, blocked?: string,
 ) => void) {
@@ -164,8 +164,10 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     add('copper_golem', undefined, 'copper_golem/copper_golem_flower', 64, 64);
     add('sulfur_cube', undefined, 'sulfur_cube/sulfur_cube_tnt', 128, 128);
   }
-  add('mount', undefined, 'horse2/horse_markings_none', 16, 16);
-  add('mount', undefined, 'horse2/armor/horse_armor_none', 16, 16);
+  for (const horse of ['horse/', 'horse2/']) {
+    add('mount', undefined, horse + 'horse_markings_none', 16, 16);
+    add('mount', undefined, horse + 'armor/horse_armor_none', 16, 16);
+  }
   add('llama', undefined, 'llama/decor/decor_none', 16, 16);
   for (const id of ['villager', 'zombie_villager']) add(id, undefined, id + '2/professions/unskilled', 64, 64);
 
@@ -182,7 +184,8 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   // Java split regional livestock in 1.21.5, then changed the token order
   // in 26.1. The Bedrock transition uses a different controller and paths.
   const regional = format >= 55;
-  const mixedCow = regional === babies ? undefined : 'These cow models do not share the muzzle faces';
+  const muzzle = regional !== babies && regional === toBedrock ? 'muzzle' : undefined;
+  const mixedCow = regional === babies || muzzle ? undefined : 'The flat cow skin has no separate muzzle faces';
   for (const climate of ['temperate', 'cold', 'warm']) {
     const basic = climate === 'temperate';
     const skin = (kind: string) => folders ? kind + '/' + kind + '_' + climate
@@ -192,7 +195,7 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
       : basic ? 'chicken' : undefined, 64, 32, undefined, babies && basic ? 'chicken' : undefined);
     if (!current || !basic) {
       add('cow', skin('cow'), babies ? 'cow/cow_' + (basic ? 'v2' : climate) : basic ? 'cow/cow' : undefined,
-        64, babies ? 64 : 32, undefined, babies && basic ? 'cow/cow' : undefined, basic ? mixedCow : undefined);
+        64, babies ? 64 : 32, basic ? muzzle : undefined, babies && basic ? 'cow/cow' : undefined, basic ? mixedCow : undefined);
     }
     add('pig', skin('pig'), babies ? 'pig/pig_' + (basic ? 'v3' : climate) : basic ? 'pig/pig' : undefined,
       64, babies ? 64 : 32, undefined, babies && basic ? 'pig/pig' : undefined);
@@ -206,7 +209,7 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     const stem = 'cow/mooshroom_' + color;
     if (!current) add('mooshroom', folders ? stem : since114 ? 'cow/' + color + '_mooshroom'
       : color === 'red' ? old : undefined, babies ? old + '_v2' : old, 64, babies ? 64 : 32,
-      undefined, babies ? old : undefined, mixedCow);
+      muzzle, babies ? old : undefined, mixedCow);
     const child = stem + '_baby';
     add('mooshroom', folders ? child : undefined, babies ? child : undefined, 64, 64);
   }
@@ -269,6 +272,7 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
       add('horse', first !== 4 && format < first ? undefined : format >= 42 ? 'equipment/horse_body/' + metal : 'horse/' + file,
         first === 4 || babies ? 'horse2/' + file : undefined, 64, 64, undefined, 'horse/' + file,
         format >= 4 ? undefined : 'This horse armor uses an older model and UV layout');
+      if (!toBedrock && first === 4 && format < 4) add('horse', 'horse/' + file, 'horse/' + file, 128, 128);
     }
   }
   if (hasRenderers) {
@@ -332,10 +336,13 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
     const skin = zombie && format === 1 ? 'zombie/zombie_villager' : j + id;
     add(id, skin, b + base, 64, 64, undefined, since114 ? undefined : j + id,
       since114 ? undefined : 'Pre-1.14 villager skins have clothing baked into a different UV layout');
-    if (!since114 && (!zombie || format > 1)) {
-      for (const job of ['butcher', 'farmer', 'librarian', 'priest', 'smith']) {
-        add(id, j + (zombie ? 'zombie_' : '') + job, undefined, 64, 64);
-      }
+    // V1 has complete outfits. V2 layers must not win by sorting first.
+    const baked = !since114 && (!zombie || format > 1);
+    if (!toBedrock && baked) add(id, skin, skin, 64, 64);
+    if (zombie && format > 1 && format < 7) add(id, 'zombie/zombie_villager', undefined, 64, 64);
+    for (const job of ['butcher', 'farmer', 'librarian', 'priest', 'smith']) {
+      const outfit = j + (zombie ? 'zombie_' : '') + job;
+      add(id, baked ? outfit : undefined, toBedrock ? undefined : outfit, 64, 64);
     }
     add(id, folders ? j + id + '_baby' : undefined, babies ? b + base + '_baby' : undefined, 64, 64);
     for (const biome of ['desert', 'jungle', 'plains', 'savanna', 'snow', 'swamp', 'taiga']) {
@@ -350,6 +357,8 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   }
   for (const level of ['stone', 'iron', 'gold', 'emerald', 'diamond']) {
     add('villager', since114 ? 'villager/profession_level/' + level : undefined, 'villager2/levels/level_' + level, 64, 64);
+    if (since114) add('zombie_villager', 'zombie_villager/profession_level/' + level, undefined, 64, 64,
+      undefined, undefined, 'No profession badge in the Bedrock zombie villager renderer');
   }
 
   if (format >= 32 && !bedrock.startsWith('1.20.')) {

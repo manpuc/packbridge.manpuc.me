@@ -33,6 +33,8 @@ async function run(edition: 'je' | 'be', source: string, target: string, files: 
 }
 
 it.each([
+  ['1.13.0', '1.14.0', 'entity/sign', 'entity/signs/oak'],
+  ['1.21.11', '26.1.0', 'entity/enchanting_table_book', 'entity/enchantment/enchanting_table_book'],
   ['1.12.2', '1.13.0', 'entity/llama/llama_white', 'entity/llama/white'],
   ['1.12.2', '26.4.0', 'entity/llama/decor/decor_silver', 'entity/equipment/llama_body/light_gray'],
   ['1.8.0', '26.4.0', 'entity/snowman', 'entity/snow_golem/snow_golem'],
@@ -209,12 +211,37 @@ it('preserves Bedrock descriptors, dependencies and invalid texture sets instead
   }
 });
 
+it('reports the ambiguous pre-profession zombie villager without replacing the second skin', async () => {
+  const old = je + 'entity/zombie/zombie_villager.png';
+  const current = je + 'entity/zombie_villager/zombie_villager.png';
+  for (const { id } of JAVA_VERSIONS.filter(v => v.packFormat >= 2 && v.packFormat <= 6)) {
+    const { out, report } = await run('je', '1.8.0', id, { [old]: png, [current]: alt }, true);
+    expect(out[old]).toEqual(png);
+    expect(out[current]).toEqual(alt);
+    expect(report.details.find(d => d.filename === old)?.warning).toBe(true);
+  }
+});
+
+it('keeps the original sign with a warning across the Java 26.2 block model change', async () => {
+  for (const [from, to, stem] of [
+    ['1.12.2', '26.2.0', 'entity/sign'], ['26.1.0', '26.2.0', 'entity/signs/oak'],
+    ['26.2.0', '26.1.0', 'block/oak_sign'],
+  ]) {
+    const path = je + stem + '.png';
+    const { out, report } = await run('je', from, to, { [path]: png });
+    expect(out[path]).toEqual(png);
+    expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+  }
+});
+
 const cube = be + 'slime/magmacube';
 const modernCube = cube + '_v2';
+const javaCube = je + 'entity/slime/magmacube';
 
 // Independent probes on every face of each slice and the core. Old slices
 // share top/bottom texels but the 64x64 layout can store separate values.
-it.each([1, 2, 3, 4, 8, 16])('preserves all 54 Bedrock magma cube faces at %dx', async scale => {
+for (const edition of ['be', 'je'] as const) it.each([1, 2, 3, 4, 8, 16])(
+  'preserves all 54 ' + edition + ' magma cube faces at %dx', async scale => {
   const w = 64 * scale;
   const pixels = new Uint8Array(w * w * 2);
   for (let y = 0; y < w / 2; y++) for (let x = 0; x < w; x++) {
@@ -224,22 +251,27 @@ it.each([1, 2, 3, 4, 8, 16])('preserves all 54 Bedrock magma cube faces at %dx',
     pixels[i + 2] = (x >> 8) + 10 * (y >> 8);
     pixels[i + 3] = x * 7 + y * 17;
   }
-  const color = encodeRgbaToTgaSync(w, w / 2, pixels);
+  const java = edition === 'je';
+  const color = (java ? encodeRgbaToPngSync : encodeRgbaToTgaSync)(w, w / 2, pixels);
+  pixels[8 * scale * 4] ^= 127;
   const map = encodeRgbaToPngSync(w, w / 2, pixels);
-  const from = { [cube + '.tga']: color, [cube + '_mers.png']: map };
-  const next = scale % 2 ? '1.21.50' : '1.26.70';
-  const dest = next === '1.21.50' ? cube : modernCube;
-  const result = await run('be', '1.21.0', next, from, false, true);
-  expect(result.out[dest + '.tga']).toBeDefined();
-  const back = await run('be', next, '1.21.0', {
-    [dest + '.tga']: result.out[dest + '.tga'], [dest + '_mers.png']: result.out[dest + '_mers.png'],
+  const start = java ? javaCube : cube;
+  const [base, pbr] = java ? ['.png', '_n.png'] : ['.tga', '_mers.png'];
+  const from = { [start + base]: color, [start + pbr]: map };
+  const prior = java ? '1.21.2' : '1.21.0';
+  const next = java ? '1.21.4' : scale % 2 ? '1.21.50' : '1.26.70';
+  const dest = java ? javaCube : next === '1.21.50' ? cube : modernCube;
+  const result = await run(edition, prior, next, from, java, true);
+  expect(result.out[dest + base]).toBeDefined();
+  const back = await run(edition, next, prior, {
+    [dest + base]: result.out[dest + base], [dest + pbr]: result.out[dest + pbr],
   }, true, false, true);
-  for (const suffix of ['.tga', '_mers.png']) {
+  for (const suffix of [base, pbr]) {
     const decode = suffix === '.tga' ? decodeTgaToRgba : decodePngToRgbaSync;
     const modern = decode(result.out[dest + suffix])!;
-    const old = decode(back.out[cube + suffix])!;
+    const old = decode(back.out[start + suffix])!;
     expect([modern.width, modern.height, old.width, old.height]).toEqual([w, w, w, w / 2]);
-    const source = new Uint32Array(pixels.buffer);
+    const source = new Uint32Array(decode(from[start + suffix])!.rgba.buffer);
     const a = new Uint32Array(modern.rgba.buffer);
     const b = new Uint32Array(old.rgba.buffer);
     for (let k = 0; k < 9; k++) {
@@ -260,6 +292,46 @@ it.each([1, 2, 3, 4, 8, 16])('preserves all 54 Bedrock magma cube faces at %dx',
         }
         expect(equal).toBe(true);
       }
+    }
+  }
+});
+
+it.each([true, false])('checks every Java pair crossing the 1.21.4 magma boundary, upgrade=%s', async upgrade => {
+  const old = JAVA_VERSIONS.filter(v => v.packFormat < 46);
+  const modern = JAVA_VERSIONS.filter(v => v.packFormat >= 46);
+  const path = javaCube + '.png';
+  const pixels = new Uint8Array(64 * (upgrade ? 32 : 64) * 4);
+  const core = (x: number, y: number) => (64 * y + x) * 4;
+  const before = core(4, 16), after = core(28, 40);
+  pixels.set([77, 81, 112, 191], upgrade ? before : after);
+  const files = { [path]: encodeRgbaToPngSync(64, upgrade ? 32 : 64, pixels) };
+  for (const source of upgrade ? old : modern) for (const target of upgrade ? modern : old) {
+    const { out } = await run('je', source.id, target.id, files, true);
+    const image = decodePngToRgbaSync(out[path])!;
+    const start = upgrade ? after : before;
+    expect([image.height, ...image.rgba.slice(start, start + 4)], source.id + ' → ' + target.id)
+      .toEqual([upgrade ? 64 : 32, 77, 81, 112, 191]);
+  }
+});
+
+it('keeps Java magma sheets and maps together when the UV change is unsafe or disabled', async () => {
+  const bytes = new Uint8Array(64 * 64 * 4).fill(255);
+  const solid = encodeRgbaToPngSync(64, 64, bytes);
+  bytes[(9 * 64 + 8) * 4] = 41;
+  const conflict = encodeRgbaToPngSync(64, 64, bytes);
+  const color = javaCube + '.png', spec = javaCube + '_s.png';
+  const cases: [boolean | null, Record<string, Uint8Array>][] = [
+    [false, {}], [null, {}], [true, { [spec]: conflict }], [true, { [color]: conflict }],
+    [true, { [spec]: png }], [true, { [color + '.mcmeta']: json({ animation: {} }) }],
+    [true, { 'assets/minecraft/optifine/cem/magma_cube.jem': json({ textureSize: [64, 64] }) }],
+    [true, { 'assets/minecraft/mcpatcher/cem/other.jem': json({ texture: 'minecraft:entity/slime/magmacube.png' }) }],
+  ];
+  for (const [model, extra] of cases) {
+    const files = { [color]: solid, [spec]: solid, ...extra };
+    const { out, report } = await run('je', '1.21.4', '1.21.2', files, model, true, true);
+    for (const [path, bytes] of Object.entries(files)) {
+      expect(out[path]).toEqual(bytes);
+      expect(report.details.find(d => d.filename === path)?.warning, path).toBe(true);
     }
   }
 });
