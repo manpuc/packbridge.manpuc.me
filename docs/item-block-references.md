@@ -1,0 +1,40 @@
+# アイテムとブロックの版別参照
+
+[画面で選べる版](../src/lib/pack/versions.ts)を単位に、出力 ZIP から**どの画像を選ぶか**を検査する。ファイルが書けても、モデル、アトラス、状態、アニメが別の素材を指していれば未解決。実機での色や描画は別に確認する。
+
+## 対応範囲
+
+| 方向 | 検査・変換するもの | 警告、保留、対象外 |
+|---|---|---|
+| JE → JE | 1.12.2 と 1.13 の間の `blocks/`・`items/`、鉄格子、地図の記号、革の上貼り。`blockstates` の variants・multipart、モデルの親、面・レイヤーから実画像への参照。`#` 変数、独自名前空間、回転・重みは保持 | 1.8 の multipart、旧版にない状態、条件・着色付きの新しいアイテム選択は自動で同じ動作にできない。複雑な定義は残し、対象版用の再設定を促す |
+| JE → BE | 同梱された単一面の立方体と道具の静的な1層、アトラス別名、標準の石・土・板材・花・草・上下、剣などの材質順。木の槍のアイコンと手持ち、乾燥ガストの各段階は既存の別処理を使う | 複数の道具で共有する別名、欠損や循環、複数層や独自形状から特定の色を選ばない。独自3Dモデルの再現は別のBETA機能 |
+| BE → JE | `blocks.json` と地形・アイテムのアトラスで、標準の役割と配列位置が分かる別名を優先。花崗岩、剣、鉄兜などで色・付属材質・フレームを同じ採用元から解決 | 共有・欠損・不明なスロットは一意に割り当てない。持ち物の兜から着用画像を生成しない。個別の着用対応は[旧モデルの記録](legacy-model-compatibility.md)を参照 |
+| BE → BE | 旧配列と独立キーの間で役割を移し、材質の配列・`atlas_index`・明示参照を更新。既存の移行先と衝突した場合は明示された定義を優先 | 非標準配列や未確認の登録は保全。未登場の既知の役割は警告して除外し、残る別の役割が参照する画像は維持 |
+
+同版では版移行を行わない。上記は限定した役割の対応範囲であり、独自の変形・発光・バイオームの色・全アイテムの条件分岐や全エンジンでの見え方は未確認。アトラス配列の未変更箇所は下層の標準パックを参照するため、その画像全てを結果 ZIP に同梱する必要はない。
+
+## 判定の根拠と境界
+
+- **画像とIDを分ける。** [1.12.2](https://github.com/InventivetalentDev/minecraft-assets/tree/3360cc4a4e7be0183be2fae38622dfece4468401/assets/minecraft) と [1.13](https://github.com/InventivetalentDev/minecraft-assets/tree/b42fce915639d94144c62fffe940b000b81fe185/assets/minecraft) の補助資料で、草ブロック・短い草・背の高い草は別。1.13 と 1.14 は両方ともフォーマット4なので、看板、染料、石のハーフブロックは明示版を使う。カメの旧 `scute` とアルマジロを混ぜない。ヤグルマギクとスズランは JE 1.14 から。
+- **画像より先にレイヤーを選ぶ。** [1.20.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-20-2) の宣言順と [1.21.9](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9) の版範囲に従う。出力側で宣言を使えなければ、入力で有効な最後のファイルをパス単位で採用。上層が色だけを置き換えたときは下層の独立した設定も有効。
+- **参照先をたどる。** [1.19.3](https://feedback.minecraft.net/hc/en-us/articles/11280166737293-Minecraft-Java-Edition-1-19-3) のアトラスでは単純な `single`・`directory`、[1.21.4](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-4) 以降の `items/*.json` は静的なモデル指定を扱う。[1.21.11](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-11) からアイテムのアトラスが独立。規則が複合するフィルターや混在する参照は要確認。
+- **状態の意味を合わせる。** [1.21.5](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-5) でクリーキングの心臓の活動中は `awake`。1.21.2 の `creaking`、1.21.4 の `active`、1.21.5 以降の `creaking_heart_state` を区別。BE は 1.21.50 で活動中が添字1、1.26.50 以降の確認版で添字2。休眠がない出力先には休眠用アニメを割り当てない。
+- **キーの存在と実際の選択を分ける。** 石を選択する定義は [BE 1.21.0](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/blocks.json) の `stone` から [1.21.50](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/blocks.json) の `flattened_stone` へ移る。[地形](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json)・[アイコン](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/item_texture.json)の配列を丸ごと1枚で置き換えない。
+
+### 照合範囲の更新方法
+
+[固定リビジョン一覧](same-edition-mobs.md#検査に使った版の固定先)と同じ版で、JE は `assets/minecraft`、BE はリソースパックのルートを起点にする。JE 32枠は補助資料。BE は公式試料8枠、旧版の補助資料5枠。BE 1.17.0 と 1.26.71 は厳密な資料がないため、近接版を登録の根拠から外す。選択枠ごとの比較であり、間のパッチ版すべてを検査したわけではない。
+
+1. [版別一覧](../src/lib/pack/processors/texture-versions.tsv) はタブ区切りで、版系、種別、初出と最終の**選択枠**、空白区切りの名前。`textures/{block,blocks,item,items}/` 直下の PNG・TGA を拡張子を除いて比較。JE 2,640、BE 2,040の種別別の名前が対象。全範囲での連続性を確認し、再登場や別役割への転用を連続区間にしない。
+2. JE の `+block` は `blockstates`、`+item` は 1.21.4 以降で `items`、以前は `models/item` の同名IDと画像の存在期間が全標本で一致した1,148件の判定に使用。独自定義から再利用される画像を無断削除しない。新しい版を追加したら画像一覧、ID、別名と参照元を再照合する。
+3. [BEの登録](../src/lib/pack/processors/bedrock-atlas.ts) は版別に `terrain_texture.json` と `item_texture.json` の配列全体を比較。`blocks.json` でブロックと面が一致することも確認する。画像名だけで登録先を決めない。
+
+## 再現と実機確認
+
+```sh
+pnpm exec vitest run src/lib/pack/pack-references.test.ts --maxWorkers=1
+```
+
+[合成ZIP試験](../src/lib/pack/pack-references.test.ts)では版の境界前後・両向き、ZIP順、透明画素、静的参照・独自ID、上書きと警告を検査する。旧版用の標準画像がある場合、物理パスとJSONが解決した先の両方で色マーカーを確認する。
+
+実機ではコピーした検査用ワールドで、JE 1.12.2 ⇄ 1.13 の鉄格子、地図、草、石と剣、JE 1.21.9 ⇄ 1.21.11 の持ち物と手持ち、BE 1.21.50 ⇄ 1.26.70 の石と心臓（側面、上面、状態、速度）を見比べる。JE ⇄ BE では花の上下、木の槍の手持ちとアイコン、乾燥ガスト、水、コンジット、革を確認する。使用した版・設定・入力・出力・警告とゲーム側のログを同じ行で記録する。原素材は公開リポジトリに置かない。

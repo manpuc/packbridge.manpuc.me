@@ -16,6 +16,10 @@ for (const material of ['chainmail', 'diamond', 'gold', 'iron', 'netherite']) {
 }
 register(42, 'entity/elytra', 'entity/equipment/wings/elytra');
 register(46, 'item/broken_elytra', 'item/elytra_broken');
+register(32, 'item/scute', 'item/turtle_scute');
+for (const kind of ['block', 'item']) register(69, kind + '/chain', kind + '/iron_chain');
+for (const stem of ['creaking_heart', 'creaking_heart_top']) register(55, 'block/' + stem + '_active', 'block/' + stem + '_awake');
+for (const motif of ['archer', 'arms_up', 'prize', 'skull']) register(15, 'item/pottery_shard_' + motif, 'item/' + motif + '_pottery_sherd');
 for (const shield of ['shield_base', 'shield_base_nopattern']) {
   register(84, 'entity/' + shield, 'entity/shield/' + shield);
 }

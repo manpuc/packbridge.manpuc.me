@@ -1,4 +1,5 @@
 import { getTargetContext } from '../rules';
+import type { BedrockSlots } from './bedrock-atlas';
 import { isUnsafeObjectKey } from '../security';
 import { decodeImageToRgbaSync, encodeRgbaToPngSync } from './image';
 
@@ -179,7 +180,8 @@ const BEDROCK_ITEM_KEY_ALIASES: Record<string, string> = {
  */
 export function generateItemTexture(
   convertedItems: Set<string>,
-  extraEntries?: Record<string, string>
+  extraEntries?: Record<string, string>,
+  slots?: BedrockSlots
 ): string {
   const itemTexture: any = {
     resource_pack_name: "pack.name",
@@ -190,7 +192,7 @@ export function generateItemTexture(
   const addTexture = (key: string, textures: string) => {
     if (!key || isUnsafeObjectKey(key)) return;
     // A single path would replace Bedrock's ordered material or effect array.
-    if (ARMOR_SLOTS.includes(key) || key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) return;
+    if (ARMOR_SLOTS.includes(key) || /^(sword|axe|pickaxe|shovel|hoe)$/.test(key) || key.startsWith('potion_bottle_') || key.startsWith('tipped_arrow')) return;
     itemTexture.texture_data[key] = { textures };
   };
 
@@ -198,6 +200,11 @@ export function generateItemTexture(
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
     if (bedrockPath && bedrockPath.startsWith('textures/items/')) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, '');
+      const slot = slots?.get(texturePath);
+      if (slot && !ARMOR_SLOTS.includes(slot.key)) {
+        itemTexture.texture_data[slot.key] = { textures: slot.textures };
+        continue;
+      }
       const rawShortName = texturePath.split('/').pop() || '';
       const shortName = Object.hasOwn(BEDROCK_ITEM_KEY_ALIASES, rawShortName)
         ? BEDROCK_ITEM_KEY_ALIASES[rawShortName]
