@@ -22,6 +22,15 @@ function stem(root: string, name: string) {
   return root + (name.startsWith('models/') ? name : 'entity/' + name);
 }
 
+export function isStaticMobMetadata(bytes: Uint8Array) {
+  try {
+    const meta = parseJsonc(strFromU8(bytes));
+    return !!meta && typeof meta === 'object' && !Array.isArray(meta) && !('animation' in meta);
+  } catch {
+    return false;
+  }
+}
+
 // 1.21.5 added 32 empty rows below these two sheets. No interpolation, and
 // never crop a painted row or an animation strip. Treat companions as a unit.
 function pigCanvas(files: Entry[], upgrade: boolean, changes: Map<string, Uint8Array>): boolean {
@@ -29,8 +38,7 @@ function pigCanvas(files: Entry[], upgrade: boolean, changes: Map<string, Uint8A
   try {
     for (const { path, bytes } of files) {
       if (path.endsWith('.mcmeta')) {
-        const meta = parseJsonc(strFromU8(bytes));
-        if (!meta || typeof meta !== 'object' || 'animation' in meta) return false;
+        if (!isStaticMobMetadata(bytes)) return false;
         continue;
       }
       const size = getPngDimensions(bytes);
@@ -52,7 +60,7 @@ function pigCanvas(files: Entry[], upgrade: boolean, changes: Map<string, Uint8A
   }
 }
 
-// The same nine unmirrored boxes are used on both sides of BE 1.21.50.
+// The same nine unmirrored boxes are used across JE 1.21.4 and BE 1.21.50.
 // Old top/bottom faces overlap; a downgrade is only possible when all
 // samples targeting the same texel agree, including material channels.
 function magmaCube(file: Entry, upgrade: boolean, width: number) {
@@ -277,6 +285,10 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
     const stages = slots.get(name);
     const from = stages?.findLast(([id]) => src <= rank.get(id)!)?.[1];
     const to = stages?.findLast(([id]) => dst <= rank.get(id)!)?.[1];
+    if (java && source === '1.8.0' && name === 'zombie/zombie_villager' && to) {
+      plan.set(path, { target: path, warning: 'Both zombie villager paths exist in this Java release. Active skin unverified; original kept' });
+      continue;
+    }
     const changed = java
       ? (crosses('1.21.5') && /^cow\/(?:cow|(?:red|brown)_mooshroom|mooshroom_(?:red|brown)|(?:temperate_cow|cow_temperate))$/.test(name)) ||
         (crosses('1.13.0') && (name.startsWith('horse/') || name.startsWith('equipment/horse_body/'))) ||
@@ -296,7 +308,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
       plan.set(path, { target: path, warning: missing });
       continue;
     }
-    const magmaUV = !java && crosses('1.21.50') && (from === 'slime/magmacube' || from === 'slime/magmacube_v2');
+    const magmaUV = crosses(java ? '1.21.4' : '1.21.50') && (from === 'slime/magmacube' || from === 'slime/magmacube_v2');
     if (!java && (incompleteReference(source, from ?? name) || incompleteReference(target, to ?? name) || (nearby && (magmaUV || from !== to)))) {
       plan.set(path, { target: path, warning: unverified });
       continue;
@@ -331,6 +343,11 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
     }
     const magma = magmaBoundary && /\/slime\/magmacube(?:_v2)?$/.test(from);
     if (magma && override === null) warning = custom;
+    if (java && magmaUV) {
+      if (!enableModelConversion) warning = 'Magma cube UV conversion requires model Beta; original files kept';
+      else if ([...bindings.identifiers].some(id => /^(?:magma_?cube|lava_?slime)\d*$/.test(id))) warning = custom;
+      else if (!hasColor) warning = 'Source magma cube color missing; original files kept';
+    }
     let width = 0;
     for (const file of primary) {
       if (warning) break;
@@ -340,6 +357,10 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
         else warning = custom;
       } else if (magmaUV) {
         try {
+          if (file.suffix.endsWith('.mcmeta')) {
+            if (!isStaticMobMetadata(file.bytes)) warning = layout;
+            continue;
+          }
           const image = magmaCube(file, src > dst, width);
           if (!image) warning = layout;
           else {

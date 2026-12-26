@@ -1,4 +1,4 @@
-import { chargeAlpha, copyDragonUnderside, hasPigOverlay, convertMagmaSheet, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
+import { chargeAlpha, copyDragonUnderside, hasPigOverlay, convertMagmaSheet, visitMobSheets, type Material, type MobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { alignDolphin } from './dolphin-textures';
@@ -127,14 +127,30 @@ export async function bundledMobDefinitions(entries: Iterable<[string, Uint8Arra
   return verified;
 }
 
-// JE 26.4 and BE 1.26.60/70. A pack
-// overriding the model keeps its existing routing and original pixel layout.
+// A generated texture name may predate the equipment slot it points to.
+// Only check standard worn layers. Inventory icons use a different atlas.
+function missingArmor(path: string, toBedrock: boolean, { java, babies, folders }: MobVersions) {
+  if (toBedrock) {
+    if (babies || java.packFormat < 69) return false;
+    if (/^assets\/minecraft\/textures\/entity\/equipment\/humanoid(?:_leggings)?\/copper\.png$/.test(path)) return true;
+    return folders && /^assets\/minecraft\/textures\/entity\/equipment\/humanoid_baby\/(?:chainmail|copper|diamond|gold|iron|leather(?:_overlay)?|netherite|turtle_scute)\.png$/.test(path);
+  }
+  if (!path.startsWith('textures/models/armor/')) return false;
+  const name = path.slice('textures/models/armor/'.length);
+  if (name === 'elytra.png') return java.packFormat < 2;
+  if (name === 'turtle_1.png') return java.packFormat < 4;
+  if (/^netherite_[12]\.png$/.test(name)) return java.packFormat < 6 && java.id !== '1.16.0';
+  if (/^copper_[12]\.png$/.test(name)) return babies && java.packFormat < 69;
+  return babies && !folders && /^(?:chainmail|copper|diamond|gold|iron|leather|netherite|turtle_scute)_baby\.png$/.test(name);
+}
+
+// A pack overriding the model keeps its existing routing and original pixel layout.
 export function createVanillaReferences(
   toBedrock: boolean,
   entries: Iterable<[string, Uint8Array]>,
   bindings: { identifiers: Set<string>; textures: Set<string> },
   includeCurrent: boolean,
-  versions: ReturnType<typeof mobVersions>,
+  versions: MobVersions | undefined,
 ) {
   const overridden = new Set<string>();
   const present = new Set<string>();
@@ -176,7 +192,8 @@ export function createVanillaReferences(
       if (/\.tga$/i.test(path)) tga.add(png);
     }
     if (toBedrock) {
-      const item = /^assets\/minecraft\/equipment\/([a-z_]+)\.json$/i.exec(path)?.[1];
+      const item = /^assets\/minecraft\/equipment\/([a-z_]+)\.json$/i.exec(path)?.[1] ??
+        (versions?.java.id === '1.21.2' && path === 'assets/minecraft/models/equipment/turtle_scute.json' ? 'turtle_scute' : undefined);
       if (item === 'leather' && versions && !usesStandardLayer(bytes, 'horse_body', item, versions.java.packFormat >= 75)) {
         overridden.add('horse_leather');
       }
@@ -224,7 +241,8 @@ export function createVanillaReferences(
     }
   }
   const references = new Map<string, VanillaReference>();
-  for (const pair of includeCurrent ? pairs : []) {
+  for (const pair of pairs) {
+    if (!includeCurrent && !(pair.role === 'helmet' && versions && versions.java.packFormat >= 42)) continue;
     const source = toBedrock ? pair.je : pair.be;
     const mapped = getTargetContext(source, toBedrock ? 'java-to-bedrock' : 'bedrock-to-java');
     const generic = toBedrock ? source.slice('assets/minecraft/'.length) : 'assets/minecraft/' + source;
@@ -250,7 +268,7 @@ export function createVanillaReferences(
   }
   for (const { je, be, old, role } of modelSheets) {
     const legacyHorse = role === 'mount' && versions && versions.java.packFormat < 4;
-    if (!includeCurrent && !legacyHorse) continue;
+    if (!includeCurrent && !(role === 'mount' && versions && versions.java.packFormat < 55)) continue;
     if (toBedrock && ((role === 'mount' && !legacyHorse) || role === 'villager')) continue;
     const javaPath = java + 'entity/' + je + '.png';
     const bedrockPath = 'textures/entity/' + be + '.png';
@@ -268,6 +286,13 @@ export function createVanillaReferences(
     if (legacyHorse && !custom) {
       references.set(source, { target, width: 64, height: 64, custom, shift: 0,
         blocked: 'Horse models before Java 1.13 use a different texture layout' });
+      if (!toBedrock && previous) {
+        // A pack can still contain the horse_v1 128x128 skin alongside horse2.
+        // The zombie horse under that old name changed to 64x64 in BE 1.26.50.
+        references.set(previous, { target, model: role, width: 128, height: 128, custom, shift: 0,
+          blocked: versions.babies && je === 'horse/horse_zombie'
+            ? 'This Bedrock zombie horse no longer has the Java 1.12 horse layout' : undefined });
+      }
       continue;
     }
     const side = role === 'bat' ? 32 : 64;
@@ -292,7 +317,7 @@ export function createVanillaReferences(
       references.set(alias, { ...ref, blocked: 'Inactive model sheet. Expected ' + source });
     }
   }
-  if (versions) visitMobSheets(versions, (model, je, be, width, height, material, old, blocked) => {
+  if (versions) visitMobSheets(versions, toBedrock, (model, je, be, width, height, material, old, blocked) => {
     const j = je && java + 'entity/' + je + '.png';
     const b = be && 'textures/entity/' + be + '.png';
     const source = toBedrock ? j : b;
@@ -336,9 +361,9 @@ export function createVanillaReferences(
       return;
     }
 
-    const target = destination && toBedrock && material && material !== 'frostbite' && !combinedPig && !tack && !alternate ? destination.replace('.png', '.tga') : destination;
+    const target = destination && toBedrock && material && material !== 'frostbite' && material !== 'muzzle' && !combinedPig && !tack && !alternate ? destination.replace('.png', '.tga') : destination;
     const pig = model === 'pig' && (be === 'pig/pig' || be === 'pig/pig_v3' || be === 'saddle_v2' || combinedPig);
-    const javaHeight = pig ? (versions.java.packFormat >= 55 ? 64 : 32)
+    const javaHeight = pig || material === 'muzzle' ? (versions.java.packFormat >= 55 ? 64 : 32)
       : material === 'magma' ? (versions.java.packFormat >= 46 ? 64 : 32) : height;
     const ref: VanillaReference = {
       model, width, height: toBedrock ? javaHeight : height, material, custom,
@@ -349,8 +374,10 @@ export function createVanillaReferences(
       swapSaddle: be === 'saddle_v2',
       legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
       shared: spider || material === 'collar' || tack || !!alternate,
-      preferTga: !toBedrock && (!!material || pig) && tga.has(source),
-      blocked: blocked ?? (!target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
+      preferTga: !toBedrock && material !== 'muzzle' && (!!material || pig) && tga.has(source),
+      blocked: blocked ?? (!target && source.endsWith('_baby.png')
+        ? 'No separate baby ' + model + ' sheet in the selected target version'
+        : !target ? 'No matching ' + model + ' sheet in the selected target version' : undefined),
     };
     if (state && !toBedrock && companion) {
       // Keep the ordinary image independent. Only the secondary skin
@@ -363,7 +390,13 @@ export function createVanillaReferences(
     }
     const inactive = { ...ref, blocked: 'Inactive model sheet. Expected ' + source };
     if (!toBedrock && old && !bindings.textures.has('textures/entity/' + old)) {
-      references.set('textures/entity/' + old + '.png', inactive);
+      const prior = 'textures/entity/' + old + '.png';
+      if (destination && material === 'muzzle') {
+        references.set(prior, { ...ref, material: undefined, height: 32, changeHeight: false });
+        if (present.has(prior)) ref.blocked = 'Matching flat cow skin already present: ' + prior;
+        return;
+      }
+      references.set(prior, inactive);
     }
     if (!destination || !present.has(source)) return;
     const alias = toBedrock ? 'assets/minecraft/' + destination : destination.slice('assets/minecraft/'.length);
@@ -373,6 +406,11 @@ export function createVanillaReferences(
   return (path: string, pbr = false) => {
     const source = path.toLowerCase().replace(/\.tga$/, '.png');
     const ref = references.get(source);
+    if (!ref && versions && missingArmor(source, toBedrock, versions) &&
+        !overridden.has('helmet') && !bindings.textures.has(source.slice(0, -4))) {
+      return { target: source, width: 64, height: 32, custom: false, shift: 0,
+        blocked: 'No matching worn equipment layer in the selected target version' } as VanillaReference;
+    }
     if (ref?.model === 'slime' && !ref.custom && canonicalSlime && source === slime && path !== slime) {
       return { ...ref, blocked: 'Preferred exact slime PNG is present' };
     }
@@ -405,6 +443,32 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr?
   if (!sheet) return null;
   if (ref.model === 'dolphin') return alignDolphin(sheet, ref.target.startsWith('textures/'), pbr === 'normal');
   if (ref.material === 'magma') return convertMagmaSheet(sheet, !!ref.changeHeight, ref.target.endsWith('.tga'), !!pbr);
+  if (ref.material === 'muzzle') {
+    // Both modern 6x3 fronts begin at (2,34). They cover the bottom
+    // three rows of the 8x8 face at (6,6). All other old faces stay put.
+    const { width, rgba } = sheet;
+    const scale = width / 64;
+    if (!pbr) {
+      // Depth is two on Java and one on Bedrock. Refuse extra lower
+      // artwork or a see-through front: there is no second layer on target.
+      const depth = ref.target.startsWith('textures/') ? 2 : 1;
+      for (let y = 32 * scale; y < width; y++) {
+        const caps = y < 34 * scale;
+        const side = (caps ? 2 : 2 - depth) * scale;
+        for (let x = 0; x < width; x++) {
+          const alpha = rgba[(y * width + x) * 4 + 3];
+          if (y < (34 - depth) * scale || y >= 37 * scale || x < side || x >= 16 * scale - side) {
+            if (alpha) return null;
+          } else if (!caps && x >= 2 * scale && x < 8 * scale && alpha !== 255) return null;
+        }
+      }
+    }
+    for (let row = 0; row < 3 * scale; row++) {
+      const start = ((34 * scale + row) * width + 2 * scale) * 4;
+      rgba.copyWithin(((11 * scale + row) * width + 7 * scale) * 4, start, start + 24 * scale);
+    }
+    return encodeRgbaToPngSync(width, width / 2, rgba.subarray(0, width * width * 2));
+  }
   if (ref.copyWing) {
     copyDragonUnderside(sheet);
     return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);

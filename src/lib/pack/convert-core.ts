@@ -70,7 +70,7 @@ import {
   type CropBox
 } from './processors/gui';
 import { decideCollisionAction } from '../../../scripts/collision-guard';
-import { planSameEditionMobs } from './processors/same-edition-mobs';
+import { isStaticMobMetadata, planSameEditionMobs } from './processors/same-edition-mobs';
 import { createModelAssetFilter, getBedrockModelBindings, getJavaCemBindings, isVanillaEntityTexture } from './processors/model-texture-scope';
 import {
   convertVanillaEntityTexture,
@@ -441,7 +441,7 @@ export async function convertBuffer(
 
   const formatTargetJavaPath = (jPath: string): string => {
     if (direction === 'bedrock-to-java' || (direction === 'java-to-java' && sourcePackFormat !== targetJavaVersion.packFormat)) {
-      jPath = javaTextureForFormat(jPath, targetJavaVersion.packFormat);
+      jPath = javaTextureForFormat(jPath, targetJavaVersion.packFormat, targetJavaVersion.id);
     }
     const formatted = targetJavaVersion.packFormat <= 3
       ? downgradeLegacyPath(jPath, targetJavaVersion.packFormat)
@@ -541,7 +541,7 @@ export async function convertBuffer(
     direction.endsWith('-java') ? targetJavaVersion : targetBedrockVersion,
   );
   const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
-    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles)
+    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true)
     : planSameEditionMobs('bedrock', sourceBedrockId, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
   const skipModelAsset = !options.enableModelConversion && crossEdition
     ? createModelAssetFilter(direction, activeFiles())
@@ -656,6 +656,7 @@ export async function convertBuffer(
   const javaPaintings = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
   let unpackedPaintingAtlas = false;
   const MAGMA_PBR_WARNING = 'Cannot align the magma cube PBR map to the shared target UV faces';
+  const MUZZLE_WARNING = 'Flat cow model: only the front of the raised muzzle fits on the face';
   const pendingBedrockPbrGroups = new Map<string, PendingBedrockPbrGroup>();
   let bedrockWater: ReturnType<typeof planBedrockWater> | undefined;
   let ocean: ReturnType<typeof oceanAppearance>;
@@ -1172,7 +1173,7 @@ export async function convertBuffer(
           continue;
         }
       }
-      let primary = javaTextureForFormat(relativePath, sourcePackFormat);
+      let primary = javaTextureForFormat(relativePath, sourcePackFormat, sourceJavaVersion?.id);
       if (javaLeatherIcons && /\/items?\/leather_/i.test(relativePath)) {
         const icon = relativePath.toLowerCase().replace('/items/', '/item/').replace(/\.tga$/, '.png');
         if (isJavaLeatherIcon(icon.replace(/_[ns]\.png$/, '.png'))) primary = icon;
@@ -1291,12 +1292,23 @@ export async function convertBuffer(
 
       let vanillaTextureWarning = fontAsset ? 'Font asset copied without glyph or layout conversion (Beta)' : undefined;
       if (crossEdition && options.enableModelConversion && !mobPair &&
-          /\/entity\/(?:blaze|dolphin|slime|frostbite|zombie\/(?:drowned|frostbite))[./_]/i.test(relativePath)) {
+          /^(?:assets\/minecraft\/)?textures\/entity\/(?:blaze|dolphin|slime|frostbite|cow|horse2?|(?:zombie_)?villager2?|phantom|zombie\/(?:drowned|frostbite|zombie_baby))[./_]/i.test(relativePath)) {
         vanillaTextureWarning = 'Unverified renderer for this version pair. The fallback path and UVs may not be used in game';
+      }
+      if (/^(?:assets\/minecraft\/)?textures\/entity\/chest\/(?:double_normal|ender|(?:normal|trapped)(?:_double|_left|_right)?)\.(?:png|tga)$/i.test(relativePath) &&
+          (direction.startsWith('java-') && sourcePackFormat >= 5) !== (direction.endsWith('-java') && targetJavaVersion.packFormat >= 5)) {
+        vanillaTextureWarning = 'Java 1.15 changed chest UVs and split double chests. Original sheet preserved without rebuilding the layout';
+      }
+      if (/^(?:assets\/minecraft\/)?textures\/(?:entity\/sign(?:s\/oak)?|block\/oak_sign)\.(?:png|tga)$/i.test(relativePath) &&
+          (direction.startsWith('java-') && sourcePackFormat >= 88) !== (direction.endsWith('-java') && targetJavaVersion.packFormat >= 88)) {
+        vanillaTextureWarning = 'Java 26.2 uses a different oak sign block model. Original sheet preserved without rebuilding the layout';
       }
       // The four indexed armor icons also use the same dye mask in Bedrock 1.26.60.
       const convertLeather = vanillaPair || isBedrock26LeatherToJava264 ||
         (javaLeatherIcons && isJavaLeatherIcon(relativePath));
+      if (mobPair && !convertLeather && /^(?:assets\/minecraft\/)?textures\/models\/armor\/(?:cloth_[12]|leather_(?:layer_)?[12](?:_overlay)?)\.(?:png|tga)$/i.test(relativePath)) {
+        vanillaTextureWarning = 'Armor image preserved without converting the dye mask and fixed trim for this version pair';
+      }
       const reference = referenceFor?.(relativePath);
       if (reference?.preferTga && /\.png$/i.test(relativePath)) {
         recordTrackedSkip(path, 'Preferred Bedrock model TGA is present', 'UNSUPPORTED_TARGET', true);
@@ -2013,7 +2025,14 @@ export async function convertBuffer(
         recordClassifiedSkip(path, 'Java model textures require PNG', 'UNSUPPORTED_TARGET', true);
         continue;
       }
+      // Color paths sort before their .mcmeta, even when the ZIP order is reversed.
+      if (toBedrock && reference?.changeHeight && (reference.material === 'muzzle' || reference.material === 'magma') &&
+          sourceFiles[path + '.mcmeta'] && !isStaticMobMetadata(sourceFiles[path + '.mcmeta'])) {
+        recordTrackedSkip(path, 'Cannot remap animated or unverified model UVs', 'UNSUPPORTED_TARGET', true);
+        continue;
+      }
       if (reference?.custom) vanillaTextureWarning = 'Custom model detected; original texture layout and mapping preserved';
+      else if (reference?.material === 'muzzle') vanillaTextureWarning = MUZZLE_WARNING;
       else if (reference?.model === 'dolphin') vanillaTextureWarning = toBedrock
         ? 'The shared Java dolphin fin is mirrored and extended by one texel at each tip'
         : 'Java shares one dolphin fin. Only the inner seven units of the left fin transfer';
@@ -2581,6 +2600,7 @@ export async function convertBuffer(
           const aligned = alignVanillaSheet(finalBytes, reference);
           if (!aligned) {
             const reason = reference.material === 'magma' ? 'Invalid magma cube dimensions, material alpha or conflicting shared face colors'
+              : reference.material === 'muzzle' ? 'Expected a 64x64 cow skin with an opaque muzzle front and no other lower artwork'
               : reference.changeHeight ? 'Invalid pig sheet size or painted pixels outside the target pig UVs'
               : reference.material === 'glow' || reference.material === 'charge'
               ? 'Unsupported ' + reference.model + ' dimensions or material alpha'
@@ -3583,6 +3603,8 @@ export async function convertBuffer(
         const formattedBase = formatTargetJavaPath(baseJava);
         const zombie = sharedAdultSheets && options.enableModelConversion === true && BE_ZOMBIE.test(group.baseBedrockTexturePath);
         const villager = BE_ZOMBIE_VILLAGER.test(group.baseBedrockTexturePath);
+        const flatCow = mobPair?.babies && mobPair.java.packFormat < 55 && !reference?.custom &&
+          (reference?.model === 'cow' || reference?.model === 'mooshroom');
         const entity = options.enableModelConversion && isVanillaEntityTexture(group.baseBedrockTexturePath.toLowerCase());
         const checkLayout = !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
@@ -3602,7 +3624,8 @@ export async function convertBuffer(
               const dims = getPngDimensions(colorPng);
               if (dims) javaOutputPngDims.set(formattedBase, dims);
               report.convertedCount++;
-              recordTrackedConverted({ filename: group.colorAliasFile.sourcePath, status: 'converted', outputPath: formattedBase });
+              recordTrackedConverted({ filename: group.colorAliasFile.sourcePath, status: 'converted', outputPath: formattedBase,
+                ...(reference?.material === 'muzzle' && { warning: true, reason: MUZZLE_WARNING }) });
               producedAny = true;
             } else if (group.colorAliasOwned) {
               if (modelAlias) deferTrackedSkip(group.colorAliasFile.sourcePath, 'Unsupported model color alias layout or alpha', 'UNSUPPORTED_TARGET', true);
@@ -3626,14 +3649,15 @@ export async function convertBuffer(
         const color = checkLayout ? writtenColorLayout(formattedBase, reference?.changeHeight) : null;
         // sourceFiles may already have been released. Only the actual winner, including
         // its active subpack, can identify the material.
-        const winner = villager || water ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
+        const winner = villager || flatCow || water ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
           .replace(/^subpacks\/[^/]+\//, '').replace(/\.tga$/i, '.png').toLowerCase() : undefined;
-        const otherVillager = villager && !producedAny && winner !== group.baseBedrockTexturePath.toLowerCase();
+        const otherModel = (villager || flatCow) && !producedAny && winner !== group.baseBedrockTexturePath.toLowerCase();
         const otherWater = water && (winner !== water.color || group.baseBedrockTexturePath.toLowerCase() !== water.material || water.noMaps);
-        if (checkLayout && (!color || otherVillager || otherWater || reference?.blocked)) {
+        if (checkLayout && (!color || otherModel || otherWater || reference?.blocked)) {
           const reason = reference?.blocked ? reference.blocked
             : otherWater ? 'Water PBR belongs to a different or missing color texture'
-            : color ? 'Zombie villager PBR belongs to a different color texture' : 'No converted color texture for this PBR map';
+            : !color ? 'No converted color texture for this PBR map'
+            : flatCow ? 'Cow PBR belongs to a different color texture' : 'Zombie villager PBR belongs to a different color texture';
           for (const src of [group.textureSetSourcePath, group.colorAliasOwned ? group.colorAliasFile?.sourcePath : undefined,
             group.merFile?.sourcePath, group.normalFile?.sourcePath, group.heightmapFile?.sourcePath]) {
             if (src) deferTrackedSkip(src, reason, 'UNSUPPORTED_TARGET', true);
