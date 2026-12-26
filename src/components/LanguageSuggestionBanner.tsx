@@ -150,7 +150,7 @@ export default function LanguageSuggestionBanner() {
           background: var(--color-surface);
           backdrop-filter: blur(24px) saturate(180%);
           -webkit-backdrop-filter: blur(24px) saturate(180%);
-          border: 1px solid var(--color-border);
+          border: none;
           border-radius: var(--radius-full);
           box-shadow: var(--shadow-md), 0 8px 32px rgba(0, 0, 0, 0.12);
           color: var(--color-text);
@@ -199,8 +199,7 @@ export default function LanguageSuggestionBanner() {
         }
 
         .toast-btn-action:hover {
-          opacity: 0.9;
-          transform: scale(1.02);
+          background: #0052a3;
         }
 
         .toast-btn-action:active {

@@ -27,6 +27,7 @@ const ja: Translation = {
 	dropzoneTitle: "ファイルをドロップするか選択",
 	dropzoneTitleMobile: "タップしてファイルを選択",
 	dropzoneSubtitle: ".zip または .mcpack 形式に対応",
+	btnSelectFile: "ファイルを選択",
 	dropzoneProcessing: "処理中...",
 	dropzonePrivacyBadge: "100% クライアント処理 • ファイルは外部サーバーに送信されません",
 	sourceVersion: "変換元のバージョン",

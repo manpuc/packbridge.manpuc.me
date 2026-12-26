@@ -1,7 +1,5 @@
 ---
 import Layout from "@/layouts/Layout.astro";
-import ThemeToggle from "@/components/ThemeToggle";
-import LangToggle from "@/components/LangToggle";
 import Footer from "@/components/Footer.astro";
 import { getTranslation, SUPPORTED_LANGUAGES, type Language } from "@/lib/i18n";
 import { getConvertHubCopy } from "@/lib/seo/version-pages-i18n";
@@ -25,11 +23,6 @@ const hubCopy = getConvertHubCopy(typedLang);
 	breadcrumbs={[{ name: t.terms, path: `/${typedLang}/terms` }]}
 	noindex
 >
-	<div class="top-controls">
-		<LangToggle initialLang={typedLang} client:idle />
-		<ThemeToggle client:idle />
-	</div>
-
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={`/${typedLang}`} data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>

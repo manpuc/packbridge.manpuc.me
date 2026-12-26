@@ -85,7 +85,7 @@ export function InAppBrowserNotice({ t }: { t: Translation }) {
           background: var(--color-surface);
           backdrop-filter: blur(24px) saturate(180%);
           -webkit-backdrop-filter: blur(24px) saturate(180%);
-          border: 1px solid var(--color-border);
+          border: none;
           border-radius: var(--radius-md);
           box-shadow: var(--shadow-md);
           color: var(--color-text);

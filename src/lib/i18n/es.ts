@@ -27,6 +27,7 @@ const es: Translation = {
 	dropzoneTitle: "Suelta tu paquete aquí o haz clic para buscar",
 	dropzoneTitleMobile: "Toca para seleccionar tu paquete",
 	dropzoneSubtitle: "Soporta archivos .zip o .mcpack",
+	btnSelectFile: "Seleccionar archivo",
 	dropzoneProcessing: "Procesando...",
 	sourceVersion: "Versión de origen",
 	targetVersion: "Versión de destino",

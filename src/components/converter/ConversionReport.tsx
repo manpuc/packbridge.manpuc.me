@@ -1,36 +1,174 @@
-import React, { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo, type ChangeEvent } from 'react';
 import { motion } from 'framer-motion';
-import { Download, RefreshCw, AlertCircle, ChevronDown, Search, ChevronLeft, ChevronRight, FileDown } from 'lucide-react';
+import { ChevronDown, Search, ChevronLeft, ChevronRight, FileDown } from 'lucide-react';
+import { PackFallbackIcon } from './DropZone';
 import type { PackReport, ConversionResult } from '@/lib/pack/types';
 import type { Translation } from '@/lib/i18n';
 
 import { trackEvent } from '@/lib/analytics';
 
-interface ConversionReportProps {
+interface ConversionReportCardProps {
   report: PackReport;
   downloadUrl: string | null;
   fileName: string;
   direction: string;
+  iconUrl?: string | null;
+  story?: { sourceText: string; targetText: string } | null;
+  showDetails: boolean;
+  onToggleDetails: () => void;
   onReset: () => void;
   t: Translation;
 }
 
-const springTransition = { type: "spring", stiffness: 400, damping: 30 } as const;
+interface ConversionReportDrawerProps {
+  report: PackReport;
+  fileName: string;
+  direction: string;
+  showDetails: boolean;
+  t: Translation;
+}
+
+const glideTransition = { type: "spring", stiffness: 360, damping: 34 } as const;
 const PAGE_SIZE = 20;
 
-export function ConversionReport({
+export function ConversionReportCard({
   report,
   downloadUrl,
   fileName,
   direction,
+  iconUrl,
+  story,
+  showDetails,
+  onToggleDetails,
   onReset,
   t
-}: ConversionReportProps) {
-  const [showDetails, setShowDetails] = useState(false);
-  const [hasEverOpened, setHasEverOpened] = useState(false);
+}: ConversionReportCardProps) {
+  const [iconError, setIconError] = useState(false);
+
+  useEffect(() => {
+    setIconError(false);
+  }, [iconUrl]);
+
+  const nonConvertedCount = useMemo(() => {
+    return report.details.filter((d: ConversionResult) => d.status !== 'converted' || Boolean(d.warning)).length;
+  }, [report.details]);
+
+  const outputExt = direction.endsWith('bedrock') ? 'mcpack' : 'zip';
+  const outputFileName = `${fileName.replace(/\.(zip|mcpack)$/i, '')}_converted.${outputExt}`;
+  const hasIssues = nonConvertedCount > 0;
+  const toggleLabel = hasIssues
+    ? `${t.unsupportedTitle} (${nonConvertedCount})`
+    : t.reportTitle;
+
+  return (
+    <>
+      <div className="report-pack-header">
+        <motion.div
+          layoutId="pb-pack-icon"
+          layout="position"
+          transition={glideTransition}
+          className="report-pack-icon-wrap"
+        >
+          {iconUrl && !iconError ? (
+            <img
+              src={iconUrl}
+              alt="Pack Icon"
+              className="report-pack-icon-img"
+              onError={() => setIconError(true)}
+            />
+          ) : (
+            <div className="report-pack-icon-fallback">
+              <PackFallbackIcon />
+            </div>
+          )}
+        </motion.div>
+        <div className="converter-pack-meta">
+          <h2 className="report-pack-name" title={outputFileName}>
+            {outputFileName}
+          </h2>
+          <p className="converter-pack-sub" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {`${report.convertedCount} / ${report.totalFiles} ${t.countConverted}`}
+            {story ? ` · ${story.sourceText} → ${story.targetText}` : ''}
+          </p>
+        </div>
+      </div>
+
+      <motion.div
+        key="complete-body"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: "easeOut" }}
+        className="report-complete-body"
+      >
+        {downloadUrl && (
+          <a
+            href={downloadUrl}
+            download={outputFileName}
+            onClick={() => {
+              trackEvent('pack_download', { format: outputExt, direction });
+            }}
+            className="report-download-btn primary"
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="report-btn-icon"
+              aria-hidden="true"
+            >
+              <path d="M12 5v14" />
+              <path d="M6.5 13.5 12 19l5.5-5.5" />
+            </svg>
+            <span>{t.btnDownload}</span>
+          </a>
+        )}
+
+        <div className="report-utility-row">
+          <button
+            type="button"
+            className="report-ghost-btn"
+            onClick={onToggleDetails}
+            aria-expanded={showDetails}
+          >
+            <span>{toggleLabel}</span>
+            <span className="t-acc-chevron" data-open={showDetails ? "true" : "false"} aria-hidden="true">
+              <ChevronDown size={16} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="report-ghost-btn"
+            onClick={onReset}
+          >
+            <span>{t.btnReset}</span>
+          </button>
+        </div>
+      </motion.div>
+    </>
+  );
+}
+
+export function ConversionReportDrawer({
+  report,
+  fileName,
+  direction,
+  showDetails,
+  t
+}: ConversionReportDrawerProps) {
+  const [hasEverOpened, setHasEverOpened] = useState(showDetails);
   const [filterType, setFilterType] = useState<'all' | 'error' | 'skipped' | 'warning'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    if (showDetails && !hasEverOpened) setHasEverOpened(true);
+  }, [showDetails, hasEverOpened]);
 
   const nonConvertedDetails = useMemo(() => {
     return report.details.filter((d: ConversionResult) => d.status !== 'converted' || Boolean(d.warning));
@@ -64,11 +202,6 @@ export function ConversionReport({
     return filteredDetails.slice(start, start + PAGE_SIZE);
   }, [filteredDetails, currentPage, hasEverOpened]);
 
-  const handleToggleDetails = () => {
-    if (!hasEverOpened) setHasEverOpened(true);
-    setShowDetails((prev) => !prev);
-  };
-
   const handleExportTxt = () => {
     const lines: string[] = [
       `PackBridge Conversion Report - Skipped / Error Files`,
@@ -97,7 +230,7 @@ export function ConversionReport({
     URL.revokeObjectURL(url);
   };
 
-  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSearchChange = (e: ChangeEvent<HTMLInputElement>) => {
     setSearchQuery(e.target.value);
     setPage(1);
   };
@@ -107,296 +240,156 @@ export function ConversionReport({
     setPage(1);
   };
 
+  const total = report.totalFiles;
+  const okPct = total > 0 ? (report.convertedCount / total) * 100 : 0;
+  const skipPct = total > 0 ? (report.skippedCount / total) * 100 : 0;
+  const errPct = total > 0 ? (report.errorCount / total) * 100 : 0;
+  const hasIssues = nonConvertedDetails.length > 0;
+
   return (
-    <motion.div
-      key="report"
-      initial={{ opacity: 0, y: 24, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.95, y: -16 }}
-      transition={springTransition}
-      className="report-container"
-      style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
-    >
-      <motion.div layout className="card" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', maxWidth: '100%' }}>
-          <motion.h2
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2 }}
-            style={{ fontSize: '20px', fontWeight: 800, textAlign: 'center', margin: 0 }}
-          >
-            {t.summaryTitle}
-          </motion.h2>
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.04, duration: 0.2 }}
-            style={{
-              fontSize: '13px',
-              color: 'var(--color-text-muted)',
-              margin: 0,
-              maxWidth: '90%',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
-            }}
-            title={fileName}
-          >
-            {fileName}
-          </motion.p>
-        </div>
-
-        {/* 4 Staggered Metrics */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-          <SummaryItem label={t.countTotal} value={report.totalFiles} index={0} />
-          <SummaryItem label={t.countConverted} value={report.convertedCount} color="var(--color-success)" index={1} />
-          <SummaryItem label={t.countSkipped} value={report.skippedCount} color={report.skippedCount > 0 ? "var(--color-warning)" : undefined} index={2} />
-          <SummaryItem label={t.countErrors} value={report.errorCount} color={report.errorCount > 0 ? "var(--color-danger)" : undefined} index={3} />
-        </div>
-
-        {/* Action Buttons */}
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.08, duration: 0.2 }}
-          className="report-actions"
-        >
-          {downloadUrl && (
-            <a
-              href={downloadUrl}
-              download={`${fileName.replace(/\.(zip|mcpack)$/i, '')}_converted.${direction.endsWith('bedrock') ? 'mcpack' : 'zip'}`}
-              onClick={() => {
-                const format = direction.endsWith('bedrock') ? 'mcpack' : 'zip';
-                trackEvent('pack_download', { format, direction });
-              }}
-              className="report-download-btn primary"
-            >
-              <Download size={20} className="report-btn-icon" aria-hidden="true" />
-              <span>{t.btnDownload}</span>
-            </a>
-          )}
-          <button
-            type="button"
-            className="secondary report-reset-btn"
-            onClick={onReset}
-          >
-            <RefreshCw size={17} className="report-btn-icon" aria-hidden="true" />
-            <span>{t.btnReset}</span>
-          </button>
-        </motion.div>
-      </motion.div>
-
-      {(report.skippedCount > 0 || report.errorCount > 0 || warningCount > 0) && (
-        <motion.div
-          layout
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.12, duration: 0.2 }}
-          className="card unsupported-card"
-        >
-          <button
-            type="button"
-            className="unsupported-toggle-btn"
-            onClick={handleToggleDetails}
-            aria-expanded={showDetails}
-          >
-            <span style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
-              <AlertCircle size={18} color="var(--color-warning)" aria-hidden="true" />
-              <span style={{ color: 'var(--color-text)' }}>
-                {t.unsupportedTitle} ({nonConvertedDetails.length})
-              </span>
-            </span>
-            <div
-              className="t-acc-chevron"
-              data-open={showDetails ? "true" : "false"}
-              aria-hidden="true"
-            >
-              <ChevronDown size={18} style={{ color: 'var(--color-text-muted)' }} />
+    <div className="t-acc-panel" data-open={showDetails ? "true" : "false"}>
+        <div className="t-acc-panel-inner">
+          <div className="report-detail-panel">
+            <div className="report-ratio-wrap">
+              <div className="report-ratio-bar" aria-hidden="true">
+                {okPct > 0 && <div className="report-ratio-seg is-ok" style={{ width: `${okPct}%` }} />}
+                {skipPct > 0 && <div className="report-ratio-seg is-skip" style={{ width: `${skipPct}%` }} />}
+                {errPct > 0 && <div className="report-ratio-seg is-err" style={{ width: `${errPct}%` }} />}
+              </div>
+              <div className="report-ratio-counts">
+                <span className="report-ratio-main">
+                  {t.countConverted} {report.convertedCount} / {report.totalFiles}
+                </span>
+                <span>
+                  {t.countSkipped} {report.skippedCount} · {t.countErrors} {report.errorCount}
+                </span>
+              </div>
             </div>
-          </button>
 
-          <div className="t-acc-panel" data-open={showDetails ? "true" : "false"}>
-            <div className="t-acc-panel-inner">
-              {hasEverOpened && (
-                <div style={{ padding: '4px' }}>
-                  <div className="report-controls">
-                    <div className="report-search-box">
-                      <Search size={15} className="report-search-icon" aria-hidden="true" />
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={handleSearchChange}
-                        placeholder={t.reportSearchPlaceholder}
-                        aria-label={t.reportSearchPlaceholder}
-                        className="report-search-input"
-                      />
-                    </div>
-
-                    <div className="report-filter-bar">
-                      <div className="report-filter-tabs">
-                        <button
-                          type="button"
-                          className={`report-filter-btn ${filterType === 'all' ? 'active' : ''}`}
-                          aria-pressed={filterType === 'all'}
-                          onClick={() => handleFilterChange('all')}
-                        >
-                          {t.reportFilterAll} ({nonConvertedDetails.length})
-                        </button>
-                        {report.errorCount > 0 && (
-                          <button
-                            type="button"
-                            className={`report-filter-btn ${filterType === 'error' ? 'active' : ''}`}
-                            aria-pressed={filterType === 'error'}
-                            onClick={() => handleFilterChange('error')}
-                          >
-                            {t.statusError} ({report.errorCount})
-                          </button>
-                        )}
-                        {report.skippedCount > 0 && (
-                          <button
-                            type="button"
-                            className={`report-filter-btn ${filterType === 'skipped' ? 'active' : ''}`}
-                            aria-pressed={filterType === 'skipped'}
-                            onClick={() => handleFilterChange('skipped')}
-                          >
-                            {t.statusSkipped} ({report.skippedCount})
-                          </button>
-                        )}
-                        {warningCount > 0 && (
-                          <button
-                            type="button"
-                            className={`report-filter-btn ${filterType === 'warning' ? 'active' : ''}`}
-                            aria-pressed={filterType === 'warning'}
-                            onClick={() => handleFilterChange('warning')}
-                          >
-                            {t.statusWarning} ({warningCount})
-                          </button>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        className="report-export-btn"
-                        onClick={handleExportTxt}
-                        title={t.btnExportTxt}
-                      >
-                        <FileDown size={14} aria-hidden="true" />
-                        <span>{t.btnExportTxt}</span>
-                      </button>
-                    </div>
+            {hasIssues && hasEverOpened ? (
+              <>
+                <div className="report-controls" style={{ marginTop: 0, marginBottom: 0 }}>
+                  <div className="report-search-box">
+                    <Search size={15} className="report-search-icon" aria-hidden="true" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={handleSearchChange}
+                      placeholder={t.reportSearchPlaceholder}
+                      aria-label={t.reportSearchPlaceholder}
+                      className="report-search-input"
+                    />
                   </div>
 
-                  {filteredDetails.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--color-text-muted)', fontSize: '13px' }}>
-                      {t.reportNoMatches}
-                    </div>
-                  ) : (
-                    <div
-                      className="report-list"
-                      style={{ maxHeight: '340px', overflowY: 'auto' }}
-                    >
-                      {paginatedDetails.map((detail: ConversionResult, idx: number) => (
-                        <div
-                          key={`${detail.filename}-${detail.status}-${idx}`}
-                          className="report-item"
+                  <div className="report-filter-bar">
+                    <div className="report-filter-tabs">
+                      <button
+                        type="button"
+                        className={`report-filter-btn ${filterType === 'all' ? 'active' : ''}`}
+                        aria-pressed={filterType === 'all'}
+                        onClick={() => handleFilterChange('all')}
+                      >
+                        {t.reportFilterAll} ({nonConvertedDetails.length})
+                      </button>
+                      {report.errorCount > 0 && (
+                        <button
+                          type="button"
+                          className={`report-filter-btn ${filterType === 'error' ? 'active' : ''}`}
+                          aria-pressed={filterType === 'error'}
+                          onClick={() => handleFilterChange('error')}
                         >
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: 1 }}>
-                            <span style={{ fontWeight: 600, wordBreak: 'break-all', fontSize: '13px' }}>{detail.filename}</span>
-                            {detail.reason && (
-                              <span style={{ fontSize: '11px', color: 'var(--color-text-muted)', wordBreak: 'break-word' }}>
-                                {detail.reason}
-                              </span>
-                            )}
-                          </div>
-                          <span className={`status-badge status-${detail.status === 'error' ? 'error' : 'warning'}`} style={{ flexShrink: 0 }}>
-                            {detail.status === 'skipped' ? 'SKIP' : detail.status === 'converted' ? 'WARN' : 'ERR'}
-                          </span>
-                        </div>
-                      ))}
+                          {t.statusError} ({report.errorCount})
+                        </button>
+                      )}
+                      {report.skippedCount > 0 && (
+                        <button
+                          type="button"
+                          className={`report-filter-btn ${filterType === 'skipped' ? 'active' : ''}`}
+                          aria-pressed={filterType === 'skipped'}
+                          onClick={() => handleFilterChange('skipped')}
+                        >
+                          {t.statusSkipped} ({report.skippedCount})
+                        </button>
+                      )}
+                      {warningCount > 0 && (
+                        <button
+                          type="button"
+                          className={`report-filter-btn ${filterType === 'warning' ? 'active' : ''}`}
+                          aria-pressed={filterType === 'warning'}
+                          onClick={() => handleFilterChange('warning')}
+                        >
+                          {t.statusWarning} ({warningCount})
+                        </button>
+                      )}
                     </div>
-                  )}
 
-                  {totalPages > 1 && (
-                    <div className="report-pagination">
-                      <button
-                        type="button"
-                        className="report-page-btn"
-                        disabled={currentPage <= 1}
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      >
-                        <ChevronLeft size={14} aria-hidden="true" /> {t.reportPrev}
-                      </button>
-                      <span>
-                        {currentPage} / {totalPages}
-                      </span>
-                      <button
-                        type="button"
-                        className="report-page-btn"
-                        disabled={currentPage >= totalPages}
-                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      >
-                        {t.reportNext} <ChevronRight size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
+                    <button
+                      type="button"
+                      className="report-export-btn"
+                      onClick={handleExportTxt}
+                      title={t.btnExportTxt}
+                    >
+                      <FileDown size={14} aria-hidden="true" />
+                      <span>{t.btnExportTxt}</span>
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
-          </div>
-        </motion.div>
-      )}
-    </motion.div>
-  );
-}
 
-function SummaryItem({ label, value, color, index }: { label: string, value: number, color?: string, index: number }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        ...springTransition,
-        delay: 0.04 + index * 0.03
-      }}
-      className="summary-card-metric"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        padding: '12px 16px',
-        borderRadius: 'var(--radius-inner)',
-        backgroundColor: 'rgba(120, 120, 128, 0.06)',
-        border: '1px solid var(--color-border)',
-        gap: '4px',
-        overflow: 'hidden'
-      }}
-    >
-      <span
-        style={{
-          fontSize: '24px',
-          fontWeight: 800,
-          color: color || 'var(--color-text)',
-          lineHeight: 1.1,
-          fontVariantNumeric: 'tabular-nums'
-        }}
-      >
-        {value}
-      </span>
-      <span
-        style={{
-          fontSize: '11px',
-          fontWeight: 600,
-          color: 'var(--color-text-muted)',
-          textAlign: 'center',
-          maxWidth: '100%',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap'
-        }}
-        title={label}
-      >
-        {label}
-      </span>
-    </motion.div>
+                {filteredDetails.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '20px 12px', color: 'var(--color-text-muted)', fontSize: '13px' }}>
+                    {t.reportNoMatches}
+                  </div>
+                ) : (
+                  <div className="report-list" style={{ maxHeight: '320px', overflowY: 'auto' }}>
+                    {paginatedDetails.map((detail: ConversionResult, idx: number) => (
+                      <div key={`${detail.filename}-${detail.status}-${idx}`} className="report-item">
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: 1 }}>
+                          <span style={{ fontWeight: 600, wordBreak: 'break-all', fontSize: '13px' }}>{detail.filename}</span>
+                          {detail.reason && (
+                            <span style={{ fontSize: '12px', color: 'var(--color-text-muted)', wordBreak: 'break-word' }}>
+                              {detail.reason}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`report-status-text ${detail.status === 'error' ? 'is-error' : 'is-warning'}`}
+                        >
+                          {detail.status === 'skipped' ? 'SKIP' : detail.status === 'converted' ? 'WARN' : 'ERR'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {totalPages > 1 && (
+                  <div className="report-pagination">
+                    <button
+                      type="button"
+                      className="report-page-btn"
+                      disabled={currentPage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    >
+                      <ChevronLeft size={14} aria-hidden="true" /> {t.reportPrev}
+                    </button>
+                    <span>
+                      {currentPage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      className="report-page-btn"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    >
+                      {t.reportNext} <ChevronRight size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : !hasIssues ? (
+              <p className="report-clean-note">{t.summaryTitle}</p>
+            ) : null}
+          </div>
+        </div>
+      </div>
   );
 }

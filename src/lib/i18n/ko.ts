@@ -27,6 +27,7 @@ const ko: Translation = {
 	dropzoneTitle: "파일을 드롭하거나 클릭하여 선택",
 	dropzoneTitleMobile: "탭하여 파일 선택",
 	dropzoneSubtitle: ".zip 또는 .mcpack 형식 지원",
+	btnSelectFile: "파일 선택",
 	dropzoneProcessing: "처리 중...",
 	sourceVersion: "원본 버전",
 	targetVersion: "대상 버전",
