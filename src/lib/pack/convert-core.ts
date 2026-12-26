@@ -15,6 +15,7 @@ import {
 } from './processors/lang';
 import { javaToBedrockSounds, bedrockToJavaSounds, migrateJavaSounds, isPre116ModernJavaSounds } from './processors/sounds';
 import {
+  alignJavaConduit,
   generateTerrainTexture,
   getBedrockLeafSpec,
   synthesizeBedrockLeafTextures,
@@ -159,6 +160,7 @@ const INVALID_BE_SHIELD = /^textures\/entity\/(?:shield\/)?shield_base(?:_nopatt
 const BE_ZOMBIE_VILLAGER = /^textures\/entity\/(?:zombie_villager\/zombie_villager|zombie_villager2\/zombie-villager)\.png$/i;
 const BE_ZOMBIE = /^textures\/entity\/zombie\/(?:zombie|husk)\.png$/i;
 const PBR_SIZE_WARNING = 'PBR map must match the source size of the converted color texture';
+const JAVA_CONDUIT = /^assets\/minecraft\/textures\/entity\/conduit\/(?:base|open_eye|closed_eye)\.png$/;
 
 function getFileCompressionLevel(path: string): 0 | 1 {
   const dotIdx = path.lastIndexOf('.');
@@ -559,6 +561,7 @@ export async function convertBuffer(
   const referenceEngine = toBedrock ? options.bedrockVersionId ?? DEFAULT_BEDROCK_VERSION_ID
     : options.sourceBedrockVersionId ?? detectedSourceBedrockMinEngine?.join('.');
   const referenceBedrock = referenceEngine === '1.26.60' || referenceEngine === '1.26.70';
+  const conduitPair = toBedrock && referenceBedrock && !!sourceJavaVersion && sourcePackFormat >= 63 && sourcePackFormat <= 104;
   const referencePair = crossEdition && (toBedrock ? sourceJavaVersion?.id : options.javaVersionId) === '26.4.0' && referenceBedrock;
   // Java 26.3 and 26.4 share the four leather item models, layers and tint bindings.
   const javaLeatherIcons = toBedrock && (vanillaPair || referencePair ||
@@ -927,6 +930,7 @@ export async function convertBuffer(
   const targetFileDetails = new Map<string, ConversionResult>();
   // Only a committed vanilla crop/pad changes the input height. Custom models keep the color layout.
   const originalZombieHeights = new Map<string, number>();
+  const originalConduitSizes = new Map<string, { width: number; height: number }>();
   const writtenColorLayout = (target: string, changeHeight = false) => {
     const file = targetFiles[target];
     if (!Array.isArray(file) || !(file[0] instanceof Uint8Array)) return null;
@@ -1559,17 +1563,30 @@ export async function convertBuffer(
           }
           let labContent = content;
           let mergedMap: string | undefined;
+          const conduitSource = conduitPair && JAVA_CONDUIT.test(labPbrInfo.baseJavaTexturePath)
+            ? packRoot + labPbrInfo.baseJavaTexturePath : undefined;
           // Direct mappings need a real color winner too, even without a UV rule.
-          if (reference || baseBedrock === 'textures/entity/shield.png' || displayTextureFormat(baseBedrock) ||
+          if (conduitSource || reference || baseBedrock === 'textures/entity/shield.png' || displayTextureFormat(baseBedrock) ||
               /^textures\/blocks\/water_(still|flow)(?:_grey)?\.png$/.test(baseBedrock) ||
               (options.enableModelConversion && isVanillaEntityTexture(labPbrInfo.baseJavaTexturePath.toLowerCase()))) {
-            const color = writtenColorLayout(baseBedrock, reference?.changeHeight);
+            const color = conduitSource && targetFileWinners.get(baseBedrock) !== conduitSource
+              ? null : writtenColorLayout(baseBedrock, reference?.changeHeight);
+            const original = conduitSource ? originalConduitSizes.get(conduitSource) : undefined;
             const dims = getPngDimensions(content);
-            if (!color || !dims || dims.width !== color.width || dims.height !== color.sourceHeight) {
+            if (!color || !dims || dims.width !== (original?.width ?? color.width) || dims.height !== (original?.height ?? color.sourceHeight)) {
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (reference?.material === 'tack' && reference.companion && saddledBodies.has(baseBedrock)) {
+            if (conduitSource && original) {
+              // Alpha is material data here. Use the color winner's layout, never its opacity as a mask.
+              const img = decodePngToRgbaSync(content);
+              const aligned = img && alignJavaConduit(img, conduitSource.endsWith('/base.png'), true);
+              if (!aligned) {
+                recordTrackedSkip(path, 'Failed to align Java conduit PBR map', 'FORMAT_OR_DECODE_FAILED', true);
+                continue;
+              }
+              labContent = aligned;
+            } else if (reference?.material === 'tack' && reference.companion && saddledBodies.has(baseBedrock)) {
               const peer = reference.companion.replace(/\.png$/, labPbrInfo.type === 'specular' ? '_s.png' : '_n.png');
               const bytes = sharedInputs.get(peer) ?? sourceFiles[packRoot + peer];
               const joined = bytes && mountMaterialMap(content, peer, bytes);
@@ -2251,13 +2268,22 @@ export async function convertBuffer(
         if (conduitParticle) {
           note = 'Conduit break particle kept separately, not used for the placed block';
           isWarning = true;
-        } else if (toBedrock && sourcePackFormat >= 4 &&
-                   /^assets\/minecraft\/textures\/entity\/conduit\/(base|open_eye|closed_eye)\.png$/.test(relativePath)) {
-          if (!decodePngToRgbaSync(content)) {
+        } else if (toBedrock && sourcePackFormat >= 4 && JAVA_CONDUIT.test(relativePath)) {
+          const img = decodePngToRgbaSync(content);
+          if (!img) {
             recordClassifiedSkip(path, 'Invalid Java conduit PNG', 'FORMAT_OR_DECODE_FAILED', true);
             continue;
           }
-          note = 'Conduit UV alignment is unverified. Original canvas preserved';
+          // IHDR bit depth is at offset 24. Preserve 16-bit samples and custom animation layouts.
+          const aligned = conduitPair && content[24] !== 16 && !javaSourcePaths?.has(path + '.mcmeta') &&
+            alignJavaConduit(img, relativePath.endsWith('/base.png'));
+          if (aligned) {
+            finalBytes = aligned;
+            originalConduitSizes.set(path, { width: img.width, height: img.height });
+            note = 'Conduit UV matched the reference texture layout. In-game rendering is unverified';
+          } else {
+            note = 'Conduit UV alignment is unverified. Original canvas preserved';
+          }
           isWarning = true;
         }
 

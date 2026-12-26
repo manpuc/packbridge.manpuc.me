@@ -1,7 +1,8 @@
 import { driedGhastTiles, getTargetContext } from '../rules';
 import { isUnsafeObjectKey } from '../security';
 import { getBedrockAtlasTile } from './animation';
-import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './image';
+import { cropRgbaBox } from './gui';
+import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, type DecodedRgbaImage } from './image';
 
 export interface BedrockLeafSpec {
   bedrockBase: string;
@@ -220,6 +221,30 @@ const BEDROCK_ARRAY_TERRAIN_TILES: Record<string, string[]> = {
 };
 
 const BEDROCK_QUAD_TERRAIN_TILES = new Set(['flowing_water_grey', 'flowing_water', 'flowing_lava']);
+
+// Java 1.21.6–26.4 and Bedrock 1.26.60/.70 have identical face origins and orientation:
+// two 6x6 faces at (6,0), (12,0), four at (0/6/12/18,6), or one 8x8 eye at (0,0).
+// Only the canvas differs. Never discard a painted texel outside those slots.
+export function alignJavaConduit(img: DecodedRgbaImage, body: boolean, material = false): Uint8Array | null {
+  const scale = img.height / 16;
+  if (!Number.isInteger(scale) || img.width !== (body ? 32 : 16) * scale) return null;
+  const w = (body ? 24 : 8) * scale;
+  const h = (body ? 12 : 8) * scale;
+  if (!material) {
+    let visible = false;
+    for (let y = 0; y < img.height; y++) {
+      const inset = body && y < 6 * scale ? 6 * scale : 0;
+      for (let x = 0; x < img.width; x++) {
+        if (!img.rgba[(y * img.width + x) * 4 + 3]) continue;
+        if (y >= h || x < inset || x >= w - inset) return null;
+        visible = true;
+      }
+    }
+    if (!visible) return null;
+  }
+  const aligned = cropRgbaBox(img, { x: 0, y: 0, w, h }, 1);
+  return encodeRgbaToPngSync(w, h, aligned.rgba);
+}
 
 /**
  * Generates Bedrock Edition terrain_texture.json content

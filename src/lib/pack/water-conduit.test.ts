@@ -31,6 +31,89 @@ const particle = java + 'block/conduit.png';
 const shell = image(32, 16, [31, 12, 14, 180]);
 const dust = image(16, 16, [201, 12, 14, 255]);
 
+// Distinct coordinates, face IDs, partial alpha and transparent padding with nonzero RGB.
+function markedConduit(scale: number, eye = 0) {
+  const width = (eye ? 16 : 32) * scale;
+  const height = 16 * scale;
+  const rgba = new Uint8Array(width * height * 4);
+  const faces = eye ? [[0, 0]] : [[6, 0], [12, 0], [0, 6], [6, 6], [12, 6], [18, 6]];
+  const side = (eye ? 8 : 6) * scale;
+  for (let i = 0; i < rgba.length; i += 4) rgba[i] = 230;
+  faces.forEach(([u, v], i) => {
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      rgba.set([i + 1 + eye * 10, x, y, x === y ? 113 : 255], ((v * scale + y) * width + u * scale + x) * 4);
+    }
+  });
+  return { rgba, width, height, png: encodeRgbaToPngSync(width, height, rgba) };
+}
+
+it.each([1, 2, 3, 4, 8, 16])('keeps the six conduit face orientations and both eye grids at %ix', async scale => {
+  const base = markedConduit(scale);
+  const open = markedConduit(scale, 1);
+  const closed = markedConduit(scale, 2);
+  const cage = image(32, 16, [89, 1, 55, 220]);
+  const wind = image(64, 704, [119, 4, 109, 170]);
+  const { out } = await convert({
+    'pack.mcmeta': meta, [body]: base.png, [particle]: dust,
+    [java + 'entity/conduit/open_eye.png']: open.png,
+    [java + 'entity/conduit/closed_eye.png']: closed.png,
+    [java + 'entity/conduit/cage.png']: cage,
+    [java + 'entity/conduit/wind.png']: wind,
+    [java + 'entity/conduit/wind_vertical.png']: wind,
+  }, { enableModelConversion: scale % 2 === 0 }, scale % 2 === 1);
+  const tile = parse(out['textures/terrain_texture.json']).texture_data.conduit.textures;
+  expect(tile).toBe(be + 'conduit_base');
+  for (const [name, source, w, h] of [[tile, base, 24, 12], [be + 'conduit_open', open, 8, 8], [be + 'conduit_closed', closed, 8, 8]] as const) {
+    const actual = decodePngToRgbaSync(out[name + '.png'])!;
+    expect([actual.width, actual.height]).toEqual([w * scale, h * scale]);
+    for (let y = 0; y < actual.height; y++) {
+      const start = y * source.width * 4;
+      expect(actual.rgba.subarray(y * actual.width * 4, (y + 1) * actual.width * 4))
+        .toEqual(source.rgba.subarray(start, start + actual.width * 4));
+    }
+  }
+  expect(out[be + 'conduit_cage.png']).toEqual(cage);
+  expect(out[be + 'conduit_wind_horizontal.png']).toEqual(wind);
+  expect(out[be + 'conduit_wind_vertical.png']).toEqual(wind);
+});
+
+it.each([false, true])('aligns only matching conduit material maps to the winning color (reverse %s)', async reverse => {
+  const { out, report } = await convert({
+    'pack.mcmeta': meta, [body]: markedConduit(2).png,
+    [java + 'entity/conduit/base_n.png']: image(64, 32, [140, 130, 255, 255]),
+    [java + 'entity/conduit/base_s.png']: image(64, 32, [7, 13, 29, 81]),
+    [java + 'entity/conduit/open_eye.png']: markedConduit(1, 1).png,
+    [java + 'entity/conduit/open_eye_n.png']: image(8, 8, [140, 130, 255, 255]),
+    [java + 'entity/conduit/closed_eye_s.png']: dust,
+  }, { sourceJavaVersionId: '26.3.0', bedrockVersionId: '1.26.60', enablePbrConversion: true }, reverse);
+  const set = parse(out[be + 'conduit_base.texture_set.json'])['minecraft:texture_set'];
+  for (const name of [set.color, set.normal, set.metalness_emissive_roughness]) {
+    expect(decodePngToRgbaSync(out[be + name + '.png'])).toMatchObject({ width: 48, height: 24 });
+  }
+  expect(out[be + 'conduit_open.texture_set.json']).toBeUndefined();
+  expect(out[be + 'conduit_closed.texture_set.json']).toBeUndefined();
+  expect(report.details.filter(d => /_eye_[ns]\.png$/.test(d.filename) && d.status === 'skipped' && d.warning)).toHaveLength(2);
+});
+
+it('preserves custom conduit pixels, unknown versions and non-uniform or animated sheets with a warning', async () => {
+  const base = markedConduit(1);
+  const corner = base.rgba.slice();
+  corner[3] = 1;
+  for (const [bytes, options, sidecar] of [
+    [encodeRgbaToPngSync(32, 16, corner), {}, false],
+    [image(64, 16, [1, 2, 3, 0]), {}, false],
+    [base.png, { bedrockVersionId: '1.26.71' }, false],
+    [base.png, { sourceJavaVersionId: '1.21.5' }, false],
+    [base.png, {}, true],
+  ] as const) {
+    const { out, report } = await convert({
+      'pack.mcmeta': meta, [body]: bytes, ...(sidecar && { [body + '.mcmeta']: json({ animation: { height: 8 } }) }),
+    }, options);
+    expect(out[be + 'conduit_base.png']).toEqual(bytes);
+    expect(report.details.find(d => d.filename === body)).toMatchObject({ warning: true, reason: expect.stringMatching(/preserved/) });
+  }
+});
+
 it.each([false, true])('binds the placed conduit to its body without animating it from block particles (reverse %s)', async reverse => {
   const { out, report } = await convert({
     'pack.mcmeta': meta, [body]: shell, [particle]: dust,
