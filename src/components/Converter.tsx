@@ -5,8 +5,8 @@ import { Upload } from 'lucide-react';
 import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
-import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
-import { parseJsonc } from '@/lib/pack/metadata';
+import { BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
+import { inspectPack, type PackInput } from '@/lib/pack/pack-input';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { Bug } from 'lucide-react';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
@@ -31,7 +31,7 @@ import {
   getWorkerRetryForAnalytics,
   getExtClass
 } from '@/lib/analytics';
-import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipPreviewMetadata, type ZipPreviewLimitError } from '@/lib/pack/security';
+import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipSafetyError, type ZipPreviewLimitError } from '@/lib/pack/security';
 
 // Sub-components
 import { DirectionSettings } from './converter/DirectionSettings';
@@ -49,6 +49,17 @@ interface ConverterProps {
   initialSourceBedrockVersion?: string;
 }
 
+function packErrorMessage(code: string, t: Translation) {
+  switch (code) {
+    case 'INVALID_PACK_MULTIPLE': return t.errorMultiplePacks;
+    case 'INVALID_PACK_JAVA': return t.errorJavaStructure;
+    case 'INVALID_PACK_BEDROCK': return t.errorBedrockStructure;
+    case 'UNSUPPORTED_PACK_VERSION': return t.errorUnsupportedVersion;
+    case 'INVALID_PACK_EDITION':
+    case 'INVALID_PACK': return t.errorInvalidPack;
+  }
+}
+
 export default function Converter({
   t,
   lang: initialLang,
@@ -58,22 +69,20 @@ export default function Converter({
   initialSourceJavaVersion,
   initialSourceBedrockVersion,
 }: ConverterProps) {
-  const [direction, setDirection] = useState<ConversionDirection>(initialDirection);
+  const [requestedDirection, setDirection] = useState<ConversionDirection>(initialDirection);
   const [file, setFile] = useState<File | null>(null);
-  const [zipPreview, setZipPreview] = useState<Omit<ZipPreviewMetadata, 'iconBytes'> | null>(null);
+  const [pack, setPack] = useState<PackInput | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [report, setReport] = useState<PackReport | null>(null);
+  const [report, setReport] = useState<(PackReport & { direction: ConversionDirection }) | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
-  const [selectedJavaVersion, setSelectedJavaVersion] = useState(initialJavaVersion);
-  const [selectedBedrockVersion, setSelectedBedrockVersion] = useState(initialBedrockVersion);
-  const [sourceJavaVersion, setSourceJavaVersion] = useState(initialSourceJavaVersion ?? initialJavaVersion);
-  const [sourceBedrockVersion, setSourceBedrockVersion] = useState(initialSourceBedrockVersion ?? initialBedrockVersion);
+  const [javaTarget, setSelectedJavaVersion] = useState(initialJavaVersion);
+  const [bedrockTarget, setSelectedBedrockVersion] = useState(initialBedrockVersion);
+  const [manualJava, setSourceJavaVersion] = useState<string>();
+  const [manualBedrock, setSourceBedrockVersion] = useState<string>();
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [warning, setWarning] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [sizeWarning, setWarning] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
-  const [isAutoDetected, setIsAutoDetected] = useState(false);
   const [enableGuiConversion, setEnableGuiConversion] = useState(false);
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
   const [enablePbrConversion, setEnablePbrConversion] = useState(false);
@@ -83,7 +92,6 @@ export default function Converter({
 
   const lastInputMethodRef = useRef<'drop' | 'file_picker'>('drop');
   const fileBufferRef = useRef<ArrayBuffer | null>(null);
-  const autoSwitchedFileRef = useRef<File | null>(null);
   const manualJavaVersionRef = useRef(false);
   const manualBedrockVersionRef = useRef(false);
 
@@ -119,12 +127,24 @@ export default function Converter({
     } catch { /* ignore */ }
   };
 
-  const handleFile = useCallback((selectedFile: File, inputMethod: 'drop' | 'file_picker' = 'drop', coords?: { x: number; y: number }) => {
-    lastInputMethodRef.current = inputMethod;
+  const clearInput = useCallback(() => {
     fileBufferRef.current = null;
-    autoSwitchedFileRef.current = null;
-    setNotice(null);
+    setPack(null);
+    setFile(null);
+    setReport(null);
+    setIconUrl(null);
+    setDownloadUrl(null);
+    setSourceJavaVersion(undefined);
+    setSourceBedrockVersion(undefined);
+    setWarning(null);
+    setError(null);
     try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
+  }, []);
+
+  const handleFile = useCallback((selectedFile: File, inputMethod: 'drop' | 'file_picker' = 'drop', coords?: { x: number; y: number }) => {
+    if (isProcessing) return;
+    clearInput();
+    lastInputMethodRef.current = inputMethod;
     const lowerName = selectedFile.name.toLowerCase();
 
     if (lowerName.endsWith('.zip') || lowerName.endsWith('.mcpack')) {
@@ -134,13 +154,6 @@ export default function Converter({
         setDropOrigin(null);
       }
       setFile(selectedFile);
-      setZipPreview(null); // Reset preview, will be loaded in preview useEffect
-      setReport(null);
-      setDownloadUrl(null);
-      setError(null);
-      setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
-      setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
-      setIsAutoDetected(false);
 
       if (selectedFile.size > LARGE_FILE_WARN_THRESHOLD_BYTES) {
         const mb = (selectedFile.size / (1024 * 1024)).toFixed(0);
@@ -148,8 +161,6 @@ export default function Converter({
           ? `ファイルサイズが大容量（${mb}MB）です。端末のメモリ状況によって処理が遅延またはクラッシュする可能性があります。`
           : `Large file (${mb}MB). May cause high memory usage or crash depending on device resources.`;
         setWarning(largeFileWarn);
-      } else {
-        setWarning(null);
       }
 
       trackEvent('file_selected', {
@@ -159,7 +170,6 @@ export default function Converter({
       });
     } else {
       setError(t.errorInvalidFile);
-      setWarning(null);
       trackEvent('file_rejected', {
         stage: 'extension_check',
         reason: 'unsupported_extension',
@@ -168,18 +178,19 @@ export default function Converter({
         ...(selectedFile.size > 0 ? { size_tier: getSizeTier(selectedFile.size) } : {}),
       });
     }
-  }, [t, initialLang]);
+  }, [t, initialLang, isProcessing, clearInput]);
 
   const handleEmptyDrop = useCallback(() => {
+    if (isProcessing) return;
+    clearInput();
     setError(t.errorInvalidFile);
-    setWarning(null);
     trackEvent('file_rejected', {
       stage: 'extension_check',
       reason: 'empty_drop',
       ext_class: 'folder_or_none',
       input_method: 'drop',
     });
-  }, [t.errorInvalidFile]);
+  }, [t.errorInvalidFile, isProcessing, clearInput]);
 
   // Window-wide drag and drop hook
   const onFileDrop = useCallback((files: FileList, coords?: { x: number; y: number }) => {
@@ -198,12 +209,7 @@ export default function Converter({
 
   // Load ZIP once when file changes (with safety limits against Zip Bombs)
   useEffect(() => {
-    if (!file) {
-      setIconUrl(null);
-      setZipPreview(null);
-      setIsAutoDetected(false);
-      return;
-    }
+    if (!file) return;
 
     let isMounted = true;
     let currentIconUrl: string | null = null;
@@ -214,34 +220,16 @@ export default function Converter({
         const rawBuffer = await file.arrayBuffer();
         if (!isMounted) return;
 
-        let preview: ZipPreviewMetadata;
-        try {
-          preview = inspectZipPreview(rawBuffer);
-        } catch (previewErr) {
-          const safetyReason = (previewErr as Partial<ZipPreviewLimitError> | null)?.safetyReason;
-          if (safetyReason === 'too_many_files' || safetyReason === 'uncompressed_too_large') {
-            setError(t.errorConversion);
-            setFile(null);
-            trackEvent('file_rejected', {
-              stage: 'safety_limit',
-              reason: safetyReason,
-              ext_class: getExtClass(file.name),
-              input_method: lastInputMethodRef.current,
-              size_tier: getSizeTier(file.size),
-            });
-            return;
-          }
-          throw previewErr;
+        const preview = inspectZipPreview(rawBuffer);
+        const input = inspectPack(preview);
+        if (input.editions.length === 1 && !(input.editions[0] === 'java' ? input.javaChoices : input.bedrockChoices).length) {
+          throw new Error('UNSUPPORTED_PACK_VERSION');
         }
 
         if (file.size <= MAX_PRELOAD_BUFFER_BYTES) {
           fileBufferRef.current = rawBuffer;
         }
-        setZipPreview({
-          fileKeys: preview.fileKeys,
-          packMcmetaText: preview.packMcmetaText,
-          manifestText: preview.manifestText,
-        });
+        setPack(input);
 
         if (preview.iconBytes) {
           const blob = new Blob([new Uint8Array(preview.iconBytes)], { type: 'image/png' });
@@ -249,14 +237,17 @@ export default function Converter({
           setIconUrl(currentIconUrl);
         }
       } catch (e) {
-        console.error("Failed to process file", e);
         if (!isMounted) return;
-        setError(t.errorInvalidFile);
-        setWarning(null);
-        setFile(null);
+        const code = e instanceof Error ? e.message : '';
+        const packError = packErrorMessage(code, t);
+        const limit = (e as Partial<ZipPreviewLimitError>)?.safetyReason ??
+          ((e as Partial<ZipSafetyError>)?.isZipSafetyError ? 'compression_ratio' : undefined);
+        clearInput();
+        setError(limit ? t.errorArchiveLimit : packError ??
+          (e instanceof Error && e.name === 'NotFoundError' ? (t.errorFileExpired || t.errorConversion) : t.errorInvalidArchive));
         trackEvent('file_rejected', {
-          stage: 'archive_parse',
-          reason: 'corrupt_or_unreadable',
+          stage: limit ? 'safety_limit' : packError ? 'pack_validation' : 'archive_parse',
+          reason: limit ?? (packError ? (code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack') : 'corrupt_or_unreadable'),
           ext_class: getExtClass(file.name),
           input_method: lastInputMethodRef.current,
           size_tier: getSizeTier(file.size),
@@ -270,150 +261,34 @@ export default function Converter({
       fileBufferRef.current = null;
       if (currentIconUrl) URL.revokeObjectURL(currentIconUrl);
     };
-  }, [file, t.errorConversion, t.errorInvalidFile]);
+  }, [file, t, clearInput]);
 
-  // Content Analysis & Version Detection (re-evaluates on direction change without re-unzipping)
-  useEffect(() => {
-    if (!file || !zipPreview) return;
-
-    const analyzeZipMetadata = () => {
-      try {
-        const hasMcmeta = zipPreview.packMcmetaText !== null;
-        const hasManifest = zipPreview.manifestText !== null;
-
-        const isVersionUpdate = direction === 'java-to-java' || direction === 'bedrock-to-bedrock';
-        let actualSource = direction.startsWith('java') ? 'java' : 'bedrock';
-
-        if (isVersionUpdate) {
-          if (hasManifest || file.name.toLowerCase().endsWith('.mcpack')) {
-            actualSource = 'bedrock';
-            if (direction !== 'bedrock-to-bedrock') setDirection('bedrock-to-bedrock');
-          } else if (hasMcmeta) {
-            actualSource = 'java';
-            if (direction !== 'java-to-java') setDirection('java-to-java');
-          }
-        }
-
-        const sourceEdition = actualSource;
-
-        if (!isVersionUpdate && autoSwitchedFileRef.current !== file) {
-          const switched = detectEditionAutoSwitch(direction, hasMcmeta, hasManifest, file.name);
-          if (switched) {
-            autoSwitchedFileRef.current = file;
-            setDirection(switched);
-            setNotice(
-              switched === 'bedrock-to-java'
-                ? (t.noticeAutoSwitchedToBedrockToJava || null)
-                : (t.noticeAutoSwitchedToJavaToBedrock || null)
-            );
-            return;
-          }
-        }
-
-        const isLargeFile = file.size > LARGE_FILE_WARN_THRESHOLD_BYTES;
-        const mb = (file.size / (1024 * 1024)).toFixed(0);
-        const largeFileWarn = isLargeFile
-          ? (initialLang === 'ja'
-            ? `ファイルサイズが大容量（${mb}MB）です。端末のメモリ状況によって処理が遅延またはクラッシュする可能性があります。`
-            : `Large file (${mb}MB). May cause high memory usage or crash depending on device resources.`)
-          : null;
-
-        let editionWarn: string | null = null;
-        if (sourceEdition === 'java' && (hasManifest || file.name.toLowerCase().endsWith('.mcpack'))) {
-          editionWarn = t.warnPossibleBedrock;
-        } else if (sourceEdition === 'bedrock' && hasMcmeta) {
-          editionWarn = t.warnPossibleJava;
-        }
-
-        // Check if archive seems to contain any Minecraft pack structure
-        let notPackWarn: string | null = null;
-        const fileKeys = zipPreview.fileKeys;
-
-        const hasImageFiles = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.endsWith('.png') || l.endsWith('.tga') || l.endsWith('.jpg') || l.endsWith('.jpeg') || l.endsWith('.webp');
-        });
-        const hasSoundFiles = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.endsWith('.ogg') || l.endsWith('.wav') || l.endsWith('.mp3') || l.endsWith('.fsb');
-        });
-        const hasModelOrFontFiles = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return (l.includes('assets/') || l.includes('textures/') || l.includes('font/') || l.includes('models/')) &&
-            (l.endsWith('.json') || l.endsWith('.jem') || l.endsWith('.jpm') || l.endsWith('.ttf') || l.endsWith('.otf'));
-        });
-
-        const hasJavaAssetsDir = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.includes('assets/minecraft/') || l.startsWith('assets/');
-        });
-        const hasBedrockTexturesDir = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.includes('textures/') || l.includes('sounds/') || l.includes('ui/') || l.includes('models/');
-        });
-
-        // Check for Datapack-only zip (has pack.mcmeta + data/ but no assets/)
-        const isDatapackOnly = Boolean(hasMcmeta && fileKeys.some(k => k.toLowerCase().includes('data/')) && !hasJavaAssetsDir);
-
-        // A valid texture pack must have resource files (textures, sounds, or models) and Minecraft resource structure
-        const isMinecraftPack = !isDatapackOnly && (
-          ((hasMcmeta || hasJavaAssetsDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles)) ||
-          ((hasManifest || hasBedrockTexturesDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles))
-        );
-
-        if (!isMinecraftPack) {
-          notPackWarn = t.warnNotMinecraftPack;
-        }
-
-        const warnings: string[] = [];
-        if (largeFileWarn) warnings.push(largeFileWarn);
-        if (editionWarn) warnings.push(editionWarn);
-        if (notPackWarn) warnings.push(notPackWarn);
-
-        if (warnings.length > 0) {
-          setWarning(warnings.join(' '));
-        } else {
-          setWarning(null);
-        }
-
-        // Version Extraction
-        try {
-          if (sourceEdition === 'java' && zipPreview.packMcmetaText !== null) {
-            const json = parseJsonc(zipPreview.packMcmetaText) as Record<string, any>;
-            const rawFormat = extractPackFormat(json?.pack);
-            if (rawFormat !== null) {
-              const detected = getJavaVersionByPackFormat(rawFormat);
-              if (detected) {
-                setSourceJavaVersion(detected);
-                setSelectedJavaVersion((current) =>
-                  resolveTargetVersionAfterDetect(direction, 'java', detected, current, manualJavaVersionRef.current)
-                );
-                setIsAutoDetected(true);
-              }
-            }
-          } else if (sourceEdition === 'bedrock' && zipPreview.manifestText !== null) {
-            const json = parseJsonc(zipPreview.manifestText) as Record<string, any>;
-            if (Array.isArray(json?.header?.min_engine_version)) {
-              const detected = getBedrockVersionByEngineVersion(json.header.min_engine_version);
-              if (detected) {
-                setSourceBedrockVersion(detected);
-                setSelectedBedrockVersion((current) =>
-                  resolveTargetVersionAfterDetect(direction, 'bedrock', detected, current, manualBedrockVersionRef.current)
-                );
-                setIsAutoDetected(true);
-              }
-            }
-          }
-        } catch (verError) {
-          console.warn("Failed to detect version from file", verError);
-        }
-      } catch (e) {
-        console.error("Failed to analyze metadata", e);
-      }
-    };
-
-    analyzeZipMetadata();
-  }, [file, zipPreview, direction, t, initialLang]);
+  // Use the same declarations and compatibility list as the Worker. Changing
+  // the target must not reset a user's choice among matching source releases.
+  const switched = pack && detectEditionAutoSwitch(requestedDirection, pack.editions);
+  const direction = switched ?? requestedDirection;
+  const notice = switched === 'bedrock-to-java' ? t.noticeAutoSwitchedToBedrockToJava :
+    switched === 'java-to-bedrock' ? t.noticeAutoSwitchedToJavaToBedrock : null;
+  const fromJava = direction.startsWith('java');
+  const javaDefault = pack?.javaDefault?.id ?? (direction === initialDirection ? initialSourceJavaVersion : undefined);
+  const bedrockDefault = pack?.engine?.join('.') ?? (direction === initialDirection ? initialSourceBedrockVersion : undefined);
+  const sourceJavaVersion = manualJava ?? javaDefault;
+  const sourceBedrockVersion = manualBedrock ?? bedrockDefault;
+  const sourceChoices = (fromJava ? pack?.javaChoices : pack?.bedrockChoices) ?? [];
+  const sourceDefault = fromJava ? javaDefault : bedrockDefault;
+  const automaticSource = !!pack && (fromJava ? !!pack.javaDefault && !manualJava : !!pack.engine && !manualBedrock);
+  const unsupported = pack && !sourceChoices.length;
+  const selectedJavaVersion = sourceJavaVersion
+    ? resolveTargetVersionAfterDetect(direction, 'java', sourceJavaVersion, javaTarget, manualJavaVersionRef.current)
+    : javaTarget;
+  const knownBedrock = BEDROCK_VERSIONS.find(v => v.id === sourceBedrockVersion);
+  const selectedBedrockVersion = sourceBedrockVersion
+    ? resolveTargetVersionAfterDetect(direction, 'bedrock', knownBedrock?.id ?? 'unknown', bedrockTarget, manualBedrockVersionRef.current)
+    : bedrockTarget;
+  const warning = [
+    sizeWarning, ...(pack?.warnings.map(code => t[code]) ?? []),
+    pack?.editions.length === 1 && fromJava && file?.name.toLowerCase().endsWith('.mcpack') && t.warnJavaMcpack,
+  ].filter(Boolean).join(' ') || null;
 
   // Revoke previous download Blob URL when replaced or on unmount
   useEffect(() => {
@@ -422,14 +297,8 @@ export default function Converter({
     };
   }, [downloadUrl]);
 
-  // A pack format can identify several Java releases with different mob slots.
-  const sourceFormat = direction === 'java-to-java' && isAutoDetected
-    ? JAVA_VERSIONS.find(v => v.id === sourceJavaVersion)?.packFormat : undefined;
-  const sourceChoices = JAVA_VERSIONS.filter(v => v.packFormat === sourceFormat);
-  const automaticSource = isAutoDetected && (!sourceChoices.length || sourceChoices[0].id === sourceJavaVersion);
-
   const startConversion = async () => {
-    if (!file || isProcessing) return;
+    if (!file || !pack || unsupported || isProcessing) return;
     setIsProcessing(true);
     setProgress(null);
     setError(null);
@@ -439,8 +308,8 @@ export default function Converter({
     const prevCount = getLocalConversionCount();
     const workerFile = getWorkerFileForAnalytics(WORKER_FILE) ?? 'unknown';
     const sameEditionSourceVersions = {
-      source_java_version: direction === 'java-to-java' && isAutoDetected ? sourceJavaVersion : undefined,
-      source_bedrock_version: direction === 'bedrock-to-bedrock' && isAutoDetected ? sourceBedrockVersion : undefined,
+      source_java_version: direction === 'java-to-java' ? sourceJavaVersion : undefined,
+      source_bedrock_version: direction === 'bedrock-to-bedrock' ? knownBedrock?.id : undefined,
     };
 
     trackEvent('conversion_start', {
@@ -464,8 +333,8 @@ export default function Converter({
         direction,
         javaVersionId: selectedJavaVersion,
         bedrockVersionId: selectedBedrockVersion,
-        sourceJavaVersionId: (isAutoDetected || (initialSourceJavaVersion && direction === initialDirection)) && direction.startsWith('java') ? sourceJavaVersion : undefined,
-        sourceBedrockVersionId: (isAutoDetected || (initialSourceBedrockVersion && direction === initialDirection)) && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
+        sourceJavaVersionId: fromJava ? sourceJavaVersion : undefined,
+        sourceBedrockVersionId: fromJava ? undefined : sourceBedrockVersion,
         enableGuiConversion,
         enableAudioReencode,
         enablePbrConversion,
@@ -534,10 +403,9 @@ export default function Converter({
         return;
       }
 
-      setReport(result.report);
-      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
       const url = URL.createObjectURL(result.blob);
       setDownloadUrl(url);
+      setReport({ ...result.report, direction });
       incrementLocalConversionCount();
 
       const nonCleanDetails = result.report.details.filter((d) => d.status !== 'converted' || Boolean(d.warning));
@@ -565,12 +433,13 @@ export default function Converter({
         worker_attempt: completedWorkerAttempt,
       });
     } catch (err) {
-      console.error(err);
-      const isNotFound = err instanceof Error && (err.name === 'NotFoundError' || /could not be found/i.test(err.message));
+      const code = err instanceof Error ? err.message : '';
+      const isNotFound = err instanceof Error && (err.name === 'NotFoundError' || /could not be found/i.test(code));
       if (err instanceof WorkerLoadError) {
         setError(t.errorWorkerLoad);
       } else {
-        setError(isNotFound ? (t.errorFileExpired || t.errorConversion) : t.errorConversion);
+        setError(packErrorMessage(code, t) ?? (isNotFound ? (t.errorFileExpired || t.errorConversion)
+          : code.includes('Invalid or corrupted ZIP archive') ? t.errorInvalidArchive : t.errorConversion));
       }
       if (!isNotFound) {
         saveContext(`[fatal] ${err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err)}`);
@@ -634,25 +503,10 @@ export default function Converter({
         has_warning: !!warning,
       });
     }
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-    if (iconUrl) URL.revokeObjectURL(iconUrl);
-    try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
-    fileBufferRef.current = null;
-    autoSwitchedFileRef.current = null;
+    clearInput();
     setDropOrigin(null);
-    setFile(null);
-    setZipPreview(null);
-    setIconUrl(null);
-    setNotice(null);
-    setReport(null);
     setProgress(null);
-    setDownloadUrl(null);
-    setError(null);
-    setWarning(null);
     setDirection(initialDirection);
-    setSourceJavaVersion(initialSourceJavaVersion ?? initialJavaVersion);
-    setSourceBedrockVersion(initialSourceBedrockVersion ?? initialBedrockVersion);
-    setIsAutoDetected(false);
   };
 
   return (
@@ -697,10 +551,7 @@ export default function Converter({
 
         <DirectionSettings
           direction={direction}
-          setDirection={(d) => {
-            setNotice(null);
-            setDirection(d);
-          }}
+          setDirection={setDirection}
           selectedJavaVersion={selectedJavaVersion}
           setSelectedJavaVersion={(v) => {
             manualJavaVersionRef.current = true;
@@ -711,12 +562,16 @@ export default function Converter({
             manualBedrockVersionRef.current = true;
             setSelectedBedrockVersion(v);
           }}
-          sourceJavaVersion={sourceJavaVersion}
-          sourceBedrockVersion={sourceBedrockVersion}
+          sourceVersion={fromJava ? sourceJavaVersion : sourceBedrockVersion}
+          sourceDefault={sourceDefault}
+          sourceChoices={sourceChoices}
+          sourceHint={fromJava
+            ? (pack?.javaDefault && !pack.range?.incomplete && sourceChoices.length > 1 ? t.sourceChoices : undefined)
+            : (pack?.engine ? t.engineMinimum + ' ' + pack.engine.join('.') : undefined)}
+          canChooseEdition={pack?.editions.length === 2}
+          setSourceVersion={(v) => (fromJava ? setSourceJavaVersion : setSourceBedrockVersion)(v === sourceDefault || !v ? undefined : v)}
           isAutoDetected={automaticSource}
-          javaSourceChoices={sourceChoices}
-          setSourceJavaVersion={setSourceJavaVersion}
-          hasFile={!!file}
+          hasFile={!!pack}
           enableGuiConversion={enableGuiConversion}
           setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
           enableAudioReencode={enableAudioReencode}
@@ -735,7 +590,8 @@ export default function Converter({
             <DropZone
               file={file}
               iconUrl={iconUrl}
-              error={error}
+              canConvert={!!pack && !unsupported}
+              error={unsupported ? t.errorUnsupportedVersion : error}
               warning={warning}
               notice={notice}
               isProcessing={isProcessing}
@@ -752,7 +608,7 @@ export default function Converter({
               report={report}
               downloadUrl={downloadUrl}
               fileName={file?.name || 'pack'}
-              direction={direction}
+              direction={report.direction}
               onReset={reset}
               t={t}
             />

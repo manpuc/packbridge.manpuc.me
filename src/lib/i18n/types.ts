@@ -72,9 +72,25 @@ export interface Translation {
 	errorWorkerLoad: string;
 	errorFileExpired?: string;
 	errorZeroConverted: string;
-	warnPossibleBedrock: string;
-	warnPossibleJava: string;
-	warnNotMinecraftPack: string;
+	errorInvalidArchive: string;
+	errorInvalidPack: string;
+	errorArchiveLimit: string;
+	errorMultiplePacks: string;
+	errorJavaStructure: string;
+	errorBedrockStructure: string;
+	errorUnsupportedVersion: string;
+	warnInvalidMetadata: string;
+	warnMissingMetadata: string;
+	warnMixedPack: string;
+	warnJavaStructure: string;
+	warnBedrockStructure: string;
+	warnOldFolders: string;
+	warnNewFolders: string;
+	warnSourceIgnored: string;
+	warnJavaMcpack: string;
+	sourceChoices: string;
+	sourceUnknown: string;
+	engineMinimum: string;
 	noticeAutoSwitchedToBedrockToJava?: string;
 	noticeAutoSwitchedToJavaToBedrock?: string;
 

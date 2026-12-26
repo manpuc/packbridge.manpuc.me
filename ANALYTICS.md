@@ -60,8 +60,8 @@ Triggered when the user clicks the "Convert" button.
 | `direction` | `"java-to-bedrock"` \| `"bedrock-to-java"` \| `"java-to-java"` \| `"bedrock-to-bedrock"` | The selected conversion direction. Helps identify user demand distribution. |
 | `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | For cross-edition conversion: source or target Java Edition version ID. For same-edition update (`"java-to-java"`): **output (target)** Java Edition version ID. |
 | `bedrock_version` | String (e.g., `"1.21.50"`) | For cross-edition conversion: source or target Bedrock Edition version ID. For same-edition update (`"bedrock-to-bedrock"`): **output (target)** Bedrock Edition version ID. |
-| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when the input version was auto-detected. Distinguishes the input version from `java_version` (output). |
-| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when the input version was auto-detected. Distinguishes the input version from `bedrock_version` (output). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates with a known input version, detected or explicitly selected. |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates with a known input version, detected or explicitly selected. |
 | `detection` | `"auto_detected"` \| `"manual_changed"` | `"auto_detected"` = user accepted automatic version detection; `"manual_changed"` = user manually adjusted version/edition. |
 | `opt_gui` | `boolean` | Whether beta GUI conversion is enabled. |
 | `opt_audio_reencode` | `boolean` | Whether high-load ffmpeg.wasm audio re-encoding is enabled. |
@@ -80,8 +80,8 @@ Triggered when the Web Worker completes conversion without critical failure. Not
 | `direction` | Enum (same as `conversion_start`) | Used for cross-tabulating performance across conversion types. |
 | `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
 | `bedrock_version` | String (e.g., `"1.21.50"`) | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
-| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
-| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates with a known input version, detected or explicitly selected. |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates with a known input version, detected or explicitly selected. |
 | `duration_tier` | `"<5s"` \| `"5-15s"` \| `"15-30s"` \| `"30-60s"` \| `">60s"` | Total conversion latency. |
 | `file_count_tier` | `"<100"` \| `"100-500"` \| `"500-2000"` \| `">2000"` | Scale of internal assets converted. |
 | `has_audio` | `boolean` | `true` if the pack contains audio assets (`.ogg`, `.fsb`, sound definitions). |
@@ -101,9 +101,9 @@ Triggered when a conversion attempt throws, the worker fails, or the worker retu
 | `direction` | Enum (same as `conversion_start`) | The conversion direction where the failure occurred. |
 | `java_version` | String (e.g., `"1.21.4"`, `"1.20.4"`) | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
 | `bedrock_version` | String (e.g., `"1.21.50"`) | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
-| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
-| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
-| `error_category` | `"INVALID_ARCHIVE"` \| `"OUT_OF_MEMORY"` \| `"WORKER_CRASH"` \| `"FFMPEG_ERROR"` \| `"ZERO_CONVERTED"` \| `"UNKNOWN"` | Abstracted category of failure (raw stack traces are never recorded). **Precedence note**: `FFMPEG_ERROR` and `OUT_OF_MEMORY` take precedence over `WORKER_CRASH` in `categorizeError`, so worker-diagnostic failures matching audio/FFmpeg or memory patterns are categorized as `FFMPEG_ERROR` or `OUT_OF_MEMORY` while still carrying `worker_crash_reason`. **Comparability note**: `WORKER_CRASH` now also matches errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`, widening its scope compared to the previous implementation; raw week-over-week comparisons across the rollout boundary are invalid. |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates with a known input version, detected or explicitly selected. |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates with a known input version, detected or explicitly selected. |
+| `error_category` | `"INVALID_ARCHIVE"` \| `"INVALID_PACK"` \| `"OUT_OF_MEMORY"` \| `"WORKER_CRASH"` \| `"FFMPEG_ERROR"` \| `"ZERO_CONVERTED"` \| `"UNKNOWN"` | Abstracted category of failure (raw stack traces are never recorded). **Precedence note**: `FFMPEG_ERROR` and `OUT_OF_MEMORY` take precedence over `WORKER_CRASH` in `categorizeError`, so worker-diagnostic failures matching audio/FFmpeg or memory patterns are categorized as `FFMPEG_ERROR` or `OUT_OF_MEMORY` while still carrying `worker_crash_reason`. **Comparability note**: `WORKER_CRASH` now also matches errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`, widening its scope compared to the previous implementation; raw week-over-week comparisons across the rollout boundary are invalid. |
 | `error_message` | String (max 200 chars) | Fixed code for failures carrying `workerDiagnostics` (`"WORKER_STARTUP_FAILED" \| "WORKER_RUNTIME_ERROR" \| "WORKER_MESSAGE_ERROR" \| "WORKER_ERROR"` — never raw or masked exception text, even when `error_category` is `OUT_OF_MEMORY` or `FFMPEG_ERROR`); `"ZERO_CONVERTED"` for zero-converted failures; sanitized first-line error message masked with fixed placeholders (`[file]`, `[path]`, `[url]`, `[email]`, `[uuid]`, `[ip]`, `[redacted]`, `[json]`, `[text]`) for non-worker-diagnostic failures only. |
 | `opt_audio_reencode` | `boolean` | Correlates whether ffmpeg.wasm was active during the failure. |
 | `size_tier` | Enum (same as `file_selected`) | Pack size tier that caused the failure. |
@@ -140,12 +140,12 @@ Triggered when the user clicks a bug reporting link.
 ---
 
 ### Event 8: `file_rejected`
-Triggered whenever a presented file is rejected before or during initial archive validation.
+Triggered whenever a presented file is rejected before or during initial archive validation. A ZIP with no recognizable resources can now be rejected before a conversion starts. Use `pack_validation` to distinguish this from ZIP parsing or a safety limit. If a plausible resource fails content validation in the worker, count the started attempt under `conversion_failed` with `INVALID_PACK`. Disabled and unsupported resources in a valid pack still use `ZERO_CONVERTED`. Compare start and failure rates by release because invalid inputs can leave the funnel earlier.
 
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
-| `stage` | `"extension_check"` \| `"archive_parse"` \| `"safety_limit"` | Rejection stage: file extension check, initial ZIP preview parsing, or Zip Bomb / safety threshold check. |
-| `reason` | `"unsupported_extension"` \| `"corrupt_or_unreadable"` \| `"too_many_files"` \| `"uncompressed_too_large"` \| `"empty_drop"` | Abstracted rejection reason. `"empty_drop"` indicates a file drop where `DataTransfer.files` was empty. |
+| `stage` | `"extension_check"` \| `"archive_parse"` \| `"pack_validation"` \| `"safety_limit"` | Distinguishes the extension check, ZIP parsing, pack recognition and safety limits. |
+| `reason` | `"unsupported_extension"` \| `"corrupt_or_unreadable"` \| `"invalid_pack"` \| `"unsupported_version"` \| `"compression_ratio"` \| `"too_many_files"` \| `"uncompressed_too_large"` \| `"empty_drop"` | Abstracted rejection reason. `"empty_drop"` indicates a file drop where `DataTransfer.files` was empty. |
 | `ext_class` | `"rar"` \| `"jar"` \| `"7z"` \| `"folder_or_none"` \| `"other"` | Bucketed extension category (raw filenames and arbitrary extensions are never sent). Desktop folder drops typically appear as `"folder_or_none"`. |
 | `input_method` | `"drop"` \| `"file_picker"` | User input UX: dropped via drag-and-drop vs. selected through the file dialog. |
 | `size_tier` | `"<10MB"` \| `"10-50MB"` \| `"50-100MB"` \| `">100MB"` *(optional)* | Binned file size. Omitted when size is unavailable or `0` (e.g., `empty_drop` or folder drops). |
@@ -170,8 +170,8 @@ Triggered immediately when the single automatic startup retry worker (attempt `2
 | `direction` | Enum (same as `conversion_start`) | The conversion direction being executed. |
 | `java_version` | String | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
 | `bedrock_version` | String | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
-| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
-| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates with a known input version, detected or explicitly selected. |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates with a known input version, detected or explicitly selected. |
 | `worker_recovery` | `"WORKER_RETRY_RECOVERED"` | Fixed anonymous status indicating the retry worker reached `ready`. |
 | `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for per-build recovery rate comparison. |
 | `worker_attempt` | `2` | Fixed attempt number (only the single automatic retry can emit this event). |
@@ -186,8 +186,8 @@ Triggered after the 500ms retry delay immediately before the single automatic st
 | `direction` | Enum (same as `conversion_start`) | The conversion direction being executed. |
 | `java_version` | String | Same semantics as `conversion_start` (output version for `"java-to-java"`). |
 | `bedrock_version` | String | Same semantics as `conversion_start` (output version for `"bedrock-to-bedrock"`). |
-| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates when auto-detected (input version). |
-| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates when auto-detected (input version). |
+| `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates with a known input version, detected or explicitly selected. |
+| `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates with a known input version, detected or explicitly selected. |
 | `worker_retry` | `"WORKER_RETRY_STARTED"` | Fixed anonymous status indicating attempt `2` has started. |
 | `worker_file` | String (allowlisted build identifier or `"unknown"`) | Fixed allowlisted worker chunk identifier for per-build retry rate comparison. |
 | `worker_attempt` | `2` | Fixed attempt number (only the single automatic retry can emit this event). |

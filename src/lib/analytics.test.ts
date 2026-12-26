@@ -173,6 +173,13 @@ describe('getConversionErrorMessageForAnalytics', () => {
 });
 
 describe('categorizeError', () => {
+  it('separates late resource validation from ZIP parsing and worker crashes', () => {
+    for (const code of ['INVALID_PACK', 'INVALID_PACK_EDITION', 'INVALID_PACK_MULTIPLE', 'UNSUPPORTED_PACK_VERSION']) {
+      expect(categorizeError(new Error(code))).toBe('INVALID_PACK');
+      expect(getConversionErrorMessageForAnalytics(new Error(code))).toBe(code);
+    }
+    expect(categorizeError(new Error('Invalid or corrupted ZIP archive'))).toBe('INVALID_ARCHIVE');
+  });
   it.each([
     ['WORKER_STARTUP_FAILED', 'Blocked by CSP'],
     ['WORKER_RUNTIME_ERROR', 'Uncaught TypeError: Cannot read properties of undefined'],

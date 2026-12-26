@@ -1,4 +1,4 @@
-import type { ConversionDirection } from './types';
+import type { ConversionDirection, PackType } from './types';
 
 export interface JavaVersion {
   id: string;
@@ -110,6 +110,49 @@ export function getBedrockVersionByEngineVersion(version: number[]): string | nu
   })?.id ?? null;
 }
 
+// 1.20.2 ranges contain two majors. From 1.21.9 each endpoint is a
+// [major, minor] pair. An omitted maximum minor covers all minor releases.
+function integer(n: unknown): n is number {
+  return Number.isInteger(n) && Number(n) >= 0 && Number(n) <= 0x7fffffff;
+}
+
+function endpoint(value: unknown, fallback: number) {
+  const parts = Array.isArray(value) ? value : [value];
+  if (parts.length < 1 || parts.length > 2 || !parts.every(integer) || !parts[0]) return;
+  return { major: parts[0] as number, minor: (parts[1] ?? fallback) as number };
+}
+
+export function javaFormatRange(data: Record<string, unknown>, overlay = false) {
+  const modern = 'min_format' in data || 'max_format' in data;
+  const legacy = overlay ? data.formats : data.supported_formats;
+  const pair = legacy && typeof legacy === 'object' && !Array.isArray(legacy)
+    ? [(legacy as Record<string, unknown>).min_inclusive, (legacy as Record<string, unknown>).max_inclusive]
+    : legacy === undefined && !overlay ? data.pack_format : legacy;
+  const [lo, hi] = Array.isArray(pair) ? pair : [pair, pair];
+  const validLegacy = (!Array.isArray(pair) || pair.length === 2) &&
+    integer(lo) && integer(hi) && lo > 0 && lo <= hi &&
+    (overlay || (integer(data.pack_format) && lo <= data.pack_format && data.pack_format <= hi));
+  const min = endpoint(modern ? data.min_format : lo, 0);
+  const max = endpoint(modern ? data.max_format : hi, 0x7fffffff);
+  if (!min || !max || min.major > max.major || (min.major === max.major && min.minor > max.minor)) return;
+  if (modern) {
+    if (min.major < 65 && (!validLegacy || legacy === undefined)) return;
+    if (!overlay && min.major >= 65 && legacy !== undefined) return;
+    if (data.pack_format !== undefined && (!integer(data.pack_format) || !data.pack_format)) return;
+  } else if (!validLegacy) return;
+
+  const matches = (major: number) => {
+    if (major < min.major || major > max.major) return false;
+    if (major < 18) return !overlay && major === data.pack_format;
+    if (major < 65) return validLegacy && major >= lo && major <= hi;
+    if (!modern) return !overlay && major === data.pack_format;
+    const minor = major === 97 ? 1 : 0;
+    return (major > min.major || (major === min.major && minor >= min.minor)) &&
+      (major < max.major || (major === max.major && minor <= max.minor));
+  };
+  return { min: min.major, max: max.major, matches, incomplete: !modern && max.major >= 65 };
+}
+
 export function extractPackFormat(pack: Record<string, any> | undefined | null): number | null {
   if (!pack || typeof pack !== 'object') return null;
   const toNum = (v: unknown): number | null =>
@@ -137,19 +180,10 @@ export function extractMinPackFormat(pack: Record<string, any> | undefined | nul
   return candidates.length > 0 ? Math.min(...candidates) : null;
 }
 
-export function detectEditionAutoSwitch(
-  direction: ConversionDirection,
-  hasMcmeta: boolean,
-  hasManifest: boolean,
-  fileName: string
-): ConversionDirection | null {
-  const isMcpack = fileName.toLowerCase().endsWith('.mcpack');
-  if (direction === 'java-to-bedrock' && !hasMcmeta && (hasManifest || isMcpack)) {
-    return 'bedrock-to-java';
-  }
-  if (direction === 'bedrock-to-java' && !hasManifest && !isMcpack && hasMcmeta) {
-    return 'java-to-bedrock';
-  }
-  return null;
+export function detectEditionAutoSwitch(direction: ConversionDirection, editions: PackType[]): ConversionDirection | null {
+  if (editions.length !== 1 || direction.startsWith(editions[0])) return null;
+  const same = direction === 'java-to-java' || direction === 'bedrock-to-bedrock';
+  if (editions[0] === 'java') return same ? 'java-to-java' : 'java-to-bedrock';
+  return same ? 'bedrock-to-bedrock' : 'bedrock-to-java';
 }
 

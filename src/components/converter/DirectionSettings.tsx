@@ -80,10 +80,12 @@ interface DirectionSettingsProps {
   setSelectedJavaVersion: (v: string) => void;
   selectedBedrockVersion: string;
   setSelectedBedrockVersion: (v: string) => void;
-  sourceJavaVersion?: string;
-  javaSourceChoices: typeof JAVA_VERSIONS;
-  setSourceJavaVersion: (v: string) => void;
-  sourceBedrockVersion?: string;
+  sourceVersion?: string;
+  sourceDefault?: string;
+  sourceChoices: { id: string; name: string }[];
+  sourceHint?: string;
+  canChooseEdition: boolean;
+  setSourceVersion: (v: string) => void;
   isAutoDetected?: boolean;
   hasFile?: boolean;
   enableGuiConversion: boolean;
@@ -143,10 +145,12 @@ export function DirectionSettings({
   setSelectedJavaVersion,
   selectedBedrockVersion,
   setSelectedBedrockVersion,
-  sourceJavaVersion,
-  javaSourceChoices,
-  setSourceJavaVersion,
-  sourceBedrockVersion,
+  sourceVersion,
+  sourceDefault,
+  sourceChoices,
+  sourceHint,
+  canChooseEdition,
+  setSourceVersion,
   isAutoDetected,
   hasFile,
   enableGuiConversion,
@@ -178,12 +182,10 @@ export function DirectionSettings({
   // We determine the internal source edition based on the direction passed from Converter
   const sourceEdition = direction.startsWith('java') ? 'java' : 'bedrock';
   const isVersionUpdate = uiDirection === 'version-update';
-  const canChooseSource = direction === 'java-to-java' && javaSourceChoices.length > 1;
+  const includeDefault = !sourceChoices.some(v => v.id === sourceDefault);
+  const canChooseSource = sourceChoices.length > 1 || (includeDefault && sourceChoices.length > 0);
   const targetEdition = isVersionUpdate ? sourceEdition : (sourceEdition === 'java' ? 'bedrock' : 'java');
   const showEditionLabel = !isVersionUpdate || hasFile;
-  const sourceValue = isVersionUpdate
-    ? (sourceEdition === 'java' ? (sourceJavaVersion || selectedJavaVersion) : (sourceBedrockVersion || selectedBedrockVersion))
-    : (sourceEdition === 'java' ? selectedJavaVersion : selectedBedrockVersion);
 
   const handleUiDirectionChange = (newDir: 'java-to-bedrock' | 'bedrock-to-java' | 'version-update') => {
     if (newDir === 'java-to-bedrock') {
@@ -214,6 +216,15 @@ export function DirectionSettings({
       />
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', paddingBottom: '4px' }}>
+        {isVersionUpdate && canChooseEdition && (
+          <div className="select-wrapper">
+            <select id="source-edition-select" className="select-input" aria-label={t.sourceEdition}
+              value={sourceEdition} onChange={e => setDirection(e.target.value === 'java' ? 'java-to-java' : 'bedrock-to-bedrock')}>
+              <option value="java">Java</option>
+              <option value="bedrock">Bedrock</option>
+            </select>
+          </div>
+        )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {hasFile ? (
             <label
@@ -237,14 +248,12 @@ export function DirectionSettings({
               <select
                 id="source-version-select"
                 className="select-input"
-                value={sourceValue}
+                value={sourceVersion ?? ''}
                 disabled={!canChooseSource}
-                onChange={canChooseSource ? e => setSourceJavaVersion(e.target.value) : undefined}
+                onChange={e => setSourceVersion(e.target.value)}
               >
-                {sourceEdition === 'java'
-                  ? (canChooseSource ? javaSourceChoices : JAVA_VERSIONS).map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                  : BEDROCK_VERSIONS.map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                }
+                {includeDefault && <option value={sourceDefault ?? ''}>{sourceDefault ?? t.sourceUnknown}</option>}
+                {sourceChoices.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
               </select>
             ) : (
               <div
@@ -256,6 +265,7 @@ export function DirectionSettings({
               </div>
             )}
           </div>
+          {hasFile && sourceHint && <small style={{ color: 'var(--color-text-muted)' }}>{sourceHint}</small>}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
