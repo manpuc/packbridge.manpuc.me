@@ -3917,12 +3917,13 @@ describe('convertBuffer', () => {
 
   it('maps Java 26.4 <-> Bedrock 1.26.70 icicle/frostbite paths and official terrain/item texture keys', async () => {
     const png = encodeRgbaToPngSync(16, 16, new Uint8Array(16 * 16 * 4));
+    const skin = encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(255));
     const javaZip = zipSync({
       'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 104, description: 'Java 26.4' } })),
       'assets/minecraft/textures/block/icicle_frustum.png': png,
-      'assets/minecraft/textures/entity/zombie/frostbite.png': png,
+      'assets/minecraft/textures/entity/zombie/frostbite.png': skin,
       'assets/minecraft/textures/entity/zombie/frostbite_baby.png': png,
-      'assets/minecraft/textures/entity/zombie/frostbite_outer_layer.png': png,
+      'assets/minecraft/textures/entity/zombie/frostbite_outer_layer.png': skin,
       'assets/minecraft/textures/item/frostbite_spawn_egg.png': png,
       'assets/minecraft/textures/block/brittle_ice_0.png': png,
       'assets/minecraft/textures/block/brittle_ice_1.png': png,
@@ -3950,10 +3951,10 @@ describe('convertBuffer', () => {
     expect(outB['textures/entity/zombie/frostbite_outer_layer.png']).toBeUndefined();
     expect(outB['textures/items/spawn_eggs/spawn_egg_frostbite.png']).toBeDefined();
 
-    const outerSkip = j2b.report.details.find(
+    const outer = j2b.report.details.find(
       (d) => d.filename === 'assets/minecraft/textures/entity/zombie/frostbite_outer_layer.png'
     );
-    expect(outerSkip).toMatchObject({ status: 'skipped', warning: true });
+    expect(outer).toMatchObject({ status: 'converted', outputPath: 'textures/entity/frostbite/frostbite.png' });
 
     const terrain = JSON.parse(strFromU8(outB['textures/terrain_texture.json']));
     expect(terrain.texture_data.brittle_ice).toEqual({
@@ -3995,7 +3996,7 @@ describe('convertBuffer', () => {
         })
       ),
       'textures/blocks/icicle_frustrum.png': png,
-      'textures/entity/frostbite/frostbite.png': png,
+      'textures/entity/frostbite/frostbite.png': skin,
       'textures/entity/frostbite/frostbite_baby.png': png,
       'textures/items/spawn_eggs/spawn_egg_frostbite.png': png,
     });
@@ -4011,6 +4012,7 @@ describe('convertBuffer', () => {
     expect(outJ['assets/minecraft/textures/block/icicle_frustum.png']).toBeDefined();
     expect(outJ['assets/minecraft/textures/block/icicle_frustrum.png']).toBeUndefined();
     expect(outJ['assets/minecraft/textures/entity/zombie/frostbite.png']).toBeDefined();
+    expect(outJ['assets/minecraft/textures/entity/zombie/frostbite_outer_layer.png']).toBeDefined();
     expect(outJ['assets/minecraft/textures/entity/zombie/frostbite_baby.png']).toBeDefined();
     expect(outJ['assets/minecraft/textures/item/frostbite_spawn_egg.png']).toBeDefined();
   });

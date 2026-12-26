@@ -1,4 +1,5 @@
 import { parseJsonc } from '../metadata';
+import { driedGhastTiles } from '../rules';
 
 export interface FlipbookEntry {
   flipbook_texture: string;
@@ -101,6 +102,13 @@ export const BEDROCK_FLIPBOOK_ATLAS_TILES: Record<string, string> = {
   'textures/blocks/brittle_ice_3': 'brittle_ice',
   'textures/blocks/polished_calcite_slab_side': 'polished_calcite_side',
 };
+
+for (const [tile, paths] of Object.entries(driedGhastTiles)) {
+  paths.forEach((path, index) => {
+    BEDROCK_FLIPBOOK_ATLAS_TILES[path] = tile;
+    BEDROCK_FLIPBOOK_INDICES[path] = { indices: [index], includeVariant: true };
+  });
+}
 
 export function getBedrockAtlasTile(texturePathNoExt: string): string {
   return BEDROCK_FLIPBOOK_ATLAS_TILES[texturePathNoExt] ?? (texturePathNoExt.split('/').pop() || texturePathNoExt);

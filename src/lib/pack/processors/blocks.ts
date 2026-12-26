@@ -1,4 +1,4 @@
-import { getTargetContext } from '../rules';
+import { driedGhastTiles, getTargetContext } from '../rules';
 import { isUnsafeObjectKey } from '../security';
 import { getBedrockAtlasTile } from './animation';
 import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './image';
@@ -198,6 +198,7 @@ export function synthesizeBedrockLeafTextures(
 }
 
 const BEDROCK_ARRAY_TERRAIN_TILES: Record<string, string[]> = {
+  ...driedGhastTiles,
   prismarine: ['textures/blocks/prismarine_rough', 'textures/blocks/prismarine_dark', 'textures/blocks/prismarine_bricks'],
   respawn_anchor_top: [
     'textures/blocks/respawn_anchor_top_off',

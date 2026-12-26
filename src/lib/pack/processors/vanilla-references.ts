@@ -1,6 +1,7 @@
 import { chargeAlpha, copyDragonUnderside, hasPigOverlay, convertMagmaSheet, visitMobSheets, type Material, type mobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
+import { alignDolphin } from './dolphin-textures';
 import { getActiveMappings, getFallbackMappings, getTargetContext } from '../rules';
 import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
 
@@ -72,6 +73,60 @@ function usesStandardLayer(bytes: Uint8Array, layer: string, texture: string, ha
   }
 }
 
+// Mojang/bedrock-samples 46ba6ea, 15701fa and 8f675ac. An unmodified
+// definition bundled alongside a recolor is not a custom renderer.
+// Match the full parsed definition (including inactive generations), not
+// just the filename or identifier. Unrecognized files keep the usual guards.
+export async function bundledMobDefinitions(entries: Iterable<[string, Uint8Array]>, version: string) {
+  const verified = new Set<string>();
+  if (!globalThis.crypto?.subtle || !['1.26.50', '1.26.60', '1.26.70'].includes(version)) return verified;
+  const hashes: Record<string, string | undefined> = {
+    'entity/blaze.entity.json': 'H14zhWT5mOBurSdzjWmOuxV8LR5YkfrF2B+LtODjUeI=',
+    'entity/blaze.v1.0.entity.json': 'KFoZx/qOVFAR9dKEFdCtT4SOmoDmcebQ+9NzUzNh1AY=',
+    'entity/dolphin.entity.json': 'R6Id5DYeS9qAic6kJh73jnPudZLNTi7O4ql/VQig1/4=',
+    'entity/drowned.entity.json': version === '1.26.70' ? 'Ely1TiB2AvG9YqmFze2RanQF5qwTukn6C4Pv80jPrF4=' : 'nV43i1X/aVxxL1jsbuMJcrCIDW6uRyZ/v2AQkgIomuo=',
+    'entity/drowned.v1.0.entity.json': 'BYTYvDaA5iijEtIaVN07GDTK761GbZXpWblzjyS+NE8=',
+    'entity/fox.entity.json': '+3HKDz/9s/+rX6IQQJAfAa4pNOGi4wNiZ9+ZKO0GCfk=',
+    'entity/frostbite.entity.json': version === '1.26.70' ? 'O2YDzmHqUd5AAN3RGvVj5yu37+itFd4GhlmN8IA6Sak=' : undefined,
+    'entity/magma_cube.entity.json': 'EbqSov4eCUcpR7mhk6GnQwnPY148kG9DTHhcy92ajME=',
+    'entity/slime.entity.json': 'ZEMjshCB4bLLDYSaIDsXP2a7m5reZdyTRk+G3FKBSM4=',
+    'models/entity/baby_dolphin.geo.json': 'us75a7fDX6+oRkF7TqzTpgT/r1OPjMWaTZMtZZ6Pddo=',
+    'models/entity/baby_fox.geo.json': 'jMrxYVp8YosN80T0sIruSoErsUKJyy5fUUIIxWwUb6c=',
+    'models/entity/blaze.geo.json': '7C9IwfMEGBnvfsJH+8Eb3H1m67Qm3evjLiZODpgKRRs=',
+    'models/entity/dolphin.geo.json': 'm9/1rjcfpL+JWk4OJNfYBfWR2+wJcOWzPbLqD/iizlo=',
+    'models/entity/drowned.geo.json': version === '1.26.50' ? 'QfddyN1QvZfTSVsHnGa9MhIExU6FwJ2/NyRbcyIrlBk=' : 'qoSx1P+xIL0j+iLJXO9f8yYjbssmwHZAipYO5F0/460=',
+    'models/entity/drowned_v1.0.geo.json': '079gRvkPI7YEjGilc+3cE4HcZGy9xuGmOrmTR7dz6Z4=',
+    'models/entity/fox.geo.json': 'NK+/EZYI5uqndFE1Yx/DdSGl2F/FKSYDajey5icd7Lo=',
+    'models/entity/frostbite.geo.json': version === '1.26.70' ? 'l0VrzuCF8yTGlcmDxkBCxt6iRj3QgrcebHIOO8V+4+E=' : undefined,
+    'models/entity/magma_cube.geo.json': 'bPCoQTaHqrjmrEWD3N5nxB6lwA4yocweb4MzcGzxR7k=',
+    'models/entity/magma_cube_v2.geo.json': 'I2OIwbrf8e2hPTD/UUorLTAGLxzT7sBVTt+hJJ4n3CU=',
+    'models/entity/slime.geo.json': 'UEyc+GnINdi6bh43ja6WFH4MMsI7Mr3NljIj4w5v1tI=',
+    'models/entity/slime_armor.geo.json': 'lu1cgtMItvU1VXc9sommzInCni1pggluUs3D4oJhqw8=',
+    'render_controllers/blaze.render_controllers.json': 'G2zgBGrJNugO3z5i2eZQc4xOaueeqt38zs2ivqXuoy8=',
+    'render_controllers/dolphin.render_controllers.json': '/4s5kgFukHPq+kt9QMheRdFj17ebLMzjM2wjnt2LbGM=',
+    'render_controllers/dolphin.v2.render_controllers.json': 'omFg7QvzfzaNzr/MgogUOX1b3h7fqpSeAliqXPClCJc=',
+    'render_controllers/drowned.render_controllers.json': 'e0GdWCHCOgyD370JnPNn/QwcjvoWcgka7N6iCkjputY=',
+    'render_controllers/fox.render_controllers.json': '1yRl4gT1zabjc25259WQ2qMnaWyikz8U7WQQFn5tUhI=',
+    'render_controllers/fox.v2.render_controllers.json': 'tLLv8jfWWKOIqaR9ItIE7ttomqM07qNh/ZXeU7gKbdE=',
+    'render_controllers/frostbite.render_controllers.json': version === '1.26.70' ? 'BaFLyfIDJUIisINXCaCYr7JAX2r/54zNi2iNzS45WYk=' : undefined,
+    'render_controllers/magma_cube.render_controllers.json': 'siLLskTT7Xsw79Q3x1cj4hRX0nbeYC9KldZnaxocqMQ=',
+    'render_controllers/slime.render_controllers.json': 'XiFy1tjtqiLBpEMc1FucruNQEdy3y70VthqJqMlkcn0=',
+    'render_controllers/slime_armor.render_controllers.json': '8KImmbI4x1r6Vo5GQptkPRNhzBxKBSBUl0YYWleUI0E=',
+    'render_controllers/zombie.v2.render_controllers.json': 'NkUqXRIrbN9wEoYZgL0GR2h9vekUUKmBUjuYFPf3QgQ=',
+  };
+  for (const [path, bytes] of entries) {
+    if (!Object.hasOwn(hashes, path) || !hashes[path] || bytes.length > 65536) continue;
+    try {
+      const json = JSON.stringify(parseJsonc(strFromU8(bytes)));
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json));
+      if (btoa(String.fromCharCode(...new Uint8Array(digest))) === hashes[path]) verified.add(path);
+    } catch {
+      // Invalid JSON or unavailable Web Crypto cannot establish a match.
+    }
+  }
+  return verified;
+}
+
 // JE 26.4 and BE 1.26.60/70. A pack
 // overriding the model keeps its existing routing and original pixel layout.
 export function createVanillaReferences(
@@ -84,6 +139,8 @@ export function createVanillaReferences(
   const overridden = new Set<string>();
   const present = new Set<string>();
   const tga = new Set<string>();
+  const slime = (toBedrock ? java : 'textures/') + 'entity/slime/slime.png';
+  let canonicalSlime = false;
   for (const id of bindings.identifiers) {
     const mob = id.replace(/^minecraft:/, '').replace(/(?:_baby|_v2)?[0-9]*$/, '');
     overridden.add(mob);
@@ -115,6 +172,7 @@ export function createVanillaReferences(
       if (png === pigBodyPath && (toBedrock ? /\.png$/i.test(path) : !pigBody || /\.tga$/i.test(path))) pigBody = bytes;
       if (legacyWolf && !toBedrock && png === wolfPath && (!wolfBody || /\.tga$/i.test(path))) wolfBody = bytes;
       present.add(png);
+      if (path === slime) canonicalSlime = true;
       if (/\.tga$/i.test(path)) tga.add(png);
     }
     if (toBedrock) {
@@ -135,6 +193,8 @@ export function createVanillaReferences(
       if (item && metals.includes(item) && !usesStandardLayer(bytes, 'horse_body', item)) overridden.add(item);
     } else if (/^(?:models|render_controllers)\/.+\.json$/i.test(path)) {
       const text = strFromU8(bytes);
+      if (path === 'render_controllers/zombie.v2.render_controllers.json' ||
+          /"controller\.render\.zombie\.v2"/i.test(text)) overridden.add('frostbite');
       for (const match of text.matchAll(/"(?:geometry|controller\.render)\.([a-z0-9_]+)/gi)) {
         const name = match[1].toLowerCase().replace(/_v\d+$/, '');
         overridden.add(name);
@@ -252,6 +312,7 @@ export function createVanillaReferences(
       : combinedPig ? pigBodyPath
       : material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
       : material === 'baby-drowned' ? java + 'entity/zombie/drowned_outer_layer_baby.png'
+      : material === 'frostbite' ? java + 'entity/zombie/frostbite_outer_layer.png'
       : material === 'horse-leather' && j ? j.replace('.png', '_overlay.png')
       : material === 'collar' ? java + 'entity/wolf/wolf_collar' + (width === 32 ? '_baby' : '') + '.png'
       : spider ? java + 'entity/' + (versions.folders ? 'spider/' : '') + 'spider_eyes.png'
@@ -275,7 +336,7 @@ export function createVanillaReferences(
       return;
     }
 
-    const target = destination && toBedrock && material && !combinedPig && !tack && !alternate ? destination.replace('.png', '.tga') : destination;
+    const target = destination && toBedrock && material && material !== 'frostbite' && !combinedPig && !tack && !alternate ? destination.replace('.png', '.tga') : destination;
     const pig = model === 'pig' && (be === 'pig/pig' || be === 'pig/pig_v3' || be === 'saddle_v2' || combinedPig);
     const javaHeight = pig ? (versions.java.packFormat >= 55 ? 64 : 32)
       : material === 'magma' ? (versions.java.packFormat >= 46 ? 64 : 32) : height;
@@ -312,6 +373,9 @@ export function createVanillaReferences(
   return (path: string, pbr = false) => {
     const source = path.toLowerCase().replace(/\.tga$/, '.png');
     const ref = references.get(source);
+    if (ref?.model === 'slime' && !ref.custom && canonicalSlime && source === slime && path !== slime) {
+      return { ...ref, blocked: 'Preferred exact slime PNG is present' };
+    }
     if (versions && pbr && /\/entity\/sheep\/sheep(?:_fur|_wool(?:_undercoat)?)?\.png$/.test(source) &&
         !overridden.has('sheep') && !bindings.textures.has(source.slice(0, -4))) {
       return { target: source, width: 64, height: 32, shift: 0, custom: false,
@@ -320,7 +384,7 @@ export function createVanillaReferences(
     if (pbr && !toBedrock && ref?.alternate && !ref.blocked) {
       return { ...ref, blocked: 'A separate PBR map for a baked secondary skin cannot be recovered' };
     }
-    if (pbr && !ref?.blocked && (ref?.material === 'baby-drowned' || ref?.material === 'horse-leather' || ref?.material === 'saddled-pig')) {
+    if (pbr && !ref?.blocked && (ref?.material === 'baby-drowned' || ref?.material === 'frostbite' || ref?.material === 'horse-leather' || ref?.material === 'saddled-pig')) {
       return { ...ref, blocked: 'PBR maps cannot be reconstructed from the combined model layers' };
     }
     if (pbr && !ref?.blocked && ref?.material === 'lamb') {
@@ -330,15 +394,17 @@ export function createVanillaReferences(
   };
 }
 
-export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr = false): Uint8Array | null {
+export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr?: 'normal' | 'specular'): Uint8Array | null {
   if (ref.custom) return bytes;
   const dims = getPngDimensions(bytes);
   if (!dims || dims.width % ref.width !== 0 || dims.height !== dims.width / ref.width * ref.height ||
       dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
-  if (!ref.copyWing && !ref.shift && !ref.swapSaddle && !ref.changeHeight && !ref.material && ref.model !== 'blaze') return bytes;
+  if (!ref.copyWing && !ref.shift && !ref.swapSaddle && !ref.changeHeight && !ref.material &&
+      ref.model !== 'blaze' && ref.model !== 'dolphin') return bytes;
   const sheet = decodePngToRgbaSync(bytes);
   if (!sheet) return null;
-  if (ref.material === 'magma') return convertMagmaSheet(sheet, !!ref.changeHeight, ref.target.endsWith('.tga'), pbr);
+  if (ref.model === 'dolphin') return alignDolphin(sheet, ref.target.startsWith('textures/'), pbr === 'normal');
+  if (ref.material === 'magma') return convertMagmaSheet(sheet, !!ref.changeHeight, ref.target.endsWith('.tga'), !!pbr);
   if (ref.copyWing) {
     copyDragonUnderside(sheet);
     return encodeRgbaToPngSync(sheet.width, sheet.height, sheet.rgba);
@@ -377,7 +443,7 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr 
     // Emissive values are material codes on Bedrock color sheets, never on the PBR maps.
     const toBedrock = ref.target.endsWith('.tga');
     const scale = sheet.width / ref.width;
-    let encoded: boolean | undefined;
+    const encoded: (boolean | undefined)[] = [];
     for (let i = 3; i < sheet.rgba.length; i += 4) {
       const alpha = sheet.rgba[i];
       if (!alpha) continue;
@@ -390,8 +456,10 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr 
         continue;
       }
       if (alpha !== 255 && (toBedrock || alpha !== code)) return null;
-      if (encoded !== undefined && encoded !== (alpha !== 255)) return null;
-      encoded = alpha !== 255;
+      // controller.render.blaze selects separate head and rod materials.
+      const region = ref.model === 'blaze' && y >= 16 ? 1 : 0;
+      if (encoded[region] !== undefined && encoded[region] !== (alpha !== 255)) return null;
+      encoded[region] = alpha !== 255;
       sheet.rgba[i] = toBedrock ? code : 255;
     }
     return (toBedrock ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(sheet.width, sheet.height, sheet.rgba);

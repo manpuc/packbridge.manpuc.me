@@ -121,6 +121,35 @@ const typedMappings = mappings as MappingsData;
 let activeMappings: MappingsData = { java_to_bedrock: {}, bedrock_to_java: {} };
 const fallbackMappings: MappingsData = typedMappings; // The global mappings.json as fallback
 
+// Java's item display_context and the Bedrock spear mesh select separate
+// images. Both editions also index dried ghasts from opposite facing axes.
+const displayTextures = new Map<string, { target: string; format: number }>();
+function displayPair(je: string, be: string, format: number) {
+  const java = 'assets/minecraft/textures/' + je + '.png';
+  const bedrock = 'textures/' + be + '.png';
+  displayTextures.set(java, { target: bedrock, format });
+  displayTextures.set(bedrock, { target: java, format });
+}
+for (const material of ['wood', 'stone', 'copper', 'iron', 'gold', 'diamond', 'netherite']) {
+  const base = 'item/' + material + (material === 'wood' || material === 'gold' ? 'en' : '') + '_spear';
+  displayPair(base, 'items/spear/' + material + '_spear', 75);
+  displayPair(base + '_in_hand', 'entity/spear/' + material + '_spear', 75);
+}
+export const driedGhastTiles: Record<string, string[]> = {};
+for (const [face, side] of Object.entries({
+  north: 'front', south: 'back', west: 'left', east: 'right', top: 'top', bottom: 'bottom', tentacles: 'tentacles',
+})) {
+  driedGhastTiles['dried_ghast_' + side] = [0, 1, 2, 3].map(i => {
+    const be = 'blocks/dried_ghast_state_' + (i + 1) + '_' + side;
+    displayPair('block/dried_ghast_hydration_' + i + '_' + face, be, 63);
+    return 'textures/' + be;
+  });
+}
+
+export function displayTextureFormat(path: string) {
+  return displayTextures.get(path.toLowerCase().replace(/\.tga$/, '.png'))?.format;
+}
+
 const mappingModules = import.meta.glob<{ default: MappingsData }>('./mappings/*.json');
 
 function parseSemver(v: string): [number, number, number] {
@@ -240,6 +269,8 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
     if (Object.hasOwn(fallbackMappings.java_to_bedrock, lookupPath)) {
       return fallbackMappings.java_to_bedrock[lookupPath];
     }
+    const display = displayTextures.get(path);
+    if (display && path.startsWith('assets/')) return display.target;
     // Resolve newly renamed Java assets through existing, reviewed table keys.
     const earlierPath = javaTextureForFormat(path, 0);
     if (earlierPath !== path) {
@@ -277,6 +308,8 @@ export function getTargetContext(path: string, direction: ConversionDirection): 
       const match = fallbackMappings.bedrock_to_java[normalizedLookup];
       return match.startsWith('assets/minecraft/') ? match : match.replace(/^assets\//, 'assets/minecraft/');
     }
+    const display = displayTextures.get(normalizedLookup);
+    if (display && normalizedLookup.startsWith('textures/')) return display.target;
   }
 
   // 2. Fallback to regex rules for patterns

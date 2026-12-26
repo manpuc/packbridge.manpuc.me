@@ -1,4 +1,4 @@
-import { convertBabyDrownedTexture } from './drowned-textures';
+import { convertBabyDrownedTexture, convertFrostbiteTexture } from './drowned-textures';
 import type { JavaVersion } from '../versions';
 import { convertMountLayers, type TextureConversion } from './vanilla-entity-textures';
 import { type DecodedRgbaImage, decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image';
@@ -19,7 +19,7 @@ export function mobVersions(java: JavaVersion | null | undefined, bedrock: strin
 }
 
 export type MobVersions = NonNullable<ReturnType<typeof mobVersions>>;
-export type Material = 'tame-cat' | 'worn-strider' | 'tack' | 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'horse-leather';
+export type Material = 'tame-cat' | 'worn-strider' | 'tack' | 'saddled-pig' | 'glow' | 'magma' | 'charge' | 'phantom' | 'tga' | 'lamb' | 'eyes' | 'collar' | 'dragon' | 'baby-drowned' | 'frostbite' | 'horse-leather';
 
 export function visitMobSheets({ java, bedrock, folders, babies, since114, since110 }: MobVersions, add: (
   role: string, je: string | undefined, be: string | undefined, width: number, height: number,
@@ -122,6 +122,9 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   }
   for (const suffix of ['', '_baby']) {
     unpaired('frostbite', format >= 104, bedrock === '1.26.70', 'zombie/frostbite' + suffix, 'frostbite/frostbite' + suffix);
+  }
+  if (format === 104 && bedrock === '1.26.70') {
+    add('frostbite', 'zombie/frostbite', 'frostbite/frostbite', 64, 64, 'frostbite');
   }
   for (const kind of ['armadillo', 'camel', 'dolphin', 'goat', 'hoglin', 'panda', 'piglin', 'zombie']) {
     child(kind, kind + '/' + kind);
@@ -305,6 +308,9 @@ export function visitMobSheets({ java, bedrock, folders, babies, since114, since
   // The renderer still uses a 64×32 net when the released image is 128×64.
   add('ghast', 'ghast/ghast', 'ghast/ghast', 64, 32);
   add('ghast', 'ghast/ghast_shooting', 'ghast/ghast_shooting', 64, 32, babies ? undefined : 'charge');
+  // Body and translucent shell read the same 64×32 image. No texel
+  // moves, so reduced resolutions with the same aspect ratio work too.
+  add('slime', 'slime/slime', 'slime/slime', 2, 1);
   const modernCube = babies || bedrock === '1.21.50';
   add('magma_cube', 'slime/magmacube', babies ? 'slime/magmacube_v2' : 'slime/magmacube',
     64, modernCube ? 64 : 32, 'magma', babies ? 'slime/magmacube' : undefined);
@@ -428,9 +434,10 @@ export function convertMagmaSheet(
   if (width * rows > MAX_IMAGE_PIXELS) return null;
   const out = changeHeight ? new Uint8Array(width * rows * 4) : rgba.slice();
   const written = changeHeight && oldTarget ? new Uint8Array(64 * 32) : undefined;
-  let encoded: boolean | undefined;
+  const encoded: (boolean | undefined)[] = [];
   for (const [index, [u, v]] of oldMagma.entries()) {
     const core = index === 8;
+    const region = core ? 1 : 0;
     const mx = core ? 24 : index < 4 ? 0 : 32;
     const my = core ? 40 : index % 4 * 9;
     const edge = core ? 4 : 8;
@@ -450,8 +457,8 @@ export function convertMagmaSheet(
             let alpha = rgba[a + 3];
             if (!pbr && alpha) {
               if (alpha !== 255 && (toBedrock || alpha !== code)) return null;
-              if (encoded !== undefined && encoded !== (alpha !== 255)) return null;
-              encoded = alpha !== 255;
+              if (encoded[region] !== undefined && encoded[region] !== (alpha !== 255)) return null;
+              encoded[region] = alpha !== 255;
               alpha = toBedrock ? code : 255;
             }
             if (check && (out[b] !== rgba[a] || out[b + 1] !== rgba[a + 1] ||
@@ -534,7 +541,7 @@ function convertExtraSkin(
 
 export function convertMobLayer(
   bytes: Uint8Array, ref: {
-    target: string; width: number; height: number; material?: Material; alternate?: string; copyWing?: boolean; legacyTrim?: boolean; legacyCollar?: boolean;
+    target: string; width: number; height: number; material?: Material; alternate?: string; copyWing?: boolean; legacyTrim?: boolean; legacyCollar?: boolean; preferTga?: boolean;
   }, companion: string, toBedrock: boolean, peer?: Uint8Array,
 ): TextureConversion {
   const { target, material } = ref;
@@ -551,7 +558,8 @@ export function convertMobLayer(
     return { files: [], warning: 'The material mask must match the body resolution' };
   }
   if (material === 'saddled-pig') return convertSaddledPig(image, overlay ?? undefined, target, toBedrock);
-  if (material === 'baby-drowned') return convertBabyDrownedTexture(image, target, companion, toBedrock, overlay ?? undefined);
+  if (material === 'baby-drowned') return convertBabyDrownedTexture(image, target, companion, toBedrock, overlay ?? undefined, ref.preferTga);
+  if (material === 'frostbite') return convertFrostbiteTexture(image, target, companion, toBedrock, overlay ?? undefined);
   if (material === 'horse-leather') return convertHorseLeather(image, target, companion, toBedrock, !!ref.legacyTrim, overlay ?? undefined);
   const collar = material === 'collar';
   const dragon = material === 'dragon';
