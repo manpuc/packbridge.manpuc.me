@@ -13,7 +13,7 @@ import {
   serializeLangEntries,
   serializeJsonLangEntries,
 } from './processors/lang';
-import { javaToBedrockSounds, bedrockToJavaSounds, migrateJavaSounds, isPre116ModernJavaSounds } from './processors/sounds';
+import { planSoundReferences } from './processors/sound-references';
 import {
   alignJavaConduit,
   generateTerrainTexture,
@@ -533,6 +533,13 @@ export async function convertBuffer(
   };
   const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
   const sourceBedrockId = sourceBedrockVersion?.id ?? detectedSourceBedrockMinEngine?.join('.');
+  const soundChanges = planSoundReferences(
+    activeFiles(),
+    direction.startsWith('java-')
+      ? { id: sourcePackFormat === 4 ? options.sourceJavaVersionId : sourceJavaVersion?.id, packFormat: sourcePackFormat }
+      : { id: sourceBedrockId, minEngineVersion: sourceBedrockVersion?.minEngineVersion ?? sourceBedrockMinEngine },
+    direction.endsWith('-java') ? targetJavaVersion : targetBedrockVersion,
+  );
   const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
     ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles)
     : planSameEditionMobs('bedrock', sourceBedrockId, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
@@ -1196,6 +1203,11 @@ export async function convertBuffer(
       }
     }
 
+    const sound = soundChanges.get(relativePath);
+    if (sound?.skip) {
+      recordClassifiedSkip(path, sound.skip, 'UNSUPPORTED_TARGET', true);
+      continue;
+    }
     const fontAsset = isFontAsset?.(relativePath);
     if (fontAsset && options.enableFontConversion !== true) {
       recordClassifiedSkip(path, 'Font conversion is disabled (Beta)', 'UNSUPPORTED_TARGET', true);
@@ -2005,7 +2017,7 @@ export async function convertBuffer(
       else if (reference?.model === 'dolphin') vanillaTextureWarning = toBedrock
         ? 'The shared Java dolphin fin is mirrored and extended by one texel at each tip'
         : 'Java shares one dolphin fin. Only the inner seven units of the left fin transfer';
-      let targetPath: string | null = mob?.target ?? reference?.target ?? water?.target ?? null;
+      let targetPath: string | null = sound?.target ?? mob?.target ?? reference?.target ?? water?.target ?? null;
       let isModernSpriteHandled = false;
       let isLowPriorityGuiFallback = false;
       const isJavaModernSpritePath =
@@ -2156,12 +2168,12 @@ export async function convertBuffer(
         targetPath = null;
       }
 
-      if (!mob && (direction === 'bedrock-to-java' || direction === 'java-to-java') && targetPath) {
+      if (!mob && !sound?.target && (direction === 'bedrock-to-java' || direction === 'java-to-java') && targetPath) {
         targetPath = formatTargetJavaPath(targetPath);
         if (direction === 'bedrock-to-java' && targetPath.toLowerCase().startsWith('assets/minecraft/sounds/')) {
           targetPath = targetPath.toLowerCase();
         }
-      } else if (direction === 'java-to-bedrock' && targetPath && /^sounds\/.+\.(ogg|fsb|wav|mp3)$/i.test(targetPath)) {
+      } else if (!sound?.target && direction === 'java-to-bedrock' && targetPath && /^sounds\/.+\.(ogg|fsb|wav|mp3)$/i.test(targetPath)) {
         targetPath = targetPath.toLowerCase();
       }
 
@@ -2214,7 +2226,6 @@ export async function convertBuffer(
         } else if (direction === 'java-to-bedrock') {
           if (
             (/\.(json|lang)$/i.test(relativePath) && targetPath.startsWith('texts/')) ||
-            /^assets\/minecraft\/sounds\.json$/i.test(relativePath) ||
             relativePath === 'assets/minecraft/texts/splashes.txt' ||
             relativePath.endsWith('.png.mcmeta')
           ) {
@@ -2225,21 +2236,11 @@ export async function convertBuffer(
             needsProcessing = true;
           } else if (/^(?:textures\/)?flipbook_textures\.json$/i.test(relativePath)) {
             needsProcessing = true;
-          } else if (/^sounds\/sound_definitions\.json$/i.test(relativePath)) {
-            needsProcessing = true;
           } else if (relativePath === 'splashes.json' || relativePath === 'texts/splashes.json') {
             needsProcessing = true;
           }
         } else if (direction === 'java-to-java') {
           if (/^assets\/(minecraft|realms)\/lang\/(?!deprecated\.json$)([^/]+)\.(json|lang)$/i.test(relativePath)) {
-            needsProcessing = true;
-          } else if (
-            /^assets\/minecraft\/sounds\.json$/i.test(relativePath) &&
-            ((sourcePackFormat === 1) !== (targetJavaVersion.packFormat === 1) ||
-              (sourcePackFormat <= 3) !== (targetJavaVersion.packFormat <= 3) ||
-              isPre116ModernJavaSounds(sourcePackFormat, sourceJavaVersion?.id) !==
-              isPre116ModernJavaSounds(targetJavaVersion.packFormat, targetJavaVersion.id))
-          ) {
             needsProcessing = true;
           }
         }
@@ -2247,14 +2248,15 @@ export async function convertBuffer(
 
       if (targetPath) {
         if (!options.enableGuiConversion && !isModernSpriteHandled && !isPanoramaPath(relativePath) && (direction === 'java-to-bedrock' || direction === 'bedrock-to-java')) {
-          if (relativePath.includes('/gui/') || targetPath.includes('/gui/') || targetPath.startsWith('textures/ui/')) {
+          if ((relativePath.includes('/gui/') || targetPath.includes('/gui/') || targetPath.startsWith('textures/ui/')) &&
+              !/^(?:assets\/minecraft\/)?sounds\/.+\.(ogg|fsb|wav|mp3)$/i.test(targetPath)) {
             recordClassifiedSkip(path, 'GUI conversion disabled', 'UNSUPPORTED_TARGET');
             continue;
           }
         }
 
-        let finalBytes: Uint8Array = mob?.bytes ?? content;
-        let note = mob?.warning ?? vanillaTextureWarning;
+        let finalBytes: Uint8Array = sound?.bytes ?? mob?.bytes ?? content;
+        let note = sound?.warning ?? mob?.warning ?? vanillaTextureWarning;
         let isWarning = Boolean(note);
         let extractedFromFsb = false;
 
@@ -2326,18 +2328,6 @@ export async function convertBuffer(
 
               report.details.push({ filename: path, status: 'converted', outputPath: normalizedTarget });
               continue;
-            } else if (/^assets\/minecraft\/sounds\.json$/i.test(relativePath)) {
-              const converted = javaToBedrockSounds(strFromU8(content), {
-                sourcePackFormat,
-                targetBedrockMinEngine: targetBedrockVersion.minEngineVersion,
-              });
-              if (converted === null) {
-                report.skippedCount++;
-                report.details.push({ filename: path, status: 'skipped', reason: 'Invalid sounds.json format' });
-                continue;
-              }
-              finalBytes = strToU8(converted);
-              targetPath = 'sounds/sound_definitions.json';
             } else if (relativePath === 'assets/minecraft/texts/splashes.txt') {
               const lines = strFromU8(content).split(/\r?\n/).filter(l => l.trim().length > 0);
               finalBytes = strToU8(JSON.stringify({ splashes: lines }, null, 2));
@@ -2428,18 +2418,6 @@ export async function convertBuffer(
                 report.details.push({ filename: path, status: 'skipped', reason: 'No matching animated block textures in flipbook_textures.json' });
               }
               continue;
-            } else if (/^sounds\/sound_definitions\.json$/i.test(relativePath)) {
-              const converted = bedrockToJavaSounds(strFromU8(content), {
-                targetPackFormat: targetJavaVersion.packFormat,
-                targetVersionId: targetJavaVersion.id,
-              });
-              if (converted === null) {
-                report.skippedCount++;
-                report.details.push({ filename: path, status: 'skipped', reason: 'Invalid sound_definitions.json format' });
-                continue;
-              }
-              finalBytes = strToU8(converted);
-              targetPath = 'assets/minecraft/sounds.json';
             } else if (relativePath === 'splashes.json' || relativePath === 'texts/splashes.json') {
               try {
                 const parsed = parseJsonc(strFromU8(content)) as any;
@@ -2481,18 +2459,6 @@ export async function convertBuffer(
                   finalBytes = strToU8(serializeJsonLangEntries(mapJavaLangEntries(parsed, '1.12-to-1.13')));
                 }
               }
-            } else if (/^assets\/minecraft\/sounds\.json$/i.test(relativePath)) {
-              const migrated = migrateJavaSounds(strFromU8(content), sourcePackFormat, targetJavaVersion.packFormat, {
-                sourceVersionId: sourceJavaVersion?.id,
-                targetVersionId: targetJavaVersion.id,
-              });
-              if (migrated === null) {
-                report.skippedCount++;
-                report.details.push({ filename: path, status: 'skipped', reason: 'Invalid sounds.json format' });
-                continue;
-              }
-              finalBytes = strToU8(migrated);
-              targetPath = 'assets/minecraft/sounds.json';
             }
           }
         }
@@ -2840,6 +2806,12 @@ export async function convertBuffer(
         if (water || claimedBedrockPbrFiles.get(relativePath.toLowerCase())?.sharedColor) recordTrackedConverted(detail);
         else report.details.push(detail);
         targetFileDetails.set(targetPath, detail);
+        const extra = sound?.extraDefinition;
+        if (extra && !targetFiles[extra.path]) {
+          targetFiles[extra.path] = [extra.bytes, { level: getFileCompressionLevel(extra.path) }];
+          report.convertedCount++;
+          report.details.push({ filename: path, status: 'converted', outputPath: extra.path });
+        }
       } else {
         // Special metadata and icon handling (deferred to Finalization so metadata/icon-only packs don't bypass zero-converted guard)
         const isResourceSubpath = /^(?:assets|textures|sounds|models|texts|lang|subpacks)\//i.test(relativePath);
