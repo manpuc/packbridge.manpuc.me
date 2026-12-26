@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { applySoundUpdate, buildSoundMappings, getPrismarineLanguageMappings, updateMappings } from './generate_mappings.ts';
+import { FALLBACK_PAIR, LANGUAGE_SOURCES } from './mapping-sources.ts';
 
 const dirs: string[] = [];
 
@@ -201,4 +202,187 @@ it('distinguishes stair and snow translations without inventing the pre-1.14 sto
     expect(reverse['tile.stone_stairs.name']).toBe('block.minecraft.cobblestone_stairs');
     expect(forward['block.minecraft.stone_stairs']).toBe(java === '1.13.2' ? undefined : 'tile.normal_stone_stairs.name');
   }
+});
+
+it('rebuilds reverse sounds from standalone events, including on the second full run', async () => {
+  const { options, snapshot } = await fixture();
+  const event = 'block.note_block.imitate.creeper';
+  const noHit = 'entity.player.attack.nodamage';
+  const source = {
+    java_to_bedrock: {}, bedrock_to_java: {},
+    sounds_java_to_bedrock: { [event]: 'note.creeper', [noHit]: 'game.player.attack.nodamage' },
+    sounds_bedrock_to_java: { 'note.creeper': event, 'game.player.attack.nodamage': noHit },
+    lang_java_to_bedrock: {}, lang_bedrock_to_java: {},
+  };
+  for (const file of [path.join(options.mappingsDir, '1.21.4_to_1.21.50.json'), options.baseMappingPath]) {
+    await fs.writeFile(file, JSON.stringify(source));
+  }
+  const run = () => updateMappings({
+    ...options, texturesOnly: false,
+    fetchFn: async () => Response.json({
+      ['minecraft:' + event]: { play_sound: 'random.fuse' },
+      [noHit]: 'game.player.attack.nodamage',
+      'entity.player.attack.weak': 'game.player.attack.nodamage',
+      'entity.painting.place': 'block.painting.place',
+      'probe.new': 'probe.mapped',
+    }),
+    getLangMappingsFn: () => ({ java_to_bedrock: { a: 'b' }, bedrock_to_java: { b: 'a' } }),
+  });
+  await run();
+  const first = await snapshot();
+  for (const file of first.slice(0, 2)) {
+    const result = JSON.parse(String(file));
+    expect(result.sounds_java_to_bedrock).toMatchObject({ ...source.sounds_java_to_bedrock, 'probe.new': 'probe.mapped' });
+    expect(result.sounds_bedrock_to_java).toMatchObject({ ...source.sounds_bedrock_to_java, 'probe.mapped': 'probe.new' });
+    expect(result.sounds_java_to_bedrock['entity.painting.place']).toBeUndefined();
+    expect(result.sounds_bedrock_to_java['block.painting.place']).toBeUndefined();
+  }
+  await run();
+  expect(await snapshot()).toEqual(first);
+});
+
+it('keeps every shipped table byte-stable on offline refreshes with the registered sources', async () => {
+  const dir = path.resolve(import.meta.dirname, '../src/lib/pack/mappings');
+  const files = (await fs.readdir(dir)).filter(f => f.endsWith('.json')).sort();
+  expect(files).toEqual(Object.keys(LANGUAGE_SOURCES).map(pair => pair + '.json').sort());
+  const { options } = await fixture();
+  for (const name of [...files, '../mappings.json']) {
+    await fs.copyFile(path.join(dir, name), path.join(options.mappingsDir, name));
+  }
+  await updateMappings(options);
+  await updateMappings({ ...options, texturesOnly: false, soundsOnly: true });
+  await updateMappings({ ...options, texturesOnly: false, langOnly: true });
+  for (const name of [...files, '../mappings.json']) {
+    const before = await fs.readFile(path.join(dir, name), 'utf8');
+    const after = await fs.readFile(path.join(options.mappingsDir, name), 'utf8');
+    expect(after === before, name).toBe(true);
+  }
+});
+
+it('does not mix custom output paths and real mapping files or fetch with an incomplete registry', async () => {
+  const { options } = await fixture();
+  const fetchFn = vi.fn();
+  const directory: { readdir(path: string): Promise<string[]> } = fs;
+  const readdir = vi.spyOn(directory, 'readdir').mockResolvedValue([FALLBACK_PAIR + '.json']);
+  await expect(updateMappings({ mappingsDir: options.mappingsDir, fetchFn })).rejects.toThrow(/supply both/i);
+  await expect(updateMappings({ baseMappingPath: options.baseMappingPath, fetchFn })).rejects.toThrow(/supply both/i);
+  expect(readdir).not.toHaveBeenCalled();
+  await expect(updateMappings({ fetchFn })).rejects.toThrow(/Missing mapping table/i);
+  expect(fetchFn).not.toHaveBeenCalled();
+});
+
+it.each(['sounds_java_to_bedrock', 'sounds_bedrock_to_java', 'lang_java_to_bedrock', 'lang_bedrock_to_java'])(
+  'stops a full refresh before an unrelated addition can mask a missing %s key', async field => {
+    const source = {
+      java_to_bedrock: {}, bedrock_to_java: {},
+      sounds_java_to_bedrock: { 'probe.event': 'probe.target' },
+      sounds_bedrock_to_java: { 'probe.target': 'probe.event' },
+      lang_java_to_bedrock: { foo: 'bar' }, lang_bedrock_to_java: { bar: 'foo' },
+    };
+    const { options, snapshot } = await fixture({ ...source, [field]: { 'manual.key': 'keep' } });
+    await fs.writeFile(path.join(options.mappingsDir, '1.21.4_to_1.21.50.json'), JSON.stringify(source));
+    const before = await snapshot();
+    await expect(updateMappings({
+      ...options, texturesOnly: false, fetchFn: async () => Response.json(source.sounds_java_to_bedrock),
+      getLangMappingsFn: () => ({ java_to_bedrock: source.lang_java_to_bedrock, bedrock_to_java: source.lang_bedrock_to_java }),
+    })).rejects.toThrow(/manual.key.*mappings.json/);
+    expect(await snapshot()).toEqual(before);
+  }
+);
+
+it('rejects unknown versions and malformed language data instead of guessing by distance or key count', () => {
+  const loader = vi.fn(() => ({ language: { a: 'ok', b: null } }));
+  expect(() => getPrismarineLanguageMappings('99.1.0', '1.26.60', loader)).toThrow(/unregistered/i);
+  expect(loader).not.toHaveBeenCalled();
+  expect(() => getPrismarineLanguageMappings('1.21.4', '1.21.50', loader)).toThrow(/language data/i);
+});
+
+it.each(['1.21.4_to_1.21.50_to_1.26.60.json', '99.1.0_to_1.26.60.json'])(
+  'does not silently include an unregistered output even on a partial run (%s)', async name => {
+    const { options, snapshot } = await fixture();
+    const file = path.join(options.mappingsDir, name);
+    const before = await snapshot();
+    await fs.writeFile(file, String(before[0]));
+    await expect(updateMappings(options)).rejects.toThrow(/filename|unregistered/i);
+    expect(await fs.readFile(file, 'utf8')).toBe(before[0]);
+    expect((await snapshot()).slice(0, 2)).toEqual(before.slice(0, 2));
+  }
+);
+
+it('rejects conflicting partial modes and malformed existing sound entries without changing any table', async () => {
+  const fields = {
+    sounds_java_to_bedrock: { 'block.grass.break': 'dig.grass' },
+    sounds_bedrock_to_java: { 'dig.grass': 'block.grass.break', 'invalid.key': null },
+  };
+  const { options, snapshot } = await fixture(fields);
+  await fs.writeFile(path.join(options.mappingsDir, '1.21.4_to_1.21.50.json'), JSON.stringify(fields));
+  const before = await snapshot();
+  await expect(updateMappings({ ...options, langOnly: true })).rejects.toThrow(/only one/i);
+  await expect(updateMappings({ ...options, texturesOnly: false, soundsOnly: true })).rejects.toThrow(/invalid.key/);
+  expect(await snapshot()).toEqual(before);
+});
+
+it('rolls back an earlier replacement without overwriting a manual edit made during staging', async () => {
+  const { options, snapshot } = await fixture();
+  const before = await snapshot();
+  const edit = JSON.stringify({ java_to_bedrock: { manual: 'target' }, bedrock_to_java: { target: 'manual' } });
+  const rename = fs.rename.bind(fs);
+  vi.spyOn(fs, 'rename').mockImplementation(async (src, dst) => {
+    await rename(src, dst);
+    if (String(dst).endsWith('1.21.4_to_1.21.50.json')) await fs.writeFile(options.baseMappingPath, edit);
+  });
+  await expect(updateMappings(options)).rejects.toThrow(/changed.*mappings.json/i);
+  expect(await snapshot()).toEqual([before[0], edit, ...before.slice(2)]);
+});
+
+it('protects a manual reverse-only choice when another forward key points to the same destination', async () => {
+  const bedrock = 'textures/blocks/shared.png';
+  const { options, snapshot } = await fixture({
+    java_to_bedrock: { 'assets/textures/block/alias.png': bedrock },
+    bedrock_to_java: { [bedrock]: 'assets/textures/block/custom.png' },
+  });
+  const before = await snapshot();
+  await expect(updateMappings(options)).rejects.toThrow(/shared.png.*B2J_ONLY_OVERRIDES/);
+  expect(await snapshot()).toEqual(before);
+});
+
+it('preserves existing key order while adding explicit texture overrides', async () => {
+  const reverse = {
+    'textures/blocks/water_still_grey.png': 'assets/textures/block/water_still.png',
+    'textures/blocks/tallgrass.png': 'assets/textures/block/grass.png',
+  };
+  const { options } = await fixture({ bedrock_to_java: reverse });
+  await updateMappings(options);
+  const data = JSON.parse(await fs.readFile(options.baseMappingPath, 'utf8'));
+  expect(Object.keys(data.bedrock_to_java).slice(0, 2)).toEqual(Object.keys(reverse));
+  expect(data.bedrock_to_java).toMatchObject(reverse);
+  expect(data.java_to_bedrock['assets/textures/entity/conduit/base.png']).toBe('textures/blocks/conduit_base.png');
+  expect(data.java_to_bedrock['assets/textures/block/conduit.png']).toBeUndefined();
+});
+
+it('rejects different bytes at the pinned URL even when the response contains valid events', async () => {
+  const { options, snapshot } = await fixture();
+  const before = await snapshot();
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ 'block.test': 'dig.test' }));
+  await expect(updateMappings({ ...options, texturesOnly: false })).rejects.toThrow(/Unexpected Geyser/);
+  expect(await snapshot()).toEqual(before);
+});
+
+it('leaves the original for manual recovery if the installed file was edited during rollback', async () => {
+  const { options, snapshot } = await fixture();
+  const before = await snapshot();
+  const first = path.join(options.mappingsDir, '1.21.4_to_1.21.50.json');
+  const rename = fs.rename.bind(fs);
+  vi.spyOn(fs, 'rename').mockImplementation(async (src, dst) => {
+    if (dst === options.baseMappingPath) {
+      await fs.writeFile(first, 'manual draft');
+      throw new Error('synthetic install failure');
+    }
+    await rename(src, dst);
+  });
+  await expect(updateMappings(options)).rejects.toThrow(/rollback was incomplete/);
+  expect(await fs.readFile(first, 'utf8')).toBe('manual draft');
+  const [backup] = (await fs.readdir(options.mappingsDir)).filter(file => file.startsWith('.packbridge-'));
+  expect(await fs.readFile(path.join(options.mappingsDir, backup, 'original'), 'utf8')).toBe(before[0]);
+  expect(await fs.readFile(options.baseMappingPath, 'utf8')).toBe(before[1]);
 });
