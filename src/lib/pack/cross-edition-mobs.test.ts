@@ -66,6 +66,26 @@ const direct = [
 ] as const;
 
 for (const forward of [true, false]) {
+  it('resolves the shared slime and armor slot without losing translucency, JE source=' + forward, async () => {
+    const stem = (forward ? je : be) + 'slime/';
+    const target = (forward ? be : je) + 'slime/slime.png';
+    const canonical = sheet(128, 64, 25, (x, y) => [0, 180, 255][(x + y) % 3]);
+    const variant = sheet(16, 8, 92, 180);
+    const alternate = stem + 'Slime.PNG';
+    const { out } = await convert(forward, { [alternate]: variant });
+    same(out, target, variant);
+    for (const files of orders({
+      [alternate]: variant, [stem + 'slime.png']: canonical, [stem + 'slime.tga']: sheet(64, 32, 30, 222, true),
+    })) {
+      const { out, report } = await convert(forward, files);
+      expect(Object.keys(out).filter(path => path.includes('/entity/') && !path.endsWith('/'))).toEqual([target]);
+      same(out, target, canonical);
+      expect(report.details.find(d => d.filename === alternate)).toMatchObject({ status: 'skipped', warning: true });
+    }
+    if (!forward) same((await convert(false, { [stem + 'slime.tga']: sheet(64, 32, 39, 180, true) })).out,
+      target, sheet(64, 32, 39, 180));
+  });
+
   it.each([1, 2, 3, 4, 8, 16])('keeps rectangular sheet coordinates and material masks at %ix, JE source=' + forward, async scale => {
     const files: Files = {}, expected: Files = {};
     for (const [i, [java, bedrock, w, h]] of direct.entries()) {
@@ -155,6 +175,27 @@ it('reserves the eight magma slices and the inner cube for their own alpha codes
       same((await convert(true, { [j]: a }, { java, bedrock })).out, k, b);
       same((await convert(false, { [k]: b }, { java, bedrock })).out, j, a);
     }
+  }
+});
+
+it('accepts separately painted material regions but rejects mixed markers inside a single region', async () => {
+  for (const [src, dst, h, split, upper, lower] of [
+    ['blaze', 'blaze/blaze', 32, 16, 90, 90],
+    ['slime/magmacube_v2', 'slime/magmacube', 64, 40, 126, 29],
+  ] as const) {
+    const color = be + src + '.tga';
+    const target = je + dst + '.png';
+    for (const painted of [true, false]) {
+      const mask = (x: number, y: number) => y < split ? (painted ? 255 : upper) : (painted ? lower : 255);
+      const { out } = await convert(false, { [color]: sheet(64, h, 34, mask, true) });
+      expect(out[target]).toBeDefined();
+      const rgba = decodeImageToRgbaSync(out[target])!.rgba;
+      for (const [x, y] of [[8, 0], h === 32 ? [2, 16] : [28, 40]]) {
+        expect(Array.from(rgba.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 4))).toEqual([34, x, y, 255]);
+      }
+    }
+    const mixed = (x: number, y: number) => y >= split ? lower : y === 0 && x === 8 ? 255 : upper;
+    expect((await convert(false, { [color]: sheet(64, h, 34, mixed, true) })).out[target]).toBeUndefined();
   }
 });
 
@@ -636,7 +677,9 @@ for (const forward of [true, false]) {
       input[forward ? a : k] = sheet(w, h, id, light && !forward ? 90 : 255, light && !forward);
       expected[forward ? k : a] = sheet(w, h, id, light && forward ? 90 : 255);
     };
-    for (const [id, h] of [['dolphin', 64], ['silverfish', 32], ['endermite', 32], ['witch', 128]] as const) {
+    const dolphin = je + (folders ? 'dolphin/dolphin.png' : 'dolphin.png');
+    input[forward ? dolphin : be + 'dolphin.png'] = sheet(64, 64, 39);
+    for (const [id, h] of [['silverfish', 32], ['endermite', 32], ['witch', 128]] as const) {
       pair(folders ? id + '/' + id : id, id, 64, h);
     }
     pair(folders ? 'guardian/guardian_elder' : 'guardian_elder', 'guardian_elder');
@@ -659,6 +702,9 @@ for (const forward of [true, false]) {
     input[src + (forward ? '_n.png' : '_normal.png')] = sheet(384, 192, 113);
     const { out } = await convert(forward, input, { java, bedrock });
     for (const [p, bytes] of Object.entries(expected)) same(out, p, bytes);
+    const body = decodeImageToRgbaSync(out[forward ? be + 'dolphin.png' : dolphin])!;
+    const index = 4 * (forward ? 26 * 64 : 13 * 64 + 22);
+    expect([...body.rgba.slice(index, index + 3)]).toEqual(forward ? [39, 22, 13] : [39, 0, 26]);
     for (const suffix of ['.png', forward ? '_normal.png' : '_n.png']) {
       const image = decodeImageToRgbaSync(out[dst + suffix])!;
       expect(image.width).toBe(384);
@@ -667,6 +713,53 @@ for (const forward of [true, false]) {
   });
 }
 
+
+it.each([1, 2, 3, 4, 8])('samples the adult dolphin body, fins and tail independently of the calf at %ix', async scale => {
+  // Independent source/renderer probes. Same-sized atlases do not share the same body UVs.
+  const probes = [
+    [6, 0, 6, 0], [4, 13, 4, 13], [35, 0, 13, 13], [22, 13, 0, 26], [63, 19, 41, 32],
+    [11, 19, 11, 33], [29, 34, 29, 48], [25, 20, 6, 49], [50, 26, 31, 55],
+    // The dorsal fin has a quarter-turn about X. Its front faces down
+    // on the target, even where the stock texture has near-identical colors.
+    [56, 0, 33, 4], [57, 4, 38, 8], [51, 5, 32, 4], [55, 8, 29, 8], [57, 5, 34, 8],
+    [56, 5, 34, 3], [56, 8, 34, 0], [62, 5, 33, 3], [62, 8, 33, 0],
+    [48, 27, 50, 3], [54, 30, 44, 0], [56, 27, 52, 3], [55, 20, 50, 4],
+    [55, 27, 43, 4], [55, 30, 40, 4], [63, 27, 52, 4], [63, 30, 55, 4],
+    [56, 20, 57, 4], [56, 26, 63, 4],
+  ];
+  const side = scale * 64;
+  for (const forward of [true, false]) {
+    const j = je + 'dolphin/dolphin', b = be + 'dolphin';
+    const [src, dst] = forward ? [j, b] : [b, j];
+    const baby = sheet(64, 64, 182);
+    const { out, report } = await convert(forward, {
+      [src + (forward ? '.png' : '.tga')]: sheet(side, side, 7, 255, !forward),
+      [src + (forward ? '_n.png' : '_normal.png')]: sheet(side, side, 86),
+      [(forward ? je : be) + 'dolphin/dolphin_baby.png']: baby,
+    });
+    same(out, (forward ? be : je) + 'dolphin/dolphin_baby.png', baby);
+    const color = decodeImageToRgbaSync(out[dst + '.png'])!;
+    const normal = decodeImageToRgbaSync(out[dst + (forward ? '_normal.png' : '_n.png')])!;
+    for (const [jx, jy, bx, by] of probes) {
+      const [x, y, tx, ty] = forward ? [jx, jy, bx, by] : [bx, by, jx, jy];
+      const p = 4 * (ty * side + tx) * scale;
+      // Reversed axes select the last subtexel of a source texel.
+      const sx = color.rgba[p + 1] + 256 * ((color.rgba[p] - 7) % 8);
+      const sy = color.rgba[p + 2] + 256 * Math.floor((color.rgba[p] - 7) / 8);
+      expect([Math.floor(sx / scale), Math.floor(sy / scale), color.rgba[p + 3]], [tx, ty].join()).toEqual([x, y, 255]);
+    }
+    const body = 4 * (forward ? 26 * side : 13 * side + 22) * scale;
+    expect(normal.rgba[body + 1]).toBe(forward ? 22 * scale : 0);
+    if (forward) {
+      const root = 4 * (6 * side + 51) * scale;
+      expect(color.rgba[root + 1]).toBe(54 * scale % 256);
+      expect(normal.rgba[root + 1]).toBe(255 - 54 * scale % 256);
+      const tip = 4 * 51 * scale;
+      expect(color.rgba[tip + 1]).toBe((49 * scale - 1) % 256);
+    }
+    expect(report.details.some(d => d.warning && /fin/.test(d.reason ?? ''))).toBe(true);
+  }
+}, 15000);
 
 for (const forward of [true, false]) {
   it.each([

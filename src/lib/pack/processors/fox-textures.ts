@@ -65,16 +65,17 @@ const sharedFaces = [
 const normalHead = part([1, 5], [0, 0], 8, 6, 6);
 const sleepingHead = part([1, 5], [0, 12], 8, 6, 6);
 
-function sameFace(a: Image, b: Image, [x, y, w, h]: Face, scale: number): boolean {
+function faceDifference(a: Image, b: Image, [x, y, w, h]: Face, scale: number) {
+  let color = false;
   for (let row = y * scale; row < (y + h) * scale; row++) {
     for (let col = x * scale; col < (x + w) * scale; col++) {
       const offset = (row * a.width + col) * 4;
-      if (a.rgba[offset + 3] !== b.rgba[offset + 3]) return false;
+      if (a.rgba[offset + 3] !== b.rgba[offset + 3]) return 'alpha';
       if (a.rgba[offset + 3] === 0) continue;
-      for (let c = 0; c < 3; c++) if (a.rgba[offset + c] !== b.rgba[offset + c]) return false;
+      for (let c = 0; c < 3; c++) if (a.rgba[offset + c] !== b.rgba[offset + c]) color = true;
     }
   }
-  return true;
+  return color ? 'color' : undefined;
 }
 
 function copyFace(source: Image, target: Image, [sx, sy, w, h]: Face, [tx, ty]: Face, scale: number): void {
@@ -157,13 +158,16 @@ export function createFoxTextureConverter(
       if (64 * scale > MAX_IMAGE_DIMENSION || 64 * 32 * scale * scale > MAX_IMAGE_PIXELS) {
         return skipped('Combined fox atlas would exceed the supported image dimensions');
       }
-      if (sharedFaces.some(face => !sameFace(image, sleep, face.je, scale))) {
-        return skipped('Normal and sleeping fox textures disagree on UV faces shared by the Bedrock model');
+      let warning: string | undefined;
+      for (const face of sharedFaces) {
+        const difference = faceDifference(image, sleep, face.je, scale);
+        if (difference === 'alpha') return skipped('Normal and sleeping fox textures disagree on shared UV transparency');
+        if (difference === 'color') warning = 'Shared Bedrock fox faces use the normal coat. Sleeping coat color differences were omitted';
       }
       const output = emptyAtlas(64 * scale, 32 * scale);
       for (const face of [...sharedFaces, ...normalHead]) copyFace(image, output, face.je, face.be, scale);
       for (const face of sleepingHead) copyFace(sleep, output, face.je, face.be, scale);
-      return { files: [resultFile(bedrock + variant.bedrock + '.png', output)], merged: [sleepInputs[0].path] };
+      return { files: [resultFile(bedrock + variant.bedrock + '.png', output)], merged: [sleepInputs[0].path], warning };
     }
 
     const variant = adultNames.find(v => v.bedrock === name);

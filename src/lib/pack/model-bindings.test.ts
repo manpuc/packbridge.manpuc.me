@@ -198,6 +198,9 @@ it('does not activate model conversion by default, or expand the two verified Be
     }
     const legacy = await run(toBedrock, files, 71);
     expect(legacy.out[(toBedrock ? be + 'blaze/blaze' : je + 'blaze') + '.png']).toBeDefined();
+    expect(legacy.report.details.find(d => d.filename === src + '.png')).toMatchObject({
+      status: 'converted', warning: true, reason: expect.stringMatching(/unverified/i),
+    });
   }
 });
 

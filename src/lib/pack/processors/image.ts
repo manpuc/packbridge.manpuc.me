@@ -573,7 +573,7 @@ export function decodePngToRgbaSync(data: Uint8Array): DecodedRgbaImage | null {
   const ADAM7_X0 = [0, 4, 0, 2, 0, 1, 0];
   const ADAM7_DX = [8, 8, 4, 4, 2, 2, 1];
   const ADAM7_Y0 = [0, 0, 4, 0, 2, 0, 1];
-  const ADAM7_DY = [8, 8, 4, 4, 2, 2, 1];
+  const ADAM7_DY = [8, 8, 8, 4, 4, 2, 2];
 
   const passSpecs: Array<{ pw: number; ph: number; stride: number; x0: number; dx: number; y0: number; dy: number }> = [];
   let expectedLen = 0;

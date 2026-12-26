@@ -162,6 +162,76 @@ it.each([1, 2])('round-trips all 12 adult drowned bones with exact assignment an
   expect(toJava.report).toMatchObject({ convertedCount: 3, skippedCount: 0, errorCount: 0 });
 });
 
+it.each([1, 3, 8])('separates Frostbite sleeves and pants from the inner skin without drowned mirroring at %ix', async scale => {
+  const body = je + 'frostbite.png', layer = je + 'frostbite_outer_layer.png';
+  const combined = 'textures/entity/frostbite/frostbite.png';
+  const inner: Marker[] = [], outer: Marker[] = [], packed: Marker[] = [];
+  const offsets: Point[] = [[32, 0], [16, 32], [40, 32], [48, 48], [0, 32], [0, 48]];
+  for (const [i, [origin, , w, h, d]] of innerBoxes.entries()) {
+    const coat = boxFaceMarkers(offsets[i], w, h, d);
+    boxFaceMarkers(origin, w, h, d).forEach((pos, face) => {
+      const tag = i * 6 + face;
+      inner.push([pos, colorFor(10 + tag)]);
+      outer.push([pos, colorFor(80 + tag, face === 4 ? 0 : 255)]);
+      packed.push([coat[face], outer.at(-1)![1]]);
+    });
+  }
+  const color = atlas(scale, [...packed, ...inner]);
+  const toJava = await convert('bedrock-to-java', { [combined]: color });
+  expect(toJava.files[layer]).toEqual(atlas(scale, outer));
+  expect(toJava.files[body]).toEqual(atlas(scale, inner));
+  expect(toJava.report.details.filter(d => d.filename === combined && d.status === 'converted')).toHaveLength(2);
+  const toBedrock = await convert('java-to-bedrock', { [layer]: atlas(scale, outer), [body]: atlas(scale, inner) });
+  expect(toBedrock.files[combined]).toEqual(color);
+  expect(assertSortedUniqueTexturesList(toBedrock.files)).toEqual([combined]);
+  expect(toBedrock.report.details.find(d => d.filename === layer)?.status).toBe('converted');
+});
+
+it('keeps an explicitly clear Frostbite layer clear and distinguishes it from a missing peer or baby', async () => {
+  const body = je + 'frostbite.png', layer = je + 'frostbite_outer_layer.png';
+  const combined = 'textures/entity/frostbite/frostbite.png';
+  const visible = atlas(1, [[[44, 21], colorFor(1)]]);
+  const clear = atlas(1, []);
+  const baby = 'textures/entity/frostbite/frostbite_baby.png';
+  const split = await convert('bedrock-to-java', { [combined]: visible, [baby]: visible });
+  expect(split.files[layer]).toEqual(clear);
+  expect(split.files[je + 'frostbite_baby.png']).toEqual(visible);
+  expect(split.files[je + 'frostbite_outer_layer_baby.png']).toBeUndefined();
+  const onlyBody = await convert('java-to-bedrock', { [body]: visible });
+  expect(onlyBody.files[combined]).toEqual(visible);
+  expect(onlyBody.report.details.find(d => d.filename === body)?.warning).toBe(true);
+  const both = await convert('java-to-bedrock', { [body]: visible, [layer]: clear });
+  expect(both.report.details.some(d => d.warning)).toBe(false);
+  for (const files of [{ [layer]: visible }, { [body]: visible, [layer]: atlas(2, []) }]) {
+    const bad = await convert('java-to-bedrock', files);
+    expect(bad.files[combined]).toBeUndefined();
+    expect(bad.report.details.some(d => d.warning)).toBe(true);
+  }
+});
+
+it('recovers both adult drowned layers from the Bedrock TGA material profile and rejects unrelated masks', async () => {
+  const codes: Marker[] = [
+    [[8, 8], colorFor(1, 191)], [[9, 8], colorFor(2, 252)], [[10, 8], colorFor(3, 208)],
+    [[21, 21], colorFor(4, 205)], [[40, 8], colorFor(5, 252)], [[41, 8], colorFor(6, 255)],
+  ];
+  const texture = be + 'drowned.tga';
+  const { files, report } = await convert('bedrock-to-java', { [texture]: atlas(2, codes, true) });
+  expect(files[je + 'drowned.png']).toEqual(atlas(2, codes.slice(0, 4).map(([pt], i) => [pt, colorFor(i + 1)])));
+  expect(files[je + 'drowned_outer_layer.png']).toEqual(atlas(2, [[[8, 8], colorFor(5)], [[9, 8], colorFor(6)]]));
+  expect(report.details.find(d => d.filename === texture)).toMatchObject({ status: 'converted', warning: true });
+  for (const bad of [atlas(2, [...codes, [[21, 22], colorFor(6, 99)]], true),
+    atlas(2, [...codes, [[41, 8], colorFor(6, 191)]], true)]) {
+    expect((await convert('bedrock-to-java', { [texture]: bad })).files[je + 'drowned.png']).toBeUndefined();
+  }
+});
+
+it('transfers the distinct baby drowned TGA head and jacket without exporting the emissive value as opacity', async () => {
+  const tga = atlas(1, [[[10, 10], colorFor(1, 191)], [[19, 19], colorFor(2)], [[42, 10], colorFor(3)]], true);
+  const { files } = await convert('bedrock-to-java', { [be + 'drowned_baby.tga']: tga });
+  expect(files[je + 'drowned_baby.png']).toEqual(atlas(1, [[[10, 10], colorFor(1)], [[19, 19], colorFor(2)]]));
+  expect(files[je + 'drowned_outer_layer_baby.png']).toEqual(atlas(1, [[[42, 10], colorFor(3)]]));
+});
+
 it.each([191, 205, 208, 252, 127])('warns and skips non-binary alpha %s without rounding or mask reuse', async (alpha) => {
   const beNonBinary = atlas(1, [[[9, 9], [120, 180, 160, alpha]]], true);
   const toJava = await convert('bedrock-to-java', { [be + 'drowned.tga']: beNonBinary });
@@ -527,6 +597,22 @@ it('R2a: skips adult drowned conversion when an unrelated CEM file references on
     warning: true,
     reason: expect.stringMatching(/Custom drowned model/),
   }));
+});
+
+it('preserves the shared zombie controller guard for custom, malformed and mixed model packs', async () => {
+  const frostbite = 'textures/entity/frostbite/frostbite.png';
+  const custom = json({ render_controllers: { 'controller.render.zombie.v2': { textures: ['Texture.custom'] } } });
+  for (const controller of [custom, strToU8('{broken')]) {
+    const { files, report } = await convert('bedrock-to-java', {
+      'render_controllers/zombie.v2.render_controllers.json': controller,
+      [be + 'drowned.tga']: atlas(1, [[[9, 9], colorFor(1)]], true),
+      [frostbite]: atlas(1, [[[44, 36], colorFor(3)]]),
+    });
+    expect(files[je + 'drowned.png']).toBeUndefined();
+    expect(files[je + 'frostbite_outer_layer.png']).toBeUndefined();
+    expect(report.details.find(d => d.filename === be + 'drowned.tga')?.warning).toBe(true);
+    expect(report.details.find(d => d.filename === frostbite)?.warning).toBe(true);
+  }
 });
 
 it('R2b: skips adult drowned conversion when Bedrock defines controller.render.zombie.v2 in an unrelated file', async () => {

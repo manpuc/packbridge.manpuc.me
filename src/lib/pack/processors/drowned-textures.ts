@@ -192,6 +192,7 @@ export function hasBedrockDrownedModel(entries: Iterable<[string, Uint8Array]>):
   for (const [path, bytes] of entries) {
     const lower = path.toLowerCase();
     if (!/^(?:models|render_controllers)\/.+\.json$/i.test(lower)) continue;
+    if (lower === 'render_controllers/zombie.v2.render_controllers.json') return true;
     try {
       const data = parseJsonc(strFromU8(bytes)) as Record<string, unknown> | null;
       if (!data) {
@@ -217,11 +218,43 @@ export function hasBedrockDrownedModel(entries: Iterable<[string, Uint8Array]>):
   return false;
 }
 
-/**
- * Exact adult drowned UV conversion for Java 26.4 <-> Bedrock 1.26.70.
- * Non-binary alpha is warned and skipped rather than rounded or mapped to an
- * unverified Bedrock material mask.
- */
+// In the sampled drowned TGAs (1.20.0–1.26.70) both layers use 252
+// for visible color. Only the inner skin carries the additional codes.
+// Work on the separated UVs, never on arbitrary padding or a PNG.
+function decodeDrownedMaterial(layer: Uint8Array, outer: boolean): boolean {
+  let marked = false;
+  for (let i = 3; i < layer.length; i += 4) {
+    const a = layer[i];
+    if (a === 0 || a === 255) continue;
+    if (a === 252) marked = true;
+    else if (outer || (a !== 191 && a !== 205 && a !== 208)) return false;
+    layer[i] = 255;
+  }
+  return marked;
+}
+
+// geometry.frostbite uses the regular skin nets, with separate, unmirrored
+// sleeve and trouser boxes. Java addresses the same six nets on each layer.
+const frostbiteOuter: readonly BoxMapping['be'][] = [[32, 0], [16, 32], [40, 32], [48, 48], [0, 32], [0, 48]];
+export function convertFrostbiteTexture(
+  image: Image, target: string, companion: string, toBedrock: boolean, outer?: Image,
+): TextureConversion {
+  const { width, height, rgba } = image;
+  const base = new Uint8Array(rgba.length);
+  const coat = toBedrock ? base : new Uint8Array(rgba.length);
+  for (const [i, { je, w, h, d }] of INNER_BOXES.entries()) {
+    copyBox(image, base, je, je, w, h, d, width / 64);
+    if (!toBedrock) copyBox(image, coat, frostbiteOuter[i], je, w, h, d, width / 64);
+    else if (outer) copyBox(outer, coat, je, frostbiteOuter[i], w, h, d, width / 64);
+  }
+  const files = [{ path: target, bytes: encodeRgbaToPngSync(width, height, base) }];
+  if (!toBedrock) files.push({ path: companion, bytes: encodeRgbaToPngSync(width, height, coat) });
+  return {
+    files, merged: outer ? [companion] : undefined,
+    warning: toBedrock && !outer ? 'Only the Frostbite base skin was supplied. The outer layer is absent' : undefined,
+  };
+}
+
 export function convertAdultDrownedTexture(
   path: string,
   bytes: Uint8Array,
@@ -277,20 +310,22 @@ export function convertAdultDrownedTexture(
     return skipped('Adult drowned texture does not match the verified 64×64 Bedrock atlas');
   }
   const allBoxes = [...INNER_BOXES, ...OUTER_BOXES];
-  if (hasNonBinaryAlpha(image, allBoxes, 'be', scale)) {
-    return skipped('Drowned texture contains non-binary alpha; Bedrock drowned material semantics are unverified and conversion was skipped');
-  }
+  const material = hasNonBinaryAlpha(image, allBoxes, 'be', scale);
   const innerOut = new Uint8Array(image.rgba.length);
   const outerOut = new Uint8Array(image.rgba.length);
   for (const box of INNER_BOXES) copyBox(image, innerOut, box.be, box.je, box.w, box.h, box.d, scale, box.mirror);
   for (const box of OUTER_BOXES) copyBox(image, outerOut, box.be, box.je, box.w, box.h, box.d, scale, box.mirror);
+  if (material && (!isTga || !decodeDrownedMaterial(innerOut, false) || !decodeDrownedMaterial(outerOut, true))) {
+    return skipped('Drowned texture contains non-binary alpha outside the verified Bedrock material profile');
+  }
   const cropped = hasVisibleOutside(image, allBoxes, 'be', scale);
   return {
     files: [
       { path: JAVA_DROWNED_BODY, bytes: encodeRgbaToPngSync(image.width, image.height, innerOut) },
       { path: JAVA_DROWNED_OUTER, bytes: encodeRgbaToPngSync(image.width, image.height, outerOut) },
     ],
-    warning: cropped ? 'Artwork outside the verified adult drowned UVs was omitted from the Java atlases' : undefined,
+    warning: material ? 'Only visible drowned UV colors transfer. Bedrock material effects cannot be reproduced in Java'
+      : cropped ? 'Artwork outside the verified adult drowned UVs was omitted from the Java atlases' : undefined,
   };
 }
 
@@ -302,7 +337,7 @@ const babyBoxes = [
 ] as const;
 
 export function convertBabyDrownedTexture(
-  image: Image, target: string, companion: string, toBedrock: boolean, outer?: Image,
+  image: Image, target: string, companion: string, toBedrock: boolean, outer?: Image, tga = false,
 ): TextureConversion {
   if (toBedrock && !outer) return skipped('Baby drowned requires its matching outer layer');
   const scale = scaleFor(image);
@@ -317,12 +352,15 @@ export function convertBabyDrownedTexture(
         for (let p = start; p < start + fw * scale * 4; p += 4) {
           const baseAlpha = rgba[p + 3];
           const overAlpha = outer?.rgba[p + 3] ?? 0;
-          if ((baseAlpha && baseAlpha !== 255) || (overAlpha && overAlpha !== 255)) {
+          // Baby TGAs mark only the inner head and body, never the hat.
+          const marked = !toBedrock && tga && (u === 3 || u === 16) && baseAlpha === 191;
+          if ((baseAlpha && baseAlpha !== 255 && !marked) || (overAlpha && overAlpha !== 255)) {
             return skipped('Non-binary baby drowned material alpha cannot be transferred safely');
           }
           const destination = u === 35 && hat ? hat : primary;
           const source = outer && (u === 35 || (v === 16 && overAlpha)) ? outer.rgba : rgba;
           destination.set(source.subarray(p, p + 4), p);
+          if (marked) destination[p + 3] = 255;
         }
       }
     }

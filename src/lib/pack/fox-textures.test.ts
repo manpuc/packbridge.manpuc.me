@@ -100,6 +100,24 @@ it.each([1, 2])('preserves the four verified baby fox PNG references at %sx', as
   for (const name of names) expect(reverse.files[je + name]).toEqual(input[name]);
 });
 
+it.each([1, 2, 3, 4, 8, 16])('preserves both fox heads and warns on shared coat colors at %sx', async scale => {
+  for (const [name, target] of [['fox', 'fox'], ['fox_snow', 'arctic_fox']]) {
+    const normal = je + name + '.png';
+    const sleep = je + name + '_sleep.png';
+    const { files, report } = await convert('java-to-bedrock', {
+      [sleep]: atlas(48, 32, scale, [...markers(headJE, 34), [[30,15], [19,20,21,127]]]),
+      [normal]: atlas(48, 32, scale, [...markers(headJE, 60), [[30,15], [22,23,24,127]]]),
+    });
+    const output = be + target + '.png';
+    expect(files[output]).toEqual(atlas(64, 32, scale, [
+      ...markers(headBE, 60), ...markers(headBE.map(([x,y]) => [x, y + 12]), 34), [[36,15], [22,23,24,127]],
+    ]));
+    expect(report.details.find(d => d.filename === normal)).toMatchObject({
+      status: 'converted', warning: true, reason: expect.stringMatching(/shared.*normal/i),
+    });
+  }
+});
+
 it('warns and skips incomplete, mismatched, invalid and conflicting adult pairs', async () => {
   const normal = je + 'fox.png';
   const sleep = je + 'fox_sleep.png';
