@@ -5,6 +5,8 @@
 - BE は Mojang のリリース [1.26.60.5](https://github.com/Mojang/bedrock-samples/tree/15701fa9c13923f12662984c32c124327e40e3d3/resource_pack) と [1.26.70.3](https://github.com/Mojang/bedrock-samples/tree/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack) を別に読む。対象の `identifier` と `min_engine_version` を調べ、同名の旧定義、別名、共有シートも拾う。client entity → render controller の配列・条件 → geometry、texture、material を辿る。装備は attachable、姿勢は animation controller も追う。最新候補の抽出だけで実際のスロットを確定しない。
 - JE は正当に利用できる版固定クライアントのレンダラー、レイヤー、モデル生成とテクスチャ選択を静的に調べる。装備は equipment 定義も読む。補助資料は [26.4](https://github.com/misode/mcmeta/tree/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/textures/entity) と [26.4.1](https://github.com/misode/mcmeta/tree/0c6712ff450180308f696904d028a158418e45f8/assets/minecraft/textures/entity) のアセットミラー。画像だけの場合は JE のモデル形状・姿勢を未検証とする。新しい版、Preview、別のエンジン番号へ結果を広げない。
 - 部位ごとに親子関係、原点・回転軸、寸法、外層の膨張、左右、各面の向き・反転・回転、重複セル、透過、染色・発光を記録する。スケールは個々のアトラスの縦横から等しい整数倍を求める。異なる役割が同じ面を使う場合は一対多を別に検査する。
+- 同じパスでも材質の α と被覆、表裏の面数が版によって変わる。色と PBR を別々に比較する。被覆を決められない毛、裏面に独立した画素がある翼は上書きしない。
+- 装備は版ごとに有効な定義ディレクトリを一つ決め、名前空間・部位・レイヤーから画像を引く。別名と標準名が同梱された ZIP を両順で試し、無関係の部位とアイコンも比較する。[版境界の例](../../../../docs/same-edition-mobs.md)を参照。
 
 ## アイコンと着用の切り分け
 

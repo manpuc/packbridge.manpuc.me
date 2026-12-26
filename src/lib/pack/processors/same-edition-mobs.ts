@@ -2,6 +2,8 @@ import { strFromU8, strToU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../versions';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
+import { bedrockMobReleases, copyDragonUnderside } from './mob-sheets';
+import type { planJavaEquipment } from './java-equipment';
 import { getBedrockModelBindings, getJavaCemBindings } from './model-texture-scope';
 import { extractBedrockGeometriesFromJson, isBedrockModelPath } from './models';
 import { parseTextureSetJson } from './pbr';
@@ -9,7 +11,7 @@ import { bedrockMobSlots, javaMobSlots } from './same-edition-mob-paths';
 
 type Change = { target: string; bytes?: Uint8Array; warning?: string; skip?: string };
 type Entry = { path: string; stem: string; suffix: string; bytes: Uint8Array };
-type Family = { from: string; to: string; files: Entry[]; magmaUV: boolean };
+type Family = { from: string; to: string; files: Entry[]; transform?: 'magma' | 'wolf' | 'dragon' };
 
 const missing = 'No compatible mob slot in the target version; original file kept';
 const layout = 'Mob model or UV layout changed; original file kept for manual conversion';
@@ -60,6 +62,71 @@ function pigCanvas(files: Entry[], upgrade: boolean, changes: Map<string, Uint8A
   }
 }
 
+// Legacy pale wolves encode both air and undyed fur as 0. Only the matching
+// ordinary skin supplies coverage. Keep the actual collar and all RGB intact.
+function paleWolf(bytes: Uint8Array, skin: Uint8Array, upgrade: boolean) {
+  const size = getPngDimensions(skin);
+  if (!size || size.width % 64 || size.height * 2 !== size.width || size.width * size.height > MAX_IMAGE_PIXELS ||
+      skin[24] > 8 || bytes.length < 18 || bytes[16] !== 32 || (bytes[17] & 15) !== 8 ||
+      (bytes[12] | bytes[13] << 8) !== size.width || (bytes[14] | bytes[15] << 8) !== size.height) return;
+  const base = decodePngToRgbaSync(skin);
+  const tame = decodeTgaToRgba(bytes);
+  if (!base || !tame || base.width !== tame.width || base.height !== tame.height) return;
+  let collar = false, fur = false;
+  for (let i = 3; i < tame.rgba.length; i += 4) {
+    const coverage = base.rgba[i], alpha = tame.rgba[i];
+    if (!coverage && !alpha) continue;
+    if (coverage !== 255) return;
+    if (alpha === 255) collar = true;
+    else if (alpha === (upgrade ? 0 : 4)) {
+      tame.rgba[i] = upgrade ? 4 : 0;
+      fur = true;
+    } else return;
+  }
+  if (collar && fur) return encodeRgbaToTgaSync(tame.width, tame.height, tame.rgba);
+}
+
+// JE 1.15 stopped sampling the second 56×112 region. An old independent
+// underside cannot be shown on one plane. A LabPBR alpha is data, not opacity.
+function dragonWings(files: Entry[], downgrade: boolean, changes: Map<string, Uint8Array>) {
+  const independent = 'Dragon wing underside contains independent data; original sheets kept for manual mapping';
+  let width = 0;
+  try {
+    for (const { path, bytes } of files) {
+      if (path.endsWith('.mcmeta')) {
+        if (!isStaticMobMetadata(bytes)) return layout;
+        continue;
+      }
+      const size = getPngDimensions(bytes);
+      if (!size || size.width % 256 || size.width !== size.height || (width && size.width !== width) || bytes[24] > 8) return layout;
+      const image = decodePngToRgbaSync(bytes);
+      if (!image || image.width !== size.width || image.height !== size.height) return layout;
+      width = image.width;
+      const scale = width / 256, span = 56 * scale;
+      const pixels = new Uint32Array(image.rgba.buffer, image.rgba.byteOffset, width * width);
+      // Some Java death effects clear the alpha but leave white RGB under it.
+      const death = path.endsWith('/dragon_exploding.png');
+      let same = true, empty = true;
+      for (let y = 88 * scale; y < 200 * scale; y++) {
+        for (let i = y * width; i < y * width + span; i++) {
+          if (pixels[i] !== pixels[i + span]) same = false;
+          if (empty && pixels[i + span]) {
+            const p = (i + span) * 4;
+            empty = death && !image.rgba[p + 3] && image.rgba[p] === 255 &&
+              image.rgba[p + 1] === 255 && image.rgba[p + 2] === 255;
+          }
+        }
+      }
+      if (same) continue;
+      if (!downgrade || !empty) return independent;
+      copyDragonUnderside(image);
+      changes.set(path, encodeRgbaToPngSync(width, width, image.rgba));
+    }
+  } catch {
+    return layout;
+  }
+}
+
 // The same nine unmirrored boxes are used across JE 1.21.4 and BE 1.21.50.
 // Old top/bottom faces overlap; a downgrade is only possible when all
 // samples targeting the same texel agree, including material channels.
@@ -101,6 +168,15 @@ function magmaCube(file: Entry, upgrade: boolean, width: number) {
   return { width: image.width, bytes: (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(image.width, height, new Uint8Array(out.buffer)) };
 }
 
+function modelReferences(raw: string) {
+  if (!raw.includes('\\u')) return raw;
+  try {
+    return JSON.stringify(parseJsonc(raw));
+  } catch {
+    return null;
+  }
+}
+
 // The legacy 64×64 geometry body, its bones, render controller and animation
 // bindings are identical in 1.21.50 and 1.26.50–70. Only a standalone override
 // can follow the new ID. null means a custom dependency blocks the whole move.
@@ -112,14 +188,8 @@ function magmaOverride(models: [string, Uint8Array][], upgrade: boolean, compati
   let result: { path: string; change: Change } | undefined;
   for (const [path, bytes] of models) {
     const raw = strFromU8(bytes);
-    let refs = raw;
-    if (raw.includes('\\u')) {
-      try {
-        refs = JSON.stringify(parseJsonc(raw));
-      } catch {
-        return null;
-      }
-    }
+    const refs = modelReferences(raw);
+    if (refs === null) return null;
     if (!/\/magma_cube(?:_v2)?\.geo\.json$/i.test(path) && !/geometry\.(?:lavaslime|magma_cube_v2)/i.test(refs)) continue;
     if (!compatible || path !== (upgrade ? old : next) || result) return null;
     const [geo, other] = extractBedrockGeometriesFromJson(raw);
@@ -220,7 +290,7 @@ function incompleteReference(id: string, name: string) {
 
 /** Resolve the source slot while all color, model and material files still exist. */
 export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string | undefined, target: string,
-  entries: () => Iterable<[string, Uint8Array]>, enableModelConversion = false) {
+  entries: () => Iterable<[string, Uint8Array]>, enableModelConversion = false, equipment?: ReturnType<typeof planJavaEquipment>) {
   const plan = new Map<string, Change>();
   if (!source) return plan;
   const java = edition === 'java';
@@ -236,18 +306,54 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
   const families = new Map<string, Family>();
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
-  const shared = new Set<string>();
+  const shared = new Set(equipment?.blocked);
+  if (equipment) for (const path of equipment.aliases.values()) shared.delete(path.slice(0, -4));
   const invalidSets = new Set<string>();
+  const wolfBoundary = !java && crosses('1.20.80');
+  const wolfSkins = new Map<string, Uint8Array>();
+  let customWolf = false;
   for (const [path, bytes] of entries()) {
-    const m = (java ? javaTexture : bedrockTexture).exec(path);
+    let activePath = path;
+    if (equipment && path.includes('/textures/entity/equipment/')) {
+      const color = path.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
+      if (equipment.blocked.has(color.slice(0, -4))) {
+        plan.set(path, { target: path, warning: custom });
+        continue;
+      }
+      const role = equipment.aliases.get(color);
+      if (role) activePath = role.slice(0, -4) + path.slice(color.length - 4);
+    }
+    const m = (java ? javaTexture : bedrockTexture).exec(activePath);
     if (src === dst) {
       // Legacy armor normalization must not collapse two distinct names on a no-op.
       if (java && m) plan.set(path, { target: path });
       continue;
     }
+    if (wolfBoundary) {
+      const local = path.replace(subpack, '');
+      if (local === 'textures/entity/wolf/wolf.png') wolfSkins.set(path, bytes);
+      if (local === 'textures/entity/wolf/wolf.tga') shared.add(path.slice(0, -4));
+      if (local === 'entity/wolf.entity.json') customWolf = true;
+      if (!customWolf && /^(?:models|render_controllers|materials)\/.+\.(?:json|material)$/.test(local)) {
+        const refs = modelReferences(strFromU8(bytes));
+        customWolf = !refs || /\/wolf[.]/i.test(local) || /"(?:geometry\.|controller\.render\.)?wolf[.":]/i.test(refs);
+      }
+    }
     if (!java && path.endsWith('.texture_set.json')) {
       const data = readMaterial(path.replace(subpack, ''), bytes, shared);
       if (!data) invalidSets.add(path);
+      if (wolfBoundary && /\/wolf\/wolf(?:_tame)?\.texture_set\.json$/.test(path)) {
+        const fullName = path.slice(0, -'.texture_set.json'.length);
+        const owner = fullName.replace(subpack, '');
+        const same = (ref?: string) => ref === owner || ref === owner.slice(owner.lastIndexOf('/') + 1);
+        const expected = owner.endsWith('_tame') ? '.tga' : '.png';
+        if (!same(data?.color) || same(data?.normal) || same(data?.mer) || same(data?.heightmap)) shared.add(fullName);
+        else {
+          // The generic PBR parser strips an explicit extension.
+          const set = (parseJsonc(strFromU8(bytes)) as { 'minecraft:texture_set': { color: string } })['minecraft:texture_set'];
+          if (/\.(png|tga)$/i.test(set.color) && !set.color.endsWith(expected)) shared.add(fullName);
+        }
+      }
       // The first selectable versions after 1.16.100 (texture sets) and
       // 1.21.30 (subsurface scattering) are 1.17.0 and 1.21.50 respectively.
       if (m && (dst > rank.get('1.17.0')! || (data?.hasSubsurface && dst > rank.get('1.21.50')!))) {
@@ -290,7 +396,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
       continue;
     }
     const changed = java
-      ? (crosses('1.21.5') && /^cow\/(?:cow|(?:red|brown)_mooshroom|mooshroom_(?:red|brown)|(?:temperate_cow|cow_temperate))$/.test(name)) ||
+      ? (crosses('1.21.5') && /^cow\/(?:cow|mooshroom|(?:red|brown)_mooshroom|mooshroom_(?:red|brown)|(?:temperate_cow|cow_temperate))$/.test(name)) ||
         (crosses('1.13.0') && (name.startsWith('horse/') || name.startsWith('equipment/horse_body/'))) ||
         (crosses('1.14.0') && /^(?:villager\/villager|zombie_villager\/zombie_villager)$/.test(name)) ||
         (crosses('1.19.3') && /^illager\/vex(?:_charging)?$/.test(name)) ||
@@ -308,14 +414,22 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
       plan.set(path, { target: path, warning: missing });
       continue;
     }
-    const magmaUV = crosses(java ? '1.21.4' : '1.21.50') && (from === 'slime/magmacube' || from === 'slime/magmacube_v2');
-    if (!java && (incompleteReference(source, from ?? name) || incompleteReference(target, to ?? name) || (nearby && (magmaUV || from !== to)))) {
+    const transform = crosses(java ? '1.21.4' : '1.21.50') && (from === 'slime/magmacube' || from === 'slime/magmacube_v2') ? 'magma'
+      : wolfBoundary && name === 'wolf/wolf_tame' ? 'wolf'
+      : java && crosses('1.15.0') && /^enderdragon\/dragon(?:_eyes|_exploding)?$/.test(name) ? 'dragon' : undefined;
+    if (!java && (incompleteReference(source, from ?? name) || incompleteReference(target, to ?? name) ||
+        (nearby && (transform || from !== to)) ||
+        (transform === 'wolf' && (!bedrockMobReleases.includes(source) || !bedrockMobReleases.includes(target))))) {
       plan.set(path, { target: path, warning: unverified });
       continue;
     }
-    if (!from || !to || (from === to && !magmaUV)) continue;
+    if (!from || !to || (from === to && !transform)) continue;
+    if (java && stages?.[0][1] === 'cow/mooshroom' && name !== from && name !== to) {
+      plan.set(path, { target: path, warning: 'Unused mooshroom alias for these Java versions; original kept' });
+      continue;
+    }
     const key = stem(root, from);
-    const group = families.get(key) ?? { from: key, to: stem(root, to), files: [], magmaUV };
+    const group: Family = families.get(key) ?? { from: key, to: stem(root, to), files: [], transform };
     group.files.push({ path, stem: stem(root, name), suffix, bytes });
     families.set(key, group);
   }
@@ -329,13 +443,45 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
   if (bindings.identifiers.has('minecraft:magma_cube') ||
       (override && [...families.keys()].some(k => subpack.test(k) && k.includes('/slime/magmacube')))) override = null;
   const moves = new Map<string, string | null>();
-  for (const { from, to, files, magmaUV } of families.values()) {
+  for (const { from, to, files, transform } of families.values()) {
+    const magmaUV = transform === 'magma';
     const primary = files.filter(f => f.stem === from);
     const hasColor = primary.some(f => f.suffix === '.png' || f.suffix === '.tga');
     const protectedRef = [from, to, ...files.map(f => f.stem)].some(s =>
       bindings.textures.has(s.replace(subpack, '')) || shared.has(s.replace(subpack, '')));
     let warning = protectedRef ? custom : undefined;
     const changes = new Map<string, Uint8Array>();
+    if (transform === 'wolf') {
+      const body = from.slice(0, -'_tame'.length);
+      const skin = wolfSkins.get(body + '.png');
+      const local = body.replace(subpack, '');
+      if (!enableModelConversion) warning = 'Wolf fur alpha conversion requires model Beta; originals kept';
+      else if (customWolf || bindings.identifiers.has('minecraft:wolf') || bindings.identifiers.has('wolf') ||
+          bindings.textures.has(local) || shared.has(local) || shared.has(body) || shared.has(from)) warning = custom;
+      for (const file of files) {
+        if (file.suffix !== '.tga' && file.suffix !== '.png') continue;
+        let bytes: Uint8Array | undefined;
+        if (!warning && skin && file.suffix === '.tga') {
+          try {
+            bytes = paleWolf(file.bytes, skin, src > dst);
+          } catch {
+            // Preserve the original if a mask cannot be decoded losslessly.
+          }
+        }
+        plan.set(file.path, { target: file.path, bytes, warning: warning ?? (bytes ? undefined
+          : 'Wolf fur alpha needs a matching wolf.png and unambiguous wolf_tame.tga mask; original kept') });
+      }
+      continue;
+    }
+    if (!warning && transform === 'dragon') {
+      if (!enableModelConversion) warning = 'Dragon wing conversion requires model Beta; originals kept';
+      else if ([...bindings.identifiers].some(id => /^(?:ender_?)?dragon\d*$/.test(id))) warning = custom;
+      else if (!hasColor) warning = 'Dragon wing color missing; original files kept';
+      else warning = dragonWings(primary, src < dst, changes);
+    }
+    if (from.endsWith('/cow/mooshroom') || to.endsWith('/cow/mooshroom')) {
+      if (java && [...bindings.identifiers].some(id => /^(?:mooshroom|mushroom_cow)\d*$/.test(id))) warning = custom;
+    }
     if (!warning && java && crosses('1.21.5') &&
         (from.endsWith('/pig/pig') || to.endsWith('/pig/pig') || from.endsWith('/pig/pig_saddle') || to.endsWith('/pig/pig_saddle'))) {
       if (bindings.identifiers.has('pig') || bindings.identifiers.has('pig_saddle')) warning = custom;
@@ -383,7 +529,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
       if (stem !== from) {
         plan.set(path, { target: path, skip: 'Primary mob texture for the source version is already present' });
       } else {
-        plan.set(path, { target: to + suffix, bytes: changes.get(path), warning: plan.get(path)?.warning });
+        const death = changes.has(path) && path.endsWith('/dragon_exploding.png');
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), warning: death
+          ? 'Dragon death effect uses the front for both faces; original underside timing unavailable' : plan.get(path)?.warning });
       }
       if (!java && lists.size) {
         // Bedrock lists allow both a file name and an extensionless reference.

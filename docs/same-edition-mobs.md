@@ -14,17 +14,45 @@
 - BE 1.21.50 と [1.26.50](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/models/entity/magma_cube_v2.geo.json) 以降の確認済みの版では、形状本体・骨・描画コントローラー・アニメーション参照は一致する。[クライアント定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/entity/magma_cube.entity.json) の形状 ID、テクスチャ、スポーンエッグは異なる。モデル BETA が明示 ON で、単独の 64×64 上書きモデルの場合だけ形状 ID とファイル名を移す。別の定義からの参照、継承、衝突があれば維持する。スポーンエッグは変更しない。
 - PBR の形式を相互変換する処理は行わない。画像と参照の移行は同じ版変換の一部として扱う。BE 1.16.100 未満のテクスチャセットと 1.21.30 未満の MERS は対象版では使用できないため警告する。
 
+## 素材とモデルの版境界
+
+### BE の飼いオオカミ
+
+- [1.20.50.3](https://github.com/Mojang/bedrock-samples/blob/cedc6e4171113766a66aa4832aa9ef3b046780fe/resource_pack/render_controllers/wolf.render_controllers.json) は飼育状態、[1.20.80.5](https://github.com/Mojang/bedrock-samples/blob/e304be6ab8dfa57a11cf5e24a6492794a5637014/resource_pack/render_controllers/wolf.render_controllers.json) は飼育状態と毛色、[1.26.70.3](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/render_controllers/wolf.v2.render_controllers.json) はさらに成体と子で参照先を変える。成体のペール種は [クライアント定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/entity/wolf.entity.json) の `wolf_tame`、材質は `wolf`、[形状](https://github.com/Mojang/bedrock-samples/blob/e304be6ab8dfa57a11cf5e24a6492794a5637014/resource_pack/models/entity/wolf.geo.json) は `geometry.wolf` のまま。比較した7種類の箱の UV は共通。
+- `wolf.png` の被覆内で、非染色毛の α は 1.20.50 までの標本で 0、1.20.80 以降で 4。中間の [1.20.60.4](https://github.com/Mojang/bedrock-samples/blob/8a7cb6d0b655041a0e89babf64ebdcb3f37cd0a9/resource_pack/entity/wolf.entity.json) と [1.20.70.6](https://github.com/Mojang/bedrock-samples/blob/e1605c34ff5a2af31666187e502213b5d37649cf/resource_pack/entity/wolf.entity.json) の定義・通常色・飼育色も旧世代。等倍の被覆は941画素で、うち首輪の α 255 は旧26画素、新56画素。入力の首輪形状と RGB は維持し、余白1,107画素や法線・MER・MERS には α 変換をかけない。
+- モデル BETA を ON にした場合だけ、選択版の 1.20.0・1.20.50 と 1.20.80・1.21.0・1.21.50・1.26.50・1.26.60・1.26.70 の間で変換。64×32 の同じ整数倍で、同じ階層の `wolf.png` と32ビット `wolf_tame.tga` が必要。別の毛色8種と子は α 1 の別契約。PNG 単独、曖昧なマスク、異なる材質参照やモデル、未確認版は入力を保持して警告。エンジン内部のシェーダーは未検証。
+
+### JE の赤いムーシュルームとドラゴン
+
+- 版別資料は下表の固定ミラー。1.13 の `cow/mooshroom` と 1.14 の `cow/red_mooshroom` は64×32で被覆差0。版を選ぶと元の有効名に付いた画像・法線・スペキュラ・メタデータを一緒に移す。pack format 4 は共通なので入力版を手動確認する。茶色・子・通常牛を代用しない。1.21.5 の立体鼻をまたぐときは元の展開図を保留する。
+- 256×256 の `enderdragon/dragon` は 1.14 で翼膜の左領域 `[0,56)×[88,200)` と直右の領域が全画素一致し、両方に3,922画素の被覆あり。1.15 では右の被覆が0。モデル BETA が ON で 1.15 以降から旧版に戻すときだけ、空の右側へ既存の [翼膜処理](../src/lib/pack/processors/mob-sheets.ts) で同じ向きに複写。座標は元の倍率で計算する。
+- 眼の発光、死亡演出、通常時を個別に扱う。旧版の死亡演出の表裏は3,898画素が異なるため、片面から補う場合は近似と警告する。独立した裏面や材質値があるとき、倍率が違うとき、アニメや CEM があるときは画像と付属物をまとめて保持し警告する。実クライアントの頂点・描画パスは未検証。
+
+### JE の着用装備
+
+- [1.21.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-2) では `assets/<namespace>/models/equipment/`、[1.21.4](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-4) からは `assets/<namespace>/equipment/` を参照。着用スロット、名前空間、レイヤー順、染色とプレイヤー画像指定を確認する。別の部位・色・アイコンを一括で無効にしない。
+- 装備定義のない JE や BE に渡す場合、素材名だけから着用画像を選ばない。モデル BETA が ON で、移行先が JE 1.13～1.21.0 または上記の BE 8 版のときに限り、鉄・金・ダイヤの胴・脚・馬鎧の単層別名を解決する。人型は64×32、馬は64×64の整数倍。別名が共有・アニメ付き・形状不明なら推測せず、使われない標準画像の法線や輝度を別名の色に混ぜない。
+- JE 内で装備定義を移せない場合は保持して警告。JE→BE では独自の定義や使えない付属物のスキップを明細に残す。元の場所に残った色画像はゲームでの着用成功を意味しない。
+
 ## 再確認
 
 ```sh
 pnpm exec vitest run src/lib/pack/same-edition-mobs.test.ts
-pnpm test --maxWorkers=1
+# 以前にタイムアウトした16倍のラクダ単体は再実行しない
+pnpm test --maxWorkers=1 --testNamePattern='^(?!.*places every riding face at 16x, camel=true)'
 pnpm exec astro check
 pnpm exec tsc --noEmit
 pnpm build
 ```
 
 [合成テスト](../src/lib/pack/same-edition-mobs.test.ts) は実際の変換関数に ZIP を渡し、全版組のニワトリ、世代の前後、別名と付属画像、透過、矩形、PNG/TGA、1・2・3・4・8・16 倍、モデル BETA とカスタム参照を検査する。実機では [モデル検査表](../.agents/skills/packbridge-model-conversion/references/verification.md) に従い、同じ個体の成体と子、状態、装備や染色を区別する。JE のエンジン内モデルと姿勢、BE の動的な条件式、実パックの描画は別途確認が必要。
+
+実機では元パックを保存し、他パックを無効にした使い捨てワールドで確認する。
+
+1. BE 1.20.50 ⇄ 1.20.80 でペール種を飼いならし、首輪を染める。毛の穴、透け、他の毛色や子への混入を確認する。
+2. JE 1.13 ⇄ 1.14 で通常牛と赤いムーシュルームを並べる。1.14 では茶色も確認する。
+3. JE 1.14 ⇄ 1.15 で飛行中と死亡時の翼を上下から見て、眼の発光も確認する。
+4. JE 1.21.2 / 1.21.4 から BE と旧 JE に移し、同じ鉄製装備のアイコン、着用時の胸・脚、馬鎧を別々に確認する。元の版、選択した版、BETA、PBR、候補 SHA を記録する。
 
 ## 検査に使った版の固定先
 

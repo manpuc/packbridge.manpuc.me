@@ -51,6 +51,7 @@ import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID, extractPac
 import {
   isBedrockPaintingColor, isPackedPainting, packPaintings, PAINTING_ATLAS, PAINTING_MAP_WARNING, unpackPaintings,
 } from './processors/paintings';
+import { planJavaEquipment } from './processors/java-equipment';
 import { convertMobLayer, mobVersions } from './processors/mob-sheets';
 import { alignVanillaSheet, bundledMobDefinitions, createVanillaReferences } from './processors/vanilla-references';
 import { createFontAssetFilter } from './processors/font-scope';
@@ -565,13 +566,10 @@ export async function convertBuffer(
       : { id: sourceBedrockId, minEngineVersion: sourceBedrockVersion?.minEngineVersion ?? sourceBedrockMinEngine },
     direction.endsWith('-java') ? targetJavaVersion : targetBedrockVersion,
   );
-  const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
-    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true)
-    : planSameEditionMobs('bedrock', sourceBedrockId, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
+  const toBedrock = direction === 'java-to-bedrock';
   const skipModelAsset = !options.enableModelConversion && crossEdition
     ? createModelAssetFilter(direction, activeFiles())
     : undefined;
-  const toBedrock = direction === 'java-to-bedrock';
   const isFontAsset = crossEdition ? createFontAssetFilter(toBedrock, activeFiles) : undefined;
   const knownJavaSourceFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ??
     JAVA_VERSIONS.find(version => version.id === options.javaVersionId)?.packFormat;
@@ -604,6 +602,14 @@ export async function convertBuffer(
     ['1.26.50', '1.26.60', '1.26.70'].includes(toBedrock ? targetBedrockVersion.id : sourceBedrockId ?? '');
   const mobPair = crossEdition && options.enableModelConversion
     ? mobVersions(toBedrock ? sourceJavaVersion : targetJavaVersion, referenceEngine) : undefined;
+  const aliasLayout = toBedrock ? !!mobPair : targetJavaVersion.packFormat >= 4;
+  const equipment = sourceJavaVersion && sourcePackFormat >= 42 &&
+      (toBedrock ? options.enableModelConversion : changingJavaVersion && targetJavaVersion.packFormat < 42)
+    ? planJavaEquipment(activeFiles(), sourcePackFormat,
+        options.enableModelConversion && aliasLayout ? path => sourceFiles[packRoot + path] : undefined) : undefined;
+  const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
+    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true, equipment)
+    : planSameEditionMobs('bedrock', sourceBedrockId, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
   // These adult nets are shared across the sampled renderers. Keep unrelated gates narrow.
   const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
   const bundled = !toBedrock && mobPair?.babies
@@ -1187,8 +1193,8 @@ export async function convertBuffer(
       recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
       continue;
     }
-    const spriteBase = javaSprites && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
-    const spriteRole = spriteBase && javaSprites?.aliases.get(spriteBase);
+    const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
+    const spriteRole = spriteBase && (javaSprites?.aliases.get(spriteBase) ?? equipment?.aliases.get(spriteBase));
     if (spriteRole) {
       relativePath = spriteRole.slice(0, -4) + relativePath.slice(spriteBase.length - 4);
     } else if (spriteBase && javaSprites?.hidden.has(spriteBase)) {
@@ -1218,7 +1224,8 @@ export async function convertBuffer(
       }
       if (primary !== relativePath && !skipModelAsset?.(relativePath)) {
         const color = primary.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
-        if (javaSourcePaths.has(packRoot + color) || javaSourcePaths.has(packRoot + primary)) {
+        if (javaSourcePaths.has(packRoot + color) || javaSourcePaths.has(packRoot + primary) ||
+            equipment?.blocked.has(color.slice(0, -4))) {
           recordTrackedSkip(path, 'Output path collision. Primary Java texture for this version is already present', 'UNSUPPORTED_TARGET', true);
           continue;
         }
@@ -1310,6 +1317,18 @@ export async function convertBuffer(
       continue;
     }
 
+    if (toBedrock && equipment?.definitions.has(relativePath)) {
+      recordClassifiedSkip(path, 'Java equipment definitions are not Bedrock geometry. Check the worn layers separately',
+        'UNSUPPORTED_TARGET', equipment.definitions.get(relativePath));
+      continue;
+    }
+    const customLayer = toBedrock && !spriteRole && equipment?.blocked.size &&
+      equipment.blocked.has(relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, ''));
+    if (customLayer && (!relativePath.startsWith('assets/minecraft/') || /(?:_[ns]\.png|\.mcmeta)$/.test(relativePath))) {
+      recordTrackedSkip(path, 'No matching standard worn layer for this custom equipment map', 'UNSUPPORTED_TARGET', true);
+      continue;
+    }
+
     try {
       if (referencePair && toBedrock && isPackedPainting(relativePath)) {
         if (!relativePath.endsWith('.png') || /_[ns]\.png$/.test(relativePath)) {
@@ -1362,7 +1381,7 @@ export async function convertBuffer(
       if (mobPair && !convertLeather && /^(?:assets\/minecraft\/)?textures\/models\/armor\/(?:cloth_[12]|leather_(?:layer_)?[12](?:_overlay)?)\.(?:png|tga)$/i.test(relativePath)) {
         vanillaTextureWarning = 'Armor image preserved without converting the dye mask and fixed trim for this version pair';
       }
-      const reference = referenceFor?.(relativePath);
+      const reference = customLayer ? undefined : referenceFor?.(relativePath);
       if (reference?.preferTga && /\.png$/i.test(relativePath)) {
         recordTrackedSkip(path, 'Preferred Bedrock model TGA is present', 'UNSUPPORTED_TARGET', true);
         continue;
@@ -1373,7 +1392,7 @@ export async function convertBuffer(
       if (adultDrowned && legacyDrownedPbr) {
         vanillaTextureWarning = 'Legacy drowned PBR bundle retained without remapping its inner and outer UVs';
       }
-      if (convertLeather || foxAsset || adultSheet || (adultDrowned && adultDrownedPair) || reference?.companion) {
+      if (!customLayer && (convertLeather || foxAsset || adultSheet || (adultDrowned && adultDrownedPair) || reference?.companion)) {
         if (leatherOverlays?.has(relativePath)) {
           recordTrackedSkip(path, 'Unused by the Java leather item model', 'UNSUPPORTED_TARGET');
           continue;
@@ -1400,6 +1419,7 @@ export async function convertBuffer(
           continue;
         }
         const readPeer = (peer: string) => {
+          if (toBedrock && equipment?.blocked.has(peer.replace(/\.png$/, ''))) return undefined;
           if (leatherOverlays?.has(peer)) return leatherOverlays.get(peer);
           return sharedInputs.get(peer) ?? sourceFiles[packRoot + peer] ??
             (peer === JAVA_DONKEY_SADDLE ? pendingDonkeySaddle?.bytes : peer === JAVA_DROWNED_OUTER ? pendingDrownedOuter?.bytes : undefined);
@@ -2092,7 +2112,8 @@ export async function convertBuffer(
         recordTrackedSkip(path, 'Cannot remap animated or unverified model UVs', 'UNSUPPORTED_TARGET', true);
         continue;
       }
-      if (reference?.custom) vanillaTextureWarning = 'Custom model detected; original texture layout and mapping preserved';
+      if (customLayer) vanillaTextureWarning = 'Custom Java equipment layer. Original texture kept without binding it to vanilla equipment';
+      else if (reference?.custom) vanillaTextureWarning = 'Custom model detected; original texture layout and mapping preserved';
       else if (reference?.material === 'muzzle') vanillaTextureWarning = MUZZLE_WARNING;
       else if (reference?.model === 'dolphin') vanillaTextureWarning = toBedrock
         ? 'The shared Java dolphin fin is mirrored and extended by one texel at each tip'
@@ -2106,7 +2127,8 @@ export async function convertBuffer(
         recordClassifiedSkip(path, 'Atlas sources merged into ' + javaReference.mergedInto, 'NON_RESOURCE');
         continue;
       }
-      let targetPath: string | null = sound?.target ?? mob?.target ?? reference?.target ?? water?.target ?? javaReference?.target ?? null;
+      let targetPath: string | null = customLayer ? relativePath.slice('assets/minecraft/'.length)
+        : sound?.target ?? mob?.target ?? reference?.target ?? water?.target ?? javaReference?.target ?? null;
       let isModernSpriteHandled = false;
       let isLowPriorityGuiFallback = false;
       const isJavaModernSpritePath =
