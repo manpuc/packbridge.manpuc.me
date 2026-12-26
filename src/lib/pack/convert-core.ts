@@ -557,8 +557,11 @@ export async function convertBuffer(
   // Do not infer a source from a default target, or extend the other vanilla gates.
   const referenceEngine = toBedrock ? options.bedrockVersionId ?? DEFAULT_BEDROCK_VERSION_ID
     : options.sourceBedrockVersionId ?? detectedSourceBedrockMinEngine?.join('.');
-  const referencePair = crossEdition && (toBedrock ? sourceJavaVersion?.id : options.javaVersionId) === '26.4.0' &&
-    (referenceEngine === '1.26.60' || referenceEngine === '1.26.70');
+  const referenceBedrock = referenceEngine === '1.26.60' || referenceEngine === '1.26.70';
+  const referencePair = crossEdition && (toBedrock ? sourceJavaVersion?.id : options.javaVersionId) === '26.4.0' && referenceBedrock;
+  // Java 26.3 and 26.4 share the four leather item models, layers and tint bindings.
+  const javaLeatherIcons = toBedrock && (vanillaPair || referencePair ||
+    (sourceJavaVersion?.id === '26.3.0' && referenceBedrock));
   const displayVersionWarning = 'No verified item or block texture for this version pair';
   const displaySupported = (required: number) =>
     (toBedrock ? sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ?? 0 : targetJavaVersion.packFormat) >= required &&
@@ -606,7 +609,7 @@ export async function convertBuffer(
     } else if (first || bytes) existing.conflict = true;
     existing.owners.push(owner);
   };
-  const leatherOverlays = toBedrock && (vanillaPair || referencePair)
+  const leatherOverlays = javaLeatherIcons
     ? getJavaLeatherOverlays(path => sourceFiles[packRoot + path]) : undefined;
   let pendingDonkeySaddle: { path: string; bytes: Uint8Array } | undefined;
   let pendingDrownedOuter: { path: string; bytes: Uint8Array } | undefined;
@@ -1142,7 +1145,11 @@ export async function convertBuffer(
       continue;
     }
     if (javaSourcePaths && !mob) {
-      const primary = javaTextureForFormat(relativePath, sourcePackFormat);
+      let primary = javaTextureForFormat(relativePath, sourcePackFormat);
+      if (javaLeatherIcons && /\/items?\/leather_/i.test(relativePath)) {
+        const icon = relativePath.toLowerCase().replace('/items/', '/item/').replace(/\.tga$/, '.png');
+        if (isJavaLeatherIcon(icon.replace(/_[ns]\.png$/, '.png'))) primary = icon;
+      }
       if (primary !== relativePath && !skipModelAsset?.(relativePath)) {
         const color = primary.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
         if (javaSourcePaths.has(packRoot + color) || javaSourcePaths.has(packRoot + primary)) {
@@ -1257,7 +1264,7 @@ export async function convertBuffer(
       }
       // The four indexed armor icons also use the same dye mask in Bedrock 1.26.60.
       const convertLeather = vanillaPair || isBedrock26LeatherToJava264 ||
-        (referencePair && toBedrock && isJavaLeatherIcon(relativePath));
+        (javaLeatherIcons && isJavaLeatherIcon(relativePath));
       const reference = referenceFor?.(relativePath);
       if (reference?.preferTga && /\.png$/i.test(relativePath)) {
         recordTrackedSkip(path, 'Preferred Bedrock model TGA is present', 'UNSUPPORTED_TARGET', true);
@@ -1516,6 +1523,12 @@ export async function convertBuffer(
           if (!baseBedrock) {
             report.skippedCount++;
             report.details.push({ filename: path, status: 'skipped', reason: 'Base texture for LabPBR map is unmapped' });
+            continue;
+          }
+          // A merged icon has one color (PNG or TGA), never a separate overlay texture set.
+          if (javaLeatherIcons && isJavaLeatherIcon(labPbrInfo.baseJavaTexturePath) &&
+              !targetFiles[baseBedrock] && !targetFiles[baseBedrock.replace(/\.png$/, '.tga')]) {
+            recordTrackedSkip(path, 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
             continue;
           }
           let labContent = content;
