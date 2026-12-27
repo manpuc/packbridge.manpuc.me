@@ -2798,7 +2798,7 @@ export async function convertBuffer(
           if (water) {
             const greyTile = /^(still|flowing)_water_grey$/.test(water.tile);
             if (targetJavaVersion.packFormat <= 3) {
-              const tinted = legacyWater(finalBytes, greyTile ? ocean : undefined);
+              const tinted = legacyWater(finalBytes, greyTile ? ocean : undefined, water.tile === 'flowing_water_grey');
               if (!tinted) {
                 recordClassifiedSkip(path, 'Cannot decode water texture for legacy Java', 'FORMAT_OR_DECODE_FAILED', true);
                 continue;
@@ -2824,7 +2824,7 @@ export async function convertBuffer(
           (direction === 'java-to-java' && targetJavaVersion.id === '1.12.2' && relativePath === 'assets/minecraft/textures/block/water_overlay.png')) &&
             ((toBedrock && sourcePackFormat <= 3) || (direction === 'java-to-java' && (sourcePackFormat <= 3) !== (targetJavaVersion.packFormat <= 3)))) {
           const tinted = javaOcean && relativePath.startsWith('assets/minecraft/textures/block/')
-            ? legacyWater(finalBytes, javaOcean) : undefined;
+            ? legacyWater(finalBytes, javaOcean, relativePath.endsWith('/water_flow.png')) : undefined;
           if (tinted) finalBytes = tinted.bytes;
           note = tinted?.reason ?? 'Water tint changed in Java 1.13. Original water colors and alpha preserved, target biome appearance unverified';
           isWarning = true;
