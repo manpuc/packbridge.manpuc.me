@@ -2098,3 +2098,68 @@ it('does not animate a static Java 1.8 command face with out-of-range frames', a
   expect(out[singleCommand + '_front.png.mcmeta']).toBeUndefined();
   expect(report.details.some(d => d.filename === imageName + '.mcmeta' && d.status === 'skipped' && d.warning)).toBe(true);
 });
+
+it.each(['1.9.0', '1.12.2', '26.4.0'])('does not animate a tall static command face or its PBR in Java %s', async target => {
+  const path = blocks + 'command_block_front_mipmap';
+  const { out, report } = await run('BE:1.21.50', target, {
+    [path + '.png']: commandSheet, [path + '_normal.png']: commandSheet, [path + '_mer.png']: commandSheet,
+  }, { enablePbrConversion: true });
+  const dest = tex + (target === '26.4.0' ? 'block/' : 'blocks/') + 'command_block_front';
+  for (const suffix of ['.png', '_n.png', '_s.png']) {
+    expect(out[dest + suffix]).toBeDefined();
+    expect(out[dest + suffix + '.mcmeta']).toBeUndefined();
+  }
+  expect(report.details.some(d => d.warning && /static/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it.each([false, true])('keeps timing per color and PBR role on a shared strip (reverse=%s)', async reverse => {
+  const path = blocks + 'pulse';
+  for (const moving of [false, true]) {
+    const entries = [commandTile(path, 'command_block_front'),
+      { ...commandTile(path, 'command_block_back'), ticks_per_frame: 11, frames: [1, 0] }];
+    if (moving) entries.push({ ...commandTile(path, 'piston_side'), ticks_per_frame: 3, frames: [0, 2] });
+    const { out, report } = await run('BE:1.21.50', '26.4.0', {
+      [path + '.png']: commandSheet, [path + '_normal.png']: commandSheet, [path + '_mer.png']: commandSheet,
+      [terrain]: data({ piston_side: { textures: path } }), [commandBook]: json(reverse ? entries.reverse() : entries),
+    }, { enablePbrConversion: true }, reverse);
+    for (const id of ['piston_side', 'command_block_front', 'command_block_back']) {
+      const tile = entries.find(e => e.atlas_tile === id);
+      for (const suffix of ['.png', '_n.png', '_s.png']) {
+        const dest = tex + 'block/' + id + suffix;
+        expect(out[dest]).toBeDefined();
+        const meta = out[dest + '.mcmeta'];
+        if (tile) expect(read(meta).animation).toEqual({ frametime: tile.ticks_per_frame, frames: tile.frames, interpolate: true });
+        else expect(meta).toBeUndefined();
+      }
+    }
+    expect(report.convertedCount).toBe(report.details.filter(d => d.status === 'converted').length);
+  }
+});
+
+it.each([false, true])('reports static and missing roles on the actual texture-set color (PBR=%s)', async enablePbrConversion => {
+  const path = blocks + 'vivid';
+  const set = json({ 'minecraft:texture_set': { color: 'blue' } });
+  const color = blocks + 'blue.png';
+  const options = { enablePbrConversion, enableModelConversion: false };
+  const partial = await run('BE:1.21.50', '1.8.0', {
+    [terrain]: data({ piston_side: { textures: path } }), [commandBook]: json([commandTile(path, 'command_block_front')]),
+    [path + '.texture_set.json']: set, [color]: commandSheet,
+  }, options);
+  expect(partial.out[tex + 'blocks/piston_side.png']).toEqual(commandSheet);
+  expect(partial.out[tex + 'blocks/piston_side.png.mcmeta']).toBeUndefined();
+  expect(partial.report.details.some(d => d.warning && /Missing target: command_block_front/.test(d.reason ?? ''))).toBe(true);
+  const still = await run('BE:1.21.50', '26.4.0', {
+    [blocks + 'command_block_front_mipmap.texture_set.json']: set, [color]: first,
+  }, options);
+  expect(still.report.details.some(d => d.filename === color && d.warning && /static/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it('retains the shared alias warning as well as the static limitation', async () => {
+  const { out, report } = await run('BE:1.21.50', '26.4.0', {
+    [terrain]: data({ command_block_front: { textures: blocks + 'stone' } }), [blocks + 'stone.png']: first,
+  });
+  expect(out[tex + 'block/stone.png']).toEqual(first);
+  const messages = report.details.filter(d => d.warning).map(d => d.reason).join(' ');
+  expect(messages).toMatch(/shared/i);
+  expect(messages).toMatch(/static/i);
+});

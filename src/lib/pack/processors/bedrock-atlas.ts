@@ -166,6 +166,12 @@ export function planBedrockAtlas(
   const present = new Set<string>();
   const sets = new Map<string, Uint8Array>();
   const warnings = new Map<string, string>();
+  const warn = (file: string, reason: string) => {
+    const prior = warnings.get(file);
+    if (!prior?.includes(reason)) warnings.set(file, prior ? prior + '. ' + reason : reason);
+  };
+  // A face can be static even if a different tile animates the very same image.
+  const explicitTimingOnly = new Set<string>();
   const changed = new Map<string, Uint8Array>();
   const flipbooks = new Map<string, Slot>();
   const bound = new Map<string, {
@@ -422,6 +428,7 @@ export function planBedrockAtlas(
         if (errorFile) warnings.set(errorFile, 'Missing or ambiguous ' + block + ' ' + role + ' material. No substitute chosen');
         return;
       }
+      if (block === 'piston' || (block === 'stonecutter' && role !== 'saw')) explicitTimingOnly.add(canonical);
       const prior = bound.get(path);
       // A shared image may drive several independent Java faces.
       if (prior?.face && (block === 'piston' && prior.canonical.startsWith('textures/blocks/piston_') ||
@@ -436,7 +443,7 @@ export function planBedrockAtlas(
       }
       const pistonStem = block === 'piston' && path.startsWith('textures/blocks/piston_') && source?.has(path.slice(0, -4));
       if (!pistonStem && path !== canonical && reserved(path)) {
-        warnings.set(path, 'Shared ' + block + ' alias. Kept the independent material instead of assigning it to one face');
+        warn(path, 'Shared ' + block + ' alias. Kept the independent material instead of assigning it to one face');
         return;
       }
       used.add(path);
@@ -570,7 +577,10 @@ export function planBedrockAtlas(
           continue;
         }
         bindFace('command block', role, canonical, key, choice);
-        if (!selected && !inherited) warnings.set(chosen, 'Only the static Bedrock command block material is present. Animation not inferred');
+        if (!selected && !inherited) {
+          explicitTimingOnly.add(canonical);
+          warn(chosen, 'Only the static Bedrock command block material is present. Animation not inferred');
+        }
       }
     }
     for (const path of held.keys()) {
@@ -728,5 +738,5 @@ export function planBedrockAtlas(
     if (updated && !retained.length) dropped.add(file);
     else if (updated) changed.set(file, strToU8(JSON.stringify(retained, null, 2)));
   }
-  return { bound, hidden, held, custom, warnings, changed, dropped, newItems, newTerrain, newBlocks };
+  return { bound, hidden, held, custom, warnings, warn, explicitTimingOnly, changed, dropped, newItems, newTerrain, newBlocks };
 }

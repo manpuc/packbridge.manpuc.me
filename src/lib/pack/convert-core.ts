@@ -562,7 +562,7 @@ export async function convertBuffer(
         slot.canonical = first.canonical;
         slot.tile = first.tile;
         slot.peers = peers;
-        bedrockAtlas.warnings.set(path, 'Shared material preserved for available faces only. Missing target: ' + missing.join(', '));
+        bedrockAtlas.warn(path, 'Shared material preserved for available faces only. Missing target: ' + missing.join(', '));
       }
     }
   }
@@ -3701,6 +3701,7 @@ export async function convertBuffer(
         // Explicit texture sets were queued before the per-file version check.
         const material = group.baseBedrockTexturePath.toLowerCase();
         const atlasSlot = bedrockAtlas?.bound.get(material);
+        const atlasWarning = bedrockAtlas?.warnings.get(material);
         const role = atlasSlot?.canonical ?? group.baseBedrockTexturePath;
         const display = displayTextureFormat(role);
         const sourceSprite = /^textures\/(?:items|blocks)\//.test(role) && getTargetContext(role, 'bedrock-to-java');
@@ -3782,6 +3783,7 @@ export async function convertBuffer(
               if (dims) javaOutputPngDims.set(formattedBase, dims);
               report.convertedCount++;
               recordTrackedConverted({ filename: group.colorAliasFile.sourcePath, status: 'converted', outputPath: formattedBase,
+                ...(atlasWarning && { warning: true, reason: atlasWarning }),
                 ...(bed && !aliasBed && { warning: true, reason: bedWarning ?? 'Bed color alias preserved without UV alignment' }),
                 ...(reference?.material === 'muzzle' && { warning: true, reason: MUZZLE_WARNING }) });
               if (aliasBed) alignedBeds.add(group.colorAliasFile.sourcePath);
@@ -3797,7 +3799,8 @@ export async function convertBuffer(
               allTargetTextures.add(formattedBase);
               javaOutputPngDims.set(formattedBase, { width: 16, height: 16 });
               report.convertedCount++;
-              recordTrackedConverted({ filename: group.textureSetSourcePath || formattedBase, status: 'converted', outputPath: formattedBase });
+              recordTrackedConverted({ filename: group.textureSetSourcePath || formattedBase, status: 'converted', outputPath: formattedBase,
+                ...(atlasWarning && { warning: true, reason: atlasWarning }) });
               producedAny = true;
             }
           }
@@ -4023,10 +4026,11 @@ export async function convertBuffer(
           const data = targetFiles[from];
           if (!Array.isArray(data) || !(data[0] instanceof Uint8Array)) continue;
           const owner = targetFileWinners.get(from) ?? report.details.find(d => d.outputPath === from && d.status === 'converted')?.filename;
-          if (owner) writeSlicedOutputs(owner, { [to]: data[0] });
+          if (!owner || targetFiles[to]) continue;
+          writeSlicedOutputs(owner, { [to]: data[0] });
+          const dims = javaOutputPngDims.get(from);
+          if (dims && targetFiles[to]) javaOutputPngDims.set(to, dims);
         }
-        const dims = javaOutputPngDims.get(src);
-        if (dims && targetFiles[dest]) javaOutputPngDims.set(dest, dims);
       }
     }
   }
@@ -4492,6 +4496,11 @@ export async function convertBuffer(
           }
         }
 
+        const explicitTimingOnly = new Set<string>();
+        for (const canonical of bedrockAtlas?.explicitTimingOnly ?? []) {
+          const sprite = getTargetContext(canonical, direction);
+          if (sprite) explicitTimingOnly.add(formatTargetJavaPath(sprite));
+        }
         for (const [pngPath, dims] of javaOutputPngDims.entries()) {
           if (!/^assets\/minecraft\/textures\/(blocks?|items?|entity\/conduit)\//.test(pngPath)) continue;
           const isConduitWind = /^assets\/minecraft\/textures\/entity\/conduit\/wind(?:_vertical)?\.png$/.test(pngPath);
@@ -4510,8 +4519,9 @@ export async function convertBuffer(
           if (dims.height <= dims.width || dims.height % dims.width !== 0) continue;
           const mcmetaPath = `${pngPath}.mcmeta`;
           if (writtenJavaMcmetas.has(mcmetaPath) || !isSafePath(mcmetaPath) || !isValidJavaAssetPath(mcmetaPath)) continue;
-          const baseMcmetaPath = pngPath.replace(/_[sn]\.png$/i, '.png.mcmeta');
-          let fallbackMcmeta = writtenJavaMcmetas.get(baseMcmetaPath);
+          const base = pngPath.replace(/_[sn]\.png$/i, '.png');
+          let fallbackMcmeta = writtenJavaMcmetas.get(base + '.mcmeta');
+          if (!fallbackMcmeta && explicitTimingOnly.has(base)) continue;
           if (fallbackMcmeta) {
             try {
               const parsed = JSON.parse(fallbackMcmeta);
