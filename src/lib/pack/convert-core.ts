@@ -4,6 +4,7 @@ import { displayTextureFormat, getActiveMappings, getFallbackMappings, getTarget
 import { unavailableSprite, unverifiedFallback } from './processors/texture-versions';
 import { planJavaPackReferences, planJavaSpriteAliases } from './processors/java-pack-references';
 import { resolveJavaOverlays } from './processors/java-overlays';
+import { planSceneSheets, SCENE_MATERIAL_WARNING } from './processors/scene-sheets';
 import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
 import { alignBedSheet, isBedSheet, javaBedPath, planBedSheets, unverifiedBedrockBed, usesBedSheet } from './processors/bed';
 import { javaTextureForFormat } from './java-texture-aliases';
@@ -274,8 +275,8 @@ export async function convertBuffer(
     if (evidence) zeroConversionEvidence.set(detail, evidence);
     trackedSkipDetails.set(filename, detail);
   };
-  const holdWeather = (path: string, relativePath: string, content: Uint8Array) => {
-    recordTrackedSkip(path, WEATHER_WARNING, 'UNSUPPORTED_TARGET', true);
+  const holdOriginal = (path: string, relativePath: string, content: Uint8Array, reason: string) => {
+    recordTrackedSkip(path, reason, 'UNSUPPORTED_TARGET', true);
     const detail = trackedSkipDetails.get(path);
     if (detail) heldOriginals.push([relativePath, content, detail]);
   };
@@ -521,6 +522,11 @@ export async function convertBuffer(
     (selectedJava || (detectedSourceMinPackFormat ?? 0) >= 6)
     ? javaOceanAppearance(sourceJavaVersion.id, activeFiles()) : undefined;
   const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
+  const scenes = planSceneSheets(
+    activeFiles(),
+    fromJava ? sourceJavaVersion ?? { id: '', packFormat: sourcePackFormat } : sourceBedrockId ?? '',
+    direction.endsWith('-java') ? targetJavaVersion : targetBedrockVersion.id,
+  );
   const changingBedrockVersion = direction === 'bedrock-to-bedrock' && !!sourceBedrockId && sourceBedrockId !== targetBedrockVersion.id;
   const explicitUiTgas = changingBedrockVersion && options.enableGuiConversion &&
     compareBedrockVersion(sourceBedrockMinEngine, [1, 16, 0]) < 0 &&
@@ -781,13 +787,15 @@ export async function convertBuffer(
       // Exclude only its dedicated aliases from standalone output.
       const sheet = referenceFor?.(baseBedrockTexturePath, true);
       const weather = WEATHER.test(groupKey);
-      const ignoreAliases = weather || !!sheet?.model && !sheet.custom && (!!sheet.blocked || !options.enablePbrConversion);
-      const materialWarning = weather ? WEATHER_WARNING : sheet?.blocked ? sheet.blocked
+      const scene = scenes.get(entry.relPath);
+      const sceneHold = scene && 'hold' in scene ? scene.hold : undefined;
+      const ignoreAliases = !!sceneHold || weather || !!sheet?.model && !sheet.custom && (!!sheet.blocked || !options.enablePbrConversion);
+      const materialWarning = sceneHold || (weather ? WEATHER_WARNING : sheet?.blocked ? sheet.blocked
         : ignoreAliases ? 'Model texture_set alias requires PBR conversion (Beta)'
         : referencePair && groupKey === PAINTING_ATLAS ? PAINTING_MAP_WARNING
-        : /^textures\/(?:ui|gui)\//.test(lowerRel) ? 'No LabPBR target for Bedrock UI materials' : undefined;
+        : /^textures\/(?:ui|gui)\//.test(lowerRel) ? 'No LabPBR target for Bedrock UI materials' : undefined);
       if (materialWarning) {
-        if (options.enablePbrConversion && !weather) {
+        if (options.enablePbrConversion && !weather && !sceneHold) {
           recordClassifiedSkip(entry.sourcePath, materialWarning, 'UNSUPPORTED_TARGET', true);
         }
         for (const ref of [ignoreAliases && parsedTs?.color, parsedTs?.mer, parsedTs?.normal, parsedTs?.heightmap]) {
@@ -1293,7 +1301,23 @@ export async function convertBuffer(
 
     // Resolve subpacks before holding either the image or its companions.
     if (crossEdition && WEATHER.test(relativePath)) {
-      holdWeather(path, relativePath, content);
+      holdOriginal(path, relativePath, content, WEATHER_WARNING);
+      continue;
+    }
+    const scene = scenes.get(relativePath);
+    if (scene) {
+      if ('hold' in scene) holdOriginal(path, relativePath, content, scene.hold);
+      else if ('mergedInto' in scene) {
+        report.details.push({ filename: path, status: 'converted', outputPath: scene.mergedInto, reason: 'Merged into a shared sheet' });
+      } else {
+        writeSlicedOutputs(path, scene.files, undefined, true);
+        if (scene.warning) {
+          const detail = targetFileDetails.get(Object.keys(scene.files)[0])!;
+          detail.warning = true;
+          detail.reason = scene.warning;
+          if (scene.keep) heldOriginals.push([relativePath, content, detail]);
+        }
+      }
       continue;
     }
     if (beds?.shadowed(relativePath)) {
@@ -1601,8 +1625,9 @@ export async function convertBuffer(
         }
         const materialWarning = unsupportedMaterialMaps.get(lowerRel);
         if (!pbrClaim && !colorClaim && materialWarning) {
-          if (materialWarning === WEATHER_WARNING) holdWeather(path, relativePath, content);
-          else recordTrackedSkip(path, materialWarning, 'UNSUPPORTED_TARGET', true);
+          if (materialWarning === WEATHER_WARNING || materialWarning === SCENE_MATERIAL_WARNING) {
+            holdOriginal(path, relativePath, content, materialWarning);
+          } else recordTrackedSkip(path, materialWarning, 'UNSUPPORTED_TARGET', true);
           continue;
         }
         const pbrInfo = classifyBedrockPbrPath(relativePath);
