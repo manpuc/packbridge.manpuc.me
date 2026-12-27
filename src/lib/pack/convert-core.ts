@@ -220,6 +220,7 @@ export async function convertBuffer(
     sourceFiles = normalizedFiles;
   }
   const targetFiles: Zippable = Object.create(null);
+  const heldMobs: [string, Uint8Array, ConversionResult][] = [];
 
   const report: PackReport = {
     totalFiles: 0,
@@ -234,6 +235,7 @@ export async function convertBuffer(
     report.skippedCount++;
     report.details.push(detail);
     zeroConversionEvidence.set(detail, evidence);
+    return detail;
   };
   // Scoped accounting ledger for saddle, drowned, and shared PBR source paths:
   // deduplicates skip accounting per source path and ensures conversion success
@@ -577,7 +579,7 @@ export async function convertBuffer(
     ? planJavaEquipment(activeFiles(), sourcePackFormat,
         options.enableModelConversion && aliasLayout ? path => sourceFiles[packRoot + path] : undefined) : undefined;
   const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
-    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true, equipment)
+    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true, equipment, javaReferences?.referenced)
     : planSameEditionMobs('bedrock', bedrockSource, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
   // These adult nets are shared across the sampled renderers. Keep unrelated gates narrow.
   const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
@@ -1179,7 +1181,8 @@ export async function convertBuffer(
     // maps. The file index remains available after earlier bytes are released.
     const mob = sameEditionMobs?.get(relativePath);
     if (mob?.skip) {
-      recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
+      const detail = recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
+      if (mob.archive) heldMobs.push([relativePath.slice('assets/minecraft/textures/entity/'.length), content, detail]);
       continue;
     }
     const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -4520,6 +4523,20 @@ export async function convertBuffer(
     for (let i = layerSkips; i < report.details.length; i++) {
       const detail = report.details[i];
       detail.filename = overlaySources.get(detail.filename) ?? detail.filename;
+    }
+  }
+
+  // Never let an incompatible original override the renderer or count as
+  // a conversion. Only add the backup to an otherwise usable output.
+  if (report.convertedCount && heldMobs.length) {
+    const used = new Set(Object.keys(targetFiles).map(key => key.split('/', 1)[0].toLowerCase()));
+    let folder = 'packbridge-originals';
+    for (let i = 2; used.has(folder); i++) folder = 'packbridge-originals-' + i;
+    for (const [name, bytes, detail] of heldMobs) {
+      const path = folder + '/' + name;
+      targetFiles[path] = [bytes, { level: getFileCompressionLevel(path) }];
+      detail.outputPath = path;
+      detail.reason += ' Original stored outside assets at ' + path;
     }
   }
 

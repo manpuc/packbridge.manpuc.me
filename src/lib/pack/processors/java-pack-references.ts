@@ -195,6 +195,7 @@ export function planJavaPackReferences(
     if (id.startsWith('#')) return id;
     if (target < 12 && sprite) id = sprites.resolve(id);
     const rel = plain(id);
+    if (rel.startsWith('entity/')) links.add(prefix + rel + '.png');
     if (!/^(?:items?|blocks?)\/[a-z0-9_./-]+$/.test(rel)) return id;
     const src = prefix + rel + '.png';
     const dest = texturePath(src);
