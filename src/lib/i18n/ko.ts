@@ -83,6 +83,7 @@ const ko: Translation = {
 	warnOldFolders: "pack.mcmeta에는 Java 1.13 이상으로 표시되지만 blocks/items는 이전 버전의 폴더입니다. 선언된 버전을 우선합니다.",
 	warnNewFolders: "pack.mcmeta에는 Java 1.12 이하로 표시되지만 block/item은 최신 버전의 폴더입니다. 선언된 버전을 우선합니다.",
 	warnSourceIgnored: "선택한 원본 버전이 호환 범위를 벗어나 팩에 선언된 버전을 사용합니다.",
+	warnUnlistedBedrock: "이 최소 버전은 목록에 없습니다. 일부 리소스 형식은 확인되지 않았습니다. 실제 원본 버전을 안다면 목록에서 선택하세요.",
 	warnJavaMcpack: "확장자는 .mcpack이지만 내용에 따라 Java로 처리합니다.",
 	sourceChoices: "호환되는 버전이 여러 개입니다. 원본 버전을 선택할 수 있습니다.",
 	sourceUnknown: "버전 알 수 없음 (선택 사항)",

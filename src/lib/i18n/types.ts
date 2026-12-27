@@ -87,6 +87,7 @@ export interface Translation {
 	warnOldFolders: string;
 	warnNewFolders: string;
 	warnSourceIgnored: string;
+	warnUnlistedBedrock: string;
 	warnJavaMcpack: string;
 	sourceChoices: string;
 	sourceUnknown: string;

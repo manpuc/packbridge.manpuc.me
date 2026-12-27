@@ -1,5 +1,6 @@
 import { strFromU8, strToU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
+import type { BedrockSource } from '../pack-input';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../versions';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
 import { bedrockMobReleases, copyDragonUnderside } from './mob-sheets';
@@ -289,9 +290,11 @@ function incompleteReference(id: string, name: string) {
 }
 
 /** Resolve the source slot while all color, model and material files still exist. */
-export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string | undefined, target: string,
+export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string | BedrockSource | undefined, target: string,
   entries: () => Iterable<[string, Uint8Array]>, enableModelConversion = false, equipment?: ReturnType<typeof planJavaEquipment>) {
   const plan = new Map<string, Change>();
+  const source = typeof input === 'string' ? input : input?.schemaId;
+  const unlisted = typeof input === 'object' && input.unlisted;
   if (!source) return plan;
   const java = edition === 'java';
   const slots = java ? javaMobSlots : bedrockMobSlots;
@@ -324,7 +327,8 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
       if (role) activePath = role.slice(0, -4) + path.slice(color.length - 4);
     }
     const m = (java ? javaTexture : bedrockTexture).exec(activePath);
-    if (src === dst) {
+    // Equal ranks can still cross a material boundary (1.16.200 to 1.16.0).
+    if (src === dst && !unlisted) {
       // Legacy armor normalization must not collapse two distinct names on a no-op.
       if (java && m) plan.set(path, { target: path });
       continue;
@@ -450,6 +454,8 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', source: string 
     const protectedRef = [from, to, ...files.map(f => f.stem)].some(s =>
       bindings.textures.has(s.replace(subpack, '')) || shared.has(s.replace(subpack, '')));
     let warning = protectedRef ? custom : undefined;
+    // A minimum alone cannot identify the active skin when both names exist.
+    if (unlisted && primary.length !== files.length) warning = unverified;
     const changes = new Map<string, Uint8Array>();
     if (transform === 'wolf') {
       const body = from.slice(0, -'_tame'.length);

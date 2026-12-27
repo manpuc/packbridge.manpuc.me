@@ -83,6 +83,7 @@ const fr: Translation = {
 	warnOldFolders: "pack.mcmeta indique Java 1.13 ou ultérieur, mais les dossiers blocks/items sont anciens. La déclaration est prioritaire.",
 	warnNewFolders: "pack.mcmeta indique Java 1.12 ou antérieur, mais les dossiers block/item sont plus récents. La déclaration est prioritaire.",
 	warnSourceIgnored: "La version source choisie est incompatible. La déclaration du pack est prioritaire.",
+	warnUnlistedBedrock: "Cette version minimale ne figure pas dans la liste. Certains formats de ressources restent à vérifier. Sélectionnez la version source si vous la connaissez.",
 	warnJavaMcpack: "Le fichier se termine par .mcpack, mais son contenu correspond à Java.",
 	sourceChoices: "Plusieurs versions sont compatibles. Vous pouvez choisir la version source.",
 	sourceUnknown: "Version inconnue (facultatif)",

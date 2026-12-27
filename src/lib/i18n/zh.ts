@@ -82,6 +82,7 @@ const zh: Translation = {
 	warnOldFolders: "pack.mcmeta 声明为 Java 1.13 或更高版本，但 blocks/items 属于旧版目录。以声明为准。",
 	warnNewFolders: "pack.mcmeta 声明为 Java 1.12 或更早版本，但 block/item 属于新版目录。以声明为准。",
 	warnSourceIgnored: "所选源版本超出兼容范围，已采用资源包中的声明。",
+	warnUnlistedBedrock: "此最低版本不在列表中。部分资源格式尚未验证。如果知道实际源版本，请从列表中选择。",
 	warnJavaMcpack: "扩展名为 .mcpack，但根据内容按 Java 版处理。",
 	sourceChoices: "多个版本符合要求，可以选择源版本。",
 	sourceUnknown: "版本未知（可选）",

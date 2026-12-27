@@ -48,7 +48,7 @@ import {
   type FlipbookEntry,
 } from './processors/animation';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID } from './versions';
-import { MAX_PACK_METADATA_BYTES, hasResourceContent, inspectPack, packRoot as findPackRoot, resourceEdition } from './pack-input';
+import { MAX_PACK_METADATA_BYTES, hasResourceContent, inspectPack, resolveBedrockSource, packRoot as findPackRoot, resourceEdition } from './pack-input';
 import {
   isBedrockPaintingColor, isPackedPainting, packPaintings, PAINTING_ATLAS, PAINTING_MAP_WARNING, unpackPaintings,
 } from './processors/paintings';
@@ -317,26 +317,27 @@ export async function convertBuffer(
   const detectedSourceBedrockMinEngine = !fromJava ? packInput.engine : undefined;
   const selectedJava = fromJava ? packInput.javaChoices.find(v => v.id === options.sourceJavaVersionId) : undefined;
   const sourceJavaVersion = selectedJava ?? (fromJava ? packInput.javaDefault : undefined);
-  const selectedBE = fromJava ? undefined : packInput.bedrockChoices.find(v => v.id === options.sourceBedrockVersionId);
-  const sourceBedrockId = selectedBE?.id ?? detectedSourceBedrockMinEngine?.join('.');
-  const sourceBedrockVersion = BEDROCK_VERSIONS.find(v => v.id === sourceBedrockId);
+  const bedrockSource = fromJava ? undefined : resolveBedrockSource(packInput, options.sourceBedrockVersionId);
+  const sourceBedrockId = bedrockSource?.id;
   if (fromJava && options.sourceJavaVersionId && !selectedJava ||
       !fromJava && options.sourceBedrockVersionId && options.sourceBedrockVersionId !== sourceBedrockId) {
     packInput.warnings.push('warnSourceIgnored');
   }
+  if (bedrockSource?.unlisted) packInput.warnings.push('warnUnlistedBedrock');
   if (packInput.warnings.length) report.inputWarnings = packInput.warnings;
   if (!(fromJava ? packInput.javaChoices : packInput.bedrockChoices).length) throw new Error('UNSUPPORTED_PACK_VERSION');
 
   // Cross-edition mapping tables use the resolved source on the input side.
   const javaId = direction === 'java-to-bedrock' && sourceJavaVersion ? sourceJavaVersion.id : options.javaVersionId;
-  const bedrockId = direction === 'bedrock-to-java' && sourceBedrockId ? sourceBedrockId : options.bedrockVersionId;
+  const bedrockInput = direction === 'bedrock-to-java' ? bedrockSource : undefined;
+  const bedrockId = bedrockInput?.schemaId ?? options.bedrockVersionId;
   const targetJavaVersion = JAVA_VERSIONS.find(v => v.id === javaId) ?? JAVA_VERSIONS[0];
   const targetBedrockVersion = BEDROCK_VERSIONS.find(v => v.id === bedrockId) ??
     BEDROCK_VERSIONS.find(v => v.id === DEFAULT_BEDROCK_VERSION_ID) ?? BEDROCK_VERSIONS[0];
-  await loadMappings(targetJavaVersion.id, bedrockId ?? targetBedrockVersion.id, direction);
+  // A table can have an exact key (e.g. 1.16.200) outside the selectable versions.
+  await loadMappings(targetJavaVersion.id, bedrockInput?.id ?? bedrockId ?? targetBedrockVersion.id, direction);
   const sourcePackFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ?? targetJavaVersion.packFormat;
-  const sourceBedrockMinEngine: BedrockSemver =
-    sourceBedrockVersion?.minEngineVersion ?? detectedSourceBedrockMinEngine ?? targetBedrockVersion.minEngineVersion;
+  const sourceBedrockMinEngine: BedrockSemver = bedrockSource?.engine ?? targetBedrockVersion.minEngineVersion;
 
   const overlayEntries = fromJava ? packInput.overlays : [];
   const header = !fromJava ? packInput.be?.header : undefined;
@@ -509,7 +510,7 @@ export async function convertBuffer(
     : undefined;
   const targetSlots = direction === 'java-to-bedrock' || changingBedrockVersion ? bedrockSlots(targetBedrockVersion.id) : undefined;
   const bedrockAtlas = direction === 'bedrock-to-java' || changingBedrockVersion
-    ? planBedrockAtlas(activeFiles(), bedrockSlots(sourceBedrockId), targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined) : undefined;
+    ? planBedrockAtlas(activeFiles(), bedrockSource, targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined) : undefined;
   const javaReferences = changingJavaVersion
     ? planJavaPackReferences(activeFiles(), sourcePackFormat, targetJavaVersion, formatTargetJavaPath, sourceJavaVersion?.id)
     : undefined;
@@ -518,7 +519,7 @@ export async function convertBuffer(
     activeFiles(),
     direction.startsWith('java-')
       ? { id: sourceJavaVersion?.id, packFormat: sourcePackFormat }
-      : { id: sourceBedrockId, minEngineVersion: sourceBedrockVersion?.minEngineVersion ?? sourceBedrockMinEngine },
+      : { id: sourceBedrockId, minEngineVersion: sourceBedrockMinEngine },
     direction.endsWith('-java') ? targetJavaVersion : targetBedrockVersion,
   );
   const toBedrock = direction === 'java-to-bedrock';
@@ -528,7 +529,7 @@ export async function convertBuffer(
   const isFontAsset = crossEdition ? createFontAssetFilter(toBedrock, activeFiles) : undefined;
   const knownJavaSourceFormat = sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ??
     JAVA_VERSIONS.find(version => version.id === options.javaVersionId)?.packFormat;
-  const knownBedrockSourceVersion = sourceBedrockVersion?.minEngineVersion ?? detectedSourceBedrockMinEngine ??
+  const knownBedrockSourceVersion = bedrockSource?.engine ??
     BEDROCK_VERSIONS.find(version => version.id === options.bedrockVersionId)?.minEngineVersion;
   const vanillaPair = crossEdition && (toBedrock
     ? knownJavaSourceFormat === 104 && targetBedrockVersion.id === '1.26.70'
@@ -564,7 +565,7 @@ export async function convertBuffer(
         options.enableModelConversion && aliasLayout ? path => sourceFiles[packRoot + path] : undefined) : undefined;
   const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
     ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true, equipment)
-    : planSameEditionMobs('bedrock', sourceBedrockId, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
+    : planSameEditionMobs('bedrock', bedrockSource, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
   // These adult nets are shared across the sampled renderers. Keep unrelated gates narrow.
   const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
   const bundled = !toBedrock && mobPair?.babies
@@ -1298,7 +1299,7 @@ export async function convertBuffer(
     if (changingBedrockVersion) {
       const base = classifyBedrockPbrPath(atlasPath)?.baseBedrockTexturePath ?? atlasPath;
       if (bedrockAtlas?.dropped.has(atlasPath) || (!bedrockAtlas?.custom.has(base) &&
-          (unavailableSprite(base, targetBedrockVersion.id) && !unavailableSprite(base, sourceBedrockId) ||
+          (unavailableSprite(base, targetBedrockVersion.id) && !unavailableSprite(base, bedrockSource?.schemaId) ||
             displayTextureFormat(base) && targetBedrockVersion.minEngineVersion[1] < 26))) {
         recordTrackedSkip(path, bedrockAtlas?.warnings.get(atlasPath) ?? displayVersionWarning, 'UNSUPPORTED_TARGET', true);
         continue;
@@ -4406,7 +4407,7 @@ export async function convertBuffer(
   }
 
   const missingGuiSample = (id?: string) => id === '1.17.0' || id === '1.26.71';
-  if ((direction === 'bedrock-to-java' || changingBedrockVersion) && missingGuiSample(sourceBedrockId) ||
+  if ((direction === 'bedrock-to-java' || changingBedrockVersion) && (bedrockSource?.unlisted || missingGuiSample(sourceBedrockId)) ||
       (direction === 'java-to-bedrock' || changingBedrockVersion) && missingGuiSample(targetBedrockVersion.id)) {
     for (const detail of report.details) {
       if (detail.status !== 'converted' || detail.warning ||

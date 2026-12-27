@@ -83,6 +83,7 @@ const tl: Translation = {
 	warnOldFolders: "Java 1.13 o mas bago ang nasa pack.mcmeta pero lumang folder ang blocks/items. Susundin ang deklarasyon.",
 	warnNewFolders: "Java 1.12 o mas luma ang nasa pack.mcmeta pero mas bagong folder ang block/item. Susundin ang deklarasyon.",
 	warnSourceIgnored: "Hindi tugma ang piniling bersyon. Ginamit ang deklarasyon ng pack.",
+	warnUnlistedBedrock: "Wala sa listahan ang minimum na bersyong ito. Hindi pa nasusuri ang ilang format. Piliin ang aktuwal na bersyon ng pinagmulan kung alam mo ito.",
 	warnJavaMcpack: "May .mcpack ang pangalan pero para sa Java ang nilalaman.",
 	sourceChoices: "Maraming tugmang bersyon. Maaari mong piliin ang pinagmulang bersyon.",
 	sourceUnknown: "Hindi alam ang bersyon (opsyonal)",

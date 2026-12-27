@@ -1,5 +1,6 @@
 import { strFromU8, strToU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
+import type { BedrockSource } from '../pack-input';
 import { isSafePath, isUnsafeObjectKey } from '../security';
 import { BEDROCK_VERSIONS } from '../versions';
 import { displayTextureFormat, driedGhastTiles } from '../rules';
@@ -10,6 +11,7 @@ type Slot = {
   key: string;
   textures: string | string[];
   index?: number;
+  legacyFlipbook?: { key: string; index: number };
   block?: string;
   face?: 'up' | 'down' | 'side';
 };
@@ -17,7 +19,7 @@ export type BedrockSlots = ReadonlyMap<string, Slot>;
 
 // File stems are the stable roles here, not the atlas keys. The selected
 // samples use 5, 6 or 7 slots. No sampled layout for 1.17.0 or 1.26.71.
-export function bedrockSlots(id?: string): BedrockSlots | undefined {
+export function bedrockSlots(id?: string, engine?: [number, number, number]): BedrockSlots | undefined {
   const version = BEDROCK_VERSIONS.find(v => v.id === id);
   if (!version || id === '1.17.0' || id === '1.26.71') return;
   const [, minor, patch] = version.minEngineVersion;
@@ -45,6 +47,8 @@ export function bedrockSlots(id?: string): BedrockSlots | undefined {
   }
 
   const rocks = minor > 21 || (minor === 21 && patch >= 50);
+  // 1.21.40 switched stone and dirt before the 1.21.50 magma/creaking-heart changes.
+  const splitStone = rocks || (engine?.[1] === 21 && engine[2] >= 40);
   const flowers = minor > 20 || (minor === 20 && patch >= 80);
   put('turtle_shell_piece', [items + 'turtle_shell_piece']);
   if (flowers) put('armadillo_scute', [items + 'armadillo_scute']);
@@ -62,11 +66,14 @@ export function bedrockSlots(id?: string): BedrockSlots | undefined {
     else keys.split(' ').forEach((key, i) => {
       const block = face ? key.replace(/_(top|bottom)$/, '') : key.replace(/^flattened_/, '');
       put(key, [images[i]], block, face);
+      if (splitStone && !rocks && (old === 'stone' || old === 'dirt')) {
+        slots.get(images[i])!.legacyFlipbook = { key: old, index: i };
+      }
     });
   };
-  group(rocks, 'stone', 'stone stone_granite stone_granite_smooth stone_diorite stone_diorite_smooth stone_andesite stone_andesite_smooth',
+  group(splitStone, 'stone', 'stone stone_granite stone_granite_smooth stone_diorite stone_diorite_smooth stone_andesite stone_andesite_smooth',
     'flattened_stone granite polished_granite diorite polished_diorite andesite polished_andesite');
-  group(rocks, 'dirt', 'dirt coarse_dirt', 'flattened_dirt coarse_dirt');
+  group(splitStone, 'dirt', 'dirt coarse_dirt', 'flattened_dirt coarse_dirt');
   group(minor >= 26, 'planks', 'planks_oak planks_spruce planks_birch planks_jungle planks_acacia planks_big_oak',
     'oak_planks spruce_planks birch_planks jungle_planks acacia_planks dark_oak_planks');
   group(flowers, 'red_flower', 'flower_rose flower_blue_orchid flower_allium flower_houstonia flower_tulip_red flower_tulip_orange flower_tulip_white flower_tulip_pink flower_oxeye_daisy flower_cornflower flower_lily_of_the_valley',
@@ -96,9 +103,10 @@ function readPath(value: unknown): string | undefined {
 /** Find the effective input path before color, PBR and flipbook conversion.
  * Do not assign a shared or malformed alias to whichever slot was seen last. */
 export function planBedrockAtlas(
-  files: Iterable<[string, Uint8Array]>, source?: BedrockSlots, target?: BedrockSlots,
+  files: Iterable<[string, Uint8Array]>, input?: BedrockSource, target?: BedrockSlots,
   targetId?: string,
 ) {
+  const source = bedrockSlots(input?.schemaId, input?.engine);
   const docs = new Map<string, Record<string, any>>();
   const present = new Set<string>();
   const warnings = new Map<string, string>();
@@ -150,9 +158,13 @@ export function planBedrockAtlas(
       if (isUnsafeObjectKey(key)) continue;
       if (!table || !Object.hasOwn(table, key)) {
         // A flipbook may use a vanilla slot without shipping terrain_texture.
-        if (next && file === terrain && slot.key === key && (key !== next.key || slot.index !== next.index) &&
-            !table?.[next.key] && present.has(stem + '.png')) {
-          flipbooks.set(key + '/' + idx + '/' + stem + '.png', next);
+        if (next && file === terrain && slot.key === key && !table?.[next.key] && present.has(stem + '.png')) {
+          if (key !== next.key || slot.index !== next.index) flipbooks.set(key + '/' + idx + '/' + stem + '.png', next);
+          // Only accept an older animation binding for the exact default image and index.
+          const legacy = slot.legacyFlipbook;
+          if (legacy && next.key !== legacy.key && !table?.[legacy.key] && !block) {
+            flipbooks.set(legacy.key + '/' + legacy.index + '/' + stem + '.png', next);
+          }
         }
         if (target && !next && key === slot.key && key.startsWith('creaking_heart_')) removedIndices.add(key + '/' + idx);
         continue;
@@ -262,10 +274,16 @@ export function planBedrockAtlas(
       !removedIndices.has(frame?.atlas_tile + '/' + (frame?.atlas_index ?? 0)));
     let updated = retained.length !== book.length;
     if (updated) warnings.set(file, 'Animation references a removed atlas key');
+    const occupied = input?.unlisted
+      ? new Set(retained.map(frame => frame?.atlas_tile + '/' + (frame?.atlas_index ?? 0))) : undefined;
     for (const frame of retained) {
       if (typeof frame?.atlas_tile !== 'string') continue;
       const next = flipbooks.get(frame.atlas_tile + '/' + (frame.atlas_index ?? 0) + '/' + readPath(frame.flipbook_texture));
       if (next) {
+        if (occupied?.has(next.key + '/' + (next.index ?? 0))) {
+          warnings.set(file, 'Conflicting animation bindings for an unlisted source version. Kept both entries');
+          continue;
+        }
         frame.atlas_tile = next.key;
         frame.atlas_index = next.index;
         if ('atlas_tile_variant' in frame) frame.atlas_tile_variant = next.index;

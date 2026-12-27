@@ -5,8 +5,8 @@ import { Upload } from 'lucide-react';
 import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
-import { BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
-import { inspectPack, type PackInput } from '@/lib/pack/pack-input';
+import { DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
+import { inspectPack, resolveBedrockSource, type PackInput } from '@/lib/pack/pack-input';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { Bug } from 'lucide-react';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
@@ -273,20 +273,22 @@ export default function Converter({
   const javaDefault = pack?.javaDefault?.id ?? (direction === initialDirection ? initialSourceJavaVersion : undefined);
   const bedrockDefault = pack?.engine?.join('.') ?? (direction === initialDirection ? initialSourceBedrockVersion : undefined);
   const sourceJavaVersion = manualJava ?? javaDefault;
-  const sourceBedrockVersion = manualBedrock ?? bedrockDefault;
+  const bedrockSource = resolveBedrockSource(pack, manualBedrock ?? bedrockDefault);
+  const sourceBedrockVersion = bedrockSource.id;
   const sourceChoices = (fromJava ? pack?.javaChoices : pack?.bedrockChoices) ?? [];
   const sourceDefault = fromJava ? javaDefault : bedrockDefault;
   const automaticSource = !!pack && (fromJava ? !!pack.javaDefault && !manualJava : !!pack.engine && !manualBedrock);
   const unsupported = pack && !sourceChoices.length;
   const selectedJavaVersion = sourceJavaVersion
-    ? resolveTargetVersionAfterDetect(direction, 'java', sourceJavaVersion, javaTarget, manualJavaVersionRef.current)
+    ? resolveTargetVersionAfterDetect(direction, 'java', sourceJavaVersion, javaTarget, manualJavaVersionRef.current, initialJavaVersion)
     : javaTarget;
-  const knownBedrock = BEDROCK_VERSIONS.find(v => v.id === sourceBedrockVersion);
   const selectedBedrockVersion = sourceBedrockVersion
-    ? resolveTargetVersionAfterDetect(direction, 'bedrock', knownBedrock?.id ?? 'unknown', bedrockTarget, manualBedrockVersionRef.current)
+    ? resolveTargetVersionAfterDetect(direction, 'bedrock', bedrockSource.unlisted ? 'unknown' : sourceBedrockVersion,
+      bedrockTarget, manualBedrockVersionRef.current, initialBedrockVersion)
     : bedrockTarget;
   const warning = [
     sizeWarning, ...(pack?.warnings.map(code => t[code]) ?? []),
+    !fromJava && !unsupported && bedrockSource.unlisted && t.warnUnlistedBedrock,
     pack?.editions.length === 1 && fromJava && file?.name.toLowerCase().endsWith('.mcpack') && t.warnJavaMcpack,
   ].filter(Boolean).join(' ') || null;
 
@@ -309,7 +311,7 @@ export default function Converter({
     const workerFile = getWorkerFileForAnalytics(WORKER_FILE) ?? 'unknown';
     const sameEditionSourceVersions = {
       source_java_version: direction === 'java-to-java' ? sourceJavaVersion : undefined,
-      source_bedrock_version: direction === 'bedrock-to-bedrock' ? knownBedrock?.id : undefined,
+      source_bedrock_version: direction === 'bedrock-to-bedrock' && !bedrockSource.unlisted ? sourceBedrockVersion : undefined,
     };
 
     trackEvent('conversion_start', {

@@ -3,7 +3,7 @@ import { detectAudioFormat } from './processors/audio';
 import { getPngDimensions } from './processors/image';
 import { parseJsonc } from './metadata';
 import type { PackType } from './types';
-import { BEDROCK_VERSIONS, JAVA_VERSIONS, javaFormatRange } from './versions';
+import { BEDROCK_VERSIONS, JAVA_VERSIONS, getBedrockVersionByEngineVersion, javaFormatRange } from './versions';
 
 export const MAX_PACK_METADATA_BYTES = 2 * 1024 * 1024;
 
@@ -78,7 +78,7 @@ function engineVersion(value: unknown): [number, number, number] | undefined {
 }
 
 export type InputWarning = 'warnInvalidMetadata' | 'warnMissingMetadata' | 'warnMixedPack' |
-  'warnJavaStructure' | 'warnBedrockStructure' | 'warnOldFolders' | 'warnNewFolders' | 'warnSourceIgnored';
+  'warnJavaStructure' | 'warnBedrockStructure' | 'warnOldFolders' | 'warnNewFolders' | 'warnSourceIgnored' | 'warnUnlistedBedrock';
 
 export interface PackIndex {
   root: string;
@@ -187,6 +187,18 @@ export function inspectPack({ root, fileKeys, packMcmetaText, manifestText }: Pa
   };
 }
 export type PackInput = ReturnType<typeof inspectPack>;
+
+// The minimum can fall between releases. Keep its actual value for numeric
+// boundaries, mapping keys and exact-version gates. Only indexed plans use
+// the preceding schema, and still validate the source assets before moving them.
+export function resolveBedrockSource(pack: PackInput | null, requested?: string) {
+  const selected = (pack?.bedrockChoices ?? BEDROCK_VERSIONS).find(v => v.id === requested);
+  const engine = selected?.minEngineVersion ?? pack?.engine;
+  const id = engine?.join('.');
+  const schemaId = selected?.id ?? (engine && getBedrockVersionByEngineVersion(engine)) ?? undefined;
+  return { id, engine, schemaId, unlisted: !!id && id !== schemaId };
+}
+export type BedrockSource = ReturnType<typeof resolveBedrockSource>;
 
 // A copy of a README, an icon, a loose sidecar or generated metadata does
 // not make a usable pack. Check the first real output before finalization.
