@@ -2,7 +2,7 @@ import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
 import { bedrockBlockParticle, displayTextureFormat, unboundBlockParticle, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
 import { unavailableSprite, unverifiedFallback } from './processors/texture-versions';
-import { planJavaPackReferences, planJavaSpriteAliases } from './processors/java-pack-references';
+import { expandCommandBlock, planJavaPackReferences, planJavaSpriteAliases } from './processors/java-pack-references';
 import { resolveJavaOverlays } from './processors/java-overlays';
 import { planSceneSheets, SCENE_MATERIAL_WARNING } from './processors/scene-sheets';
 import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
@@ -564,6 +564,13 @@ export async function convertBuffer(
     ? planJavaPackReferences(activeFiles(), sourcePackFormat, targetJavaVersion, formatTargetJavaPath, sourceJavaVersion?.id)
     : undefined;
   const javaSprites = direction === 'java-to-bedrock' && targetSlots ? planJavaSpriteAliases(activeFiles(), sourcePackFormat) : undefined;
+  const toBedrock = direction === 'java-to-bedrock';
+  const cube = 'assets/minecraft/textures/blocks/command_block.png';
+  const command = sourceJavaVersion?.id === '1.8.0' && (toBedrock || changingJavaVersion)
+    ? expandCommandBlock(sourceFiles, packRoot, toBedrock, changingJavaVersion || !!targetSlots, !!options.enablePbrConversion,
+        !!(javaReferences?.referenced.has(cube) || javaSprites?.aliases.has(cube)))
+    : undefined;
+  if (command) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
   const soundChanges = planSoundReferences(
     activeFiles(),
     direction.startsWith('java-')
@@ -571,7 +578,6 @@ export async function convertBuffer(
       : { id: sourceBedrockId, minEngineVersion: sourceBedrockMinEngine },
     direction.endsWith('-java') ? targetJavaVersion : targetBedrockVersion,
   );
-  const toBedrock = direction === 'java-to-bedrock';
   const skipModelAsset = !options.enableModelConversion && crossEdition
     ? createModelAssetFilter(direction, activeFiles())
     : undefined;
@@ -1213,13 +1219,14 @@ export async function convertBuffer(
     filePaths.sort((a, b) => Number(fallback.test(a)) - Number(fallback.test(b)));
   }
 
-  let processedCount = 0;
+  // Generated faces share physical inputs. Held files were already processed above.
+  let processedCount = command ? report.totalFiles - filePaths.length + command.extra.size : 0;
   let lastProgressTime = performance.now();
 
   for (const path of filePaths) {
-    processedCount++;
+    if (!command?.extra.has(path)) processedCount++;
     const now = performance.now();
-    if (now - lastProgressTime > 50 || processedCount === filePaths.length) {
+    if (now - lastProgressTime > 50 || path === filePaths[filePaths.length - 1]) {
       onProgress?.(processedCount, report.totalFiles);
       lastProgressTime = now;
     }
@@ -4681,11 +4688,25 @@ export async function convertBuffer(
       }
     }
   }
-  if (overlaySources?.size) {
+  if (overlaySources?.size || command?.originals.size) {
     for (let i = layerSkips; i < report.details.length; i++) {
       const detail = report.details[i];
-      detail.filename = overlaySources.get(detail.filename) ?? detail.filename;
+      const cube = command?.originals.get(detail.filename);
+      if (cube && detail.status === 'converted' && cube.endsWith('/command_block.png')) {
+        detail.warning = true;
+        detail.reason ??= 'Java 1.8 shared one command block image. The new facing can rotate it and has no distinct arrow or conditional pattern';
+      }
+      const source = cube ?? detail.filename;
+      detail.filename = overlaySources?.get(source) ?? source;
     }
+  }
+
+  // A generated face can reuse the name of an orphan input. Report the
+  // physical file only after the generated paths have been resolved.
+  for (const [path, bytes, reason] of command?.held ?? []) {
+    const input = overlaySources?.get(path) ?? path;
+    const detail = recordClassifiedSkip(input, reason, 'UNSUPPORTED_TARGET', true);
+    heldOriginals.push([input.slice(packRoot.length), bytes, detail]);
   }
 
   // Never let an incompatible original override the renderer or count as

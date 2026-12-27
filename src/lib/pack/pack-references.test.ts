@@ -1791,3 +1791,169 @@ it.each([false, true])('holds a static command block face whose target has no sp
   expect(Object.keys(out).filter(path => path.startsWith(tex) && path.includes('command_block'))).toEqual([]);
   expect(report.details.filter(d => d.filename === stem + '.png')).toMatchObject([{ status: 'skipped', warning: true }]);
 });
+
+const singleCommand = tex + 'blocks/command_block';
+
+it.each(['1.9.0', '1.12.2', '1.13.0', '26.4.0', 'BE:1.12.0', 'BE:1.26.70'])('expands the Java 1.8 command block into the normal block slots of %s', async target => {
+  const be = target.startsWith('BE:');
+  const normalized = be ? blocks : tex + (target === '1.9.0' || target === '1.12.2' ? 'blocks/' : 'block/');
+  const files = {
+    [singleCommand + '.png']: commandSheet,
+    [singleCommand + '.png.mcmeta']: json({ animation: { frametime: 6, frames: [1, 0, 2] } }),
+    [singleCommand + '_n.png']: image(16, 48, 119),
+  };
+  for (const reverse of [false, true]) {
+    const { out, report } = await run('1.8.0', target, files, { enablePbrConversion: true, enableModelConversion: false }, reverse);
+    expect(report.totalFiles).toBe(4);
+    for (const role of ['front', 'back', 'side', 'conditional']) {
+      const name = 'command_block_' + role;
+      const stem = normalized + name;
+      expect(out[stem + '.png']).toEqual(commandSheet);
+      expect(decodePngToRgbaSync(out[stem + (be ? '_normal.png' : '_n.png')])?.rgba[0]).toBe(119);
+      if (be) {
+        const key = name + (role === 'conditional' ? '_side' : '');
+        expect(read(out[terrain]).texture_data[key].textures).toBe(stem);
+        expect(read(out[commandBook])).toContainEqual(expect.objectContaining({
+          atlas_tile: key, flipbook_texture: stem, ticks_per_frame: 6, frames: [1, 0, 2],
+        }));
+      } else {
+        expect(read(out[stem + '.png.mcmeta']).animation).toMatchObject({ frametime: 6, frames: [1, 0, 2] });
+      }
+    }
+    expect(report.details.filter(d => d.filename === singleCommand + '.png' && d.status === 'converted')).toHaveLength(4);
+    expect(Object.keys(out).filter(p => /(?:repeating_|chain_)command_block|\/command_block\./.test(p))).toEqual([]);
+  }
+});
+
+it.each([false, true])('keeps a supplied command side and its own material when splitting a legacy cube (reverse=%s)', async reverse => {
+  const { out } = await run('1.8.0', 'BE:1.26.70', {
+    [singleCommand + '.png']: commandSheet, [singleCommand + '_n.png']: image(16, 48, 103),
+    [singleCommand + '.png.mcmeta']: frame, [singleCommand + '_side.png']: first,
+    [singleCommand + '_side_n.png']: second,
+  }, { enablePbrConversion: true }, reverse);
+  expect(out[blocks + 'command_block_side.png']).toEqual(first);
+  expect(decodePngToRgbaSync(out[blocks + 'command_block_side_normal.png'])?.rgba[0]).toBe(144);
+  expect(out[blocks + 'command_block_front.png']).toEqual(commandSheet);
+  expect(read(out[commandBook])).toHaveLength(3);
+  expect(read(out[commandBook]).every((e: { atlas_tile: string }) => e.atlas_tile !== 'command_block_side')).toBe(true);
+});
+
+it.each(['1.12.2', '26.4.0', 'BE:1.26.70'])('does not multiply a missing or unusable legacy cube, a detached animation or a different-density map (%s)', async target => {
+  const stem = target.startsWith('BE:') ? blocks : tex + (target === '1.12.2' ? 'blocks/' : 'block/');
+  const clean = { [tex + 'blocks/stone.png']: second };
+  const tape = singleCommand + '.png.mcmeta';
+  const cases: Files[] = [
+    { [tape]: frame },
+    { [singleCommand + '_n.png']: first },
+    { [singleCommand + '.png']: strToU8('not an image') },
+    { [singleCommand + '.png']: image(16, 23, 33), [tape]: frame },
+    { [singleCommand + '.png']: commandSheet },
+    { [singleCommand + '.png']: commandSheet, [tape]: json({ animation: { height: 8 } }) },
+    { [singleCommand + '.png']: commandSheet, [tape]: strToU8('{') },
+  ];
+  for (const files of cases) {
+    const { out, report } = await run('1.8.0', target, { ...clean, ...files }, { enablePbrConversion: true });
+    expect(Object.keys(out).filter(p => p.startsWith(stem + 'command_block'))).toEqual([]);
+    for (const [name, bytes] of Object.entries(files)) {
+      expect(out['packbridge-originals/' + name]).toEqual(bytes);
+      expect(report.details.filter(d => d.filename === name)).toMatchObject([{ status: 'skipped', warning: true }]);
+    }
+  }
+  const { out } = await run('1.8.0', target, { ...clean,
+    [singleCommand + '.png']: first, [singleCommand + '_n.png']: commandSheet,
+    [singleCommand + '_back.png.mcmeta']: frame,
+  }, { enablePbrConversion: true });
+  expect(out[stem + 'command_block_back.png']).toEqual(first);
+  expect(out[stem + 'command_block_back.png.mcmeta']).toBeUndefined();
+  expect(out[commandBook]).toBeUndefined();
+  expect(out['packbridge-originals/' + singleCommand + '_back.png.mcmeta']).toEqual(frame);
+  expect(out['packbridge-originals/' + singleCommand + '_n.png']).toEqual(commandSheet);
+});
+
+it('keeps the legacy cube for an independent Java model reference while projecting the standard faces', async () => {
+  const { out } = await run('1.8.0', '26.4.0', {
+    [item + 'diamond.json']: json({ parent: 'block/cube_all', textures: { all: 'blocks/command_block' } }),
+    [singleCommand + '.png']: first,
+  });
+  const used = read(out[item + 'diamond.json']).textures.all;
+  expect(out[tex + used + '.png']).toEqual(first);
+  expect(out[tex + 'block/command_block_back.png']).toEqual(first);
+});
+
+it('keeps the original and warns on an unaudited Bedrock command block target or a custom shape', async () => {
+  for (const target of ['BE:1.17.0', 'BE:1.26.71', 'BE:1.26.70']) {
+    const { out, report } = await run('1.8.0', target, {
+      [tex + 'blocks/stone.png']: second, [singleCommand + '.png']: first,
+      ...(target.endsWith('.70') && { [block + 'command_block.json']: json({ elements: [] }) }),
+    });
+    expect(out['packbridge-originals/' + singleCommand + '.png']).toEqual(first);
+    expect(Object.keys(out).filter(k => k.startsWith(blocks + 'command_block'))).toEqual([]);
+    expect(report.details.some(d => d.filename === singleCommand + '.png' && d.warning && d.status === 'skipped')).toBe(true);
+  }
+});
+
+it.each(['1.9.0', '26.4.0', 'BE:1.26.70'])('does not attach an orphan sidecar from the other folder to a command block face for %s', async target => {
+  for (const reverse of [false, true]) {
+    const front = tex + 'block/command_block_front';
+    const { out, report } = await run('1.8.0', target, {
+      [singleCommand + '.png']: first, [singleCommand + '_n.png']: second,
+      [front + '_n.png']: first, [front + '.png.mcmeta']: frame,
+    }, { enablePbrConversion: true }, reverse);
+    const be = target.startsWith('BE');
+    const stem = be ? blocks + 'command_block_front' : target === '1.9.0' ? singleCommand + '_front' : front;
+    expect(decodePngToRgbaSync(out[stem + (be ? '_normal.png' : '_n.png')])?.rgba[0]).toBe(144);
+    expect(out[stem + '.png.mcmeta']).toBeUndefined();
+    for (const suffix of ['_n.png', '.png.mcmeta']) {
+      expect(out['packbridge-originals/' + front + suffix]).toBeDefined();
+      expect(report.details.filter(d => d.filename === front + suffix && d.warning && d.status === 'skipped')).toHaveLength(1);
+    }
+    const explicit = await run('1.8.0', target, {
+      [singleCommand + '.png']: first, [singleCommand + '_front_n.png']: first, [front + '.png']: second,
+    }, { enablePbrConversion: true }, reverse);
+    expect(explicit.out[stem + '.png']).toEqual(second);
+    expect(explicit.out[stem + (be ? '_normal.png' : '_n.png')]).toBeUndefined();
+    expect(explicit.out['packbridge-originals/' + singleCommand + '_front_n.png']).toEqual(first);
+  }
+});
+
+it('does not promote a frame outside the Java 1.8 command block strip', async () => {
+  for (const index of [2, 3, -1]) {
+    const { out } = await run('1.8.0', '26.4.0', {
+      [tex + 'blocks/stone.png']: first, [singleCommand + '.png']: commandSheet,
+      [singleCommand + '.png.mcmeta']: json({ animation: { frames: [{ index, time: 2 }, 0] } }),
+    });
+    const path = index === 2 ? tex + 'block/command_block_front.png' : 'packbridge-originals/' + singleCommand + '.png';
+    expect(out[path]).toEqual(commandSheet);
+    if (index !== 2) expect(out[tex + 'block/command_block_front.png']).toBeUndefined();
+  }
+});
+
+it('reports physical input progress for the split command block, including held material', async () => {
+  for (const normal of [second, commandSheet]) {
+    const progress: number[][] = [];
+    const input = zipSync({
+      'pack.mcmeta': json({ pack: { pack_format: 1, description: 'Progress' } }),
+      [singleCommand + '.png']: first, [singleCommand + '_n.png']: normal,
+    }).slice().buffer;
+    const { report } = await convertBuffer(input, 'command.zip', {
+      direction: 'java-to-java', sourceJavaVersionId: '1.8.0', javaVersionId: '26.4.0',
+      enableGuiConversion: false, enableAudioReencode: false,
+    }, (i, n) => progress.push([i, n]));
+    expect(report.totalFiles).toBe(3);
+    expect(progress.at(-1)).toEqual([3, 3]);
+    expect(progress.every(([i, n]) => i <= n)).toBe(true);
+  }
+});
+
+it.each(['1.9.0', '26.4.0', 'BE:1.26.70'])('reports a held physical map separately from the generated face of the same name (%s)', async target => {
+  for (const reverse of [false, true]) {
+    const held = singleCommand + '_front_n.png';
+    const original = singleCommand + '_n.png';
+    const { out, report } = await run('1.8.0', target, {
+      [singleCommand + '.png']: first, [original]: second, [held]: first,
+    }, { enablePbrConversion: true }, reverse);
+    expect(out['packbridge-originals/' + held]).toEqual(first);
+    expect(report.details.filter(d => d.filename === held && d.status === 'skipped' && d.warning)).toHaveLength(1);
+    expect(report.details.some(d => d.filename === original && d.status === 'skipped')).toBe(false);
+  }
+});
