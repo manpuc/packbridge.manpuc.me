@@ -1284,3 +1284,57 @@ it('keeps an already flat mooshroom on its active path and only archives unsafe 
     });
   }
 });
+
+it('does not offer a 1.12.2 conversion for 26.4 skins without a target binding', async () => {
+  const stem = active + 'allay/allay';
+  const absent = {
+    [stem + '.png']: png, [stem + '_n.png']: alt, [stem + '_s.png']: png,
+    [stem + '.png.mcmeta']: json({ texture: { blur: false } }), [active + 'fox/fox.png']: png,
+  };
+  for (const enabled of [true, false, null]) for (const reversed of [true, false]) {
+    const only = await run('je', '26.4.0', '1.12.2', absent, enabled, true, reversed);
+    expect(only.report).toMatchObject({ convertedCount: 0, errorCount: 0, zeroConversionReason: 'UNSUPPORTED_TARGET' });
+    expect(Object.keys(only.out)).toHaveLength(0);
+    const baseline = await run('je', '26.4.0', '1.12.2', activeStone, enabled, false, reversed);
+    const mix = await run('je', '26.4.0', '1.12.2', { ...activeStone, ...absent }, enabled, true, reversed);
+    expect(mix.report.convertedCount).toBe(baseline.report.convertedCount);
+    expect(mix.report.skippedCount).toBe(baseline.report.skippedCount + Object.keys(absent).length);
+    for (const [path, bytes] of Object.entries(absent)) {
+      const details = mix.report.details.filter(d => d.filename === path);
+      expect(details).toHaveLength(1);
+      expect(details[0]).toMatchObject({
+        status: 'skipped', outputPath: original(path), warning: true, reason: expect.stringMatching(/1\.12\.2.*slot/),
+      });
+      expect(details[0].reason).not.toMatch(/underlying pack/);
+      expect(mix.out[path]).toBeUndefined();
+      expect(mix.out[original(path)]).toEqual(bytes);
+    }
+    expect(mix.out[je + 'blocks/stone.png']).toEqual(png);
+  }
+});
+
+it('keeps real 1.12.2 aliases, custom model consumers and unknown names separate from absent roles', async () => {
+  const normal = active + 'allay/allay', pbr = normal + '_n.png';
+  const item = active + 'fox/fox.png';
+  const files = {
+    [normal + '.png']: png, [pbr]: alt, [item]: png,
+    [active + 'allay/independent.png']: png,
+    [active + 'zombie/drowned.png']: alt,
+    'assets/minecraft/optifine/cem/drowned2.jem': json({ models: [] }),
+    'assets/other/textures/entity/allay/allay.png': alt,
+    'assets/minecraft/optifine/cem/creeper.jem': json({ texture: 'minecraft:entity/allay/allay.png' }),
+    'assets/minecraft/models/item/apple.json': json({ parent: 'item/generated', textures: { layer0: 'minecraft:entity/fox/fox' } }),
+  };
+  const cat = active + 'cat/';
+  for (const order of [false, true]) {
+    const { out } = await run('je', '26.4.0', '1.12.2', {
+      ...files, [cat + 'cat_black.png']: alt, [cat + 'cat_siamese.png']: png, [cat + 'cat_red.png']: alt,
+    }, true, true, order);
+    for (const [k, v] of Object.entries(files)) if (k.endsWith('.png')) expect(out[k], k).toEqual(v);
+    for (const coat of ['black', 'siamese', 'red']) expect(out[cat + coat + '.png']).toEqual(coat === 'siamese' ? png : alt);
+  }
+  for (const [s, t] of [['26.4.0', '26.4.0'], ['26.4.0', '1.19.0'], ['26.3.0', '1.12.2']]) {
+    const { out } = await run('je', s, t, { [normal + '.png']: png }, true);
+    expect(out[normal + '.png']).toEqual(png);
+  }
+});
