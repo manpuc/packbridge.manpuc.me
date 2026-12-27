@@ -1,5 +1,6 @@
 import { strFromU8, strToU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
+import { decodePngToRgbaSync, getPngDimensions } from './image';
 import { downgradeLegacyPath, normalizeLegacyPath } from '../legacy';
 import { getActiveMappings, getFallbackMappings } from '../rules';
 import type { JavaVersion } from '../versions';
@@ -528,4 +529,89 @@ export function planJavaSpriteAliases(files: Iterable<[string, Uint8Array]>, for
     hidden.add(dest);
   }
   return { aliases, hidden, warnings };
+}
+
+/** Java 1.8 uses one cube_all image, including the item. From 1.9 the
+ * regular command block has four sprite roles. Split before PBR/animation
+ * processing, retaining the physical names for the report and progress. */
+export function expandCommandBlock(
+  files: Record<string, Uint8Array>, root: string, bedrock: boolean, verified: boolean,
+  pbr: boolean, keepSource: boolean,
+) {
+  const mc = root + 'assets/minecraft/';
+  const base = mc + 'textures/blocks/command_block';
+  const suffixes = ['.png', '.png.mcmeta', '_n.png', '_s.png', '_n.png.mcmeta', '_s.png.mcmeta'];
+  if (!suffixes.some(s => files[base + s])) return;
+
+  const custom = ['blockstates/command_block', 'models/block/command_block', 'models/item/command_block',
+    'models/block/cube_all', 'models/block/cube'].some(s => files[mc + s + '.json']);
+  if (custom && !bedrock) return;
+  const variants = ['front', 'back', 'side', 'conditional'].map(name => [
+    base + '_' + name, mc + 'textures/block/command_block_' + name,
+  ]);
+  const roles = variants.filter(pair => !pair.some(stem => files[stem + '.png'])).map(([stem]) => stem);
+  const image = files[base + '.png'];
+  const color = image && decodePngToRgbaSync(image);
+  let blocked = custom ? 'Custom Java command block model. Cannot infer individual Bedrock faces'
+    : !verified ? 'No verified command block face layout for this target version'
+    : !color ? 'Missing or unreadable Java 1.8 command block image'
+    : !roles.length ? 'Every command block face has an explicit replacement' : undefined;
+  if (color && !blocked && color.height !== color.width) {
+    let animation: unknown;
+    const meta = files[base + '.png.mcmeta'];
+    try {
+      const data = meta && parseJsonc(strFromU8(meta));
+      if (object(data)) animation = data.animation;
+    } catch { /* Keep the original strip below. */ }
+    const count = color.height / color.width;
+    const validTime = (n: number = 1) => Number.isInteger(n) && n > 0;
+    const validFrame = (f: unknown) => {
+      const index = object(f) ? f.index : f;
+      return Number.isInteger(index) && index >= 0 && index < count && (!object(f) || validTime(f.time));
+    };
+    if (!Number.isInteger(count) || !object(animation) ||
+        (animation.width ?? color.width) !== color.width || (animation.height ?? color.width) !== color.width ||
+        !validTime(animation.frametime) || (animation.frames !== undefined &&
+          (!Array.isArray(animation.frames) || !animation.frames.every(validFrame)))) {
+      blocked = 'Command block strip requires a matching square-frame animation with valid frame indices';
+    }
+  }
+
+  const held: [string, Uint8Array, string][] = [];
+  if (!blocked) {
+    // The legacy and flattened folders converge at the target. Never
+    // let an unrelated sidecar attach just because their stems coincide.
+    for (const stem of variants.flat()) {
+      if (files[stem + '.png']) continue;
+      for (const suffix of suffixes.slice(1)) {
+        const path = stem + suffix;
+        if (!files[path] || (bedrock && !pbr && suffix.startsWith('_'))) continue;
+        held.push([path, files[path], 'No matching command block face color in this folder. Kept the selected image and its material together']);
+        delete files[path];
+      }
+    }
+  }
+
+  const originals = new Map<string, string>();
+  const extra = new Set<string>();
+  for (const suffix of suffixes) {
+    const path = base + suffix;
+    const material = suffix.startsWith('_');
+    if (bedrock && !pbr && material) continue;
+    const map = material && files[base + suffix.replace(/\.mcmeta$/, '')];
+    const dims = map && getPngDimensions(map);
+    const reason = blocked || (material && (!dims || color?.width !== dims.width || color.height !== dims.height)
+      ? 'Command block material and color must have identical frame dimensions' : undefined);
+    if (reason) {
+      if (files[path] && !keepSource) held.push([path, files[path], reason]);
+    } else for (const [i, stem] of roles.entries()) {
+      const dest = stem + suffix;
+      if (!files[path]) continue;
+      files[dest] = files[path];
+      originals.set(dest, path);
+      if (i > 0 || keepSource) extra.add(dest);
+    }
+    if (!keepSource) delete files[path];
+  }
+  return { originals, extra, held };
 }
