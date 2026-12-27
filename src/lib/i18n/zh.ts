@@ -88,8 +88,6 @@ const zh: Translation = {
 	sourceChoices: "多个版本符合要求，可以选择源版本。",
 	sourceUnknown: "版本未知（可选）",
 	engineMinimum: "最低兼容版本",
-	noticeAutoSwitchedToBedrockToJava: "检测到基岩版资源包，已自动将转换方向切换为 Bedrock → Java。",
-	noticeAutoSwitchedToJavaToBedrock: "检测到 Java 版资源包，已自动将转换方向切换为 Java → Bedrock。",
 
 	footer: "PackBridge | Minecraft Resource Pack & Texture Pack Converter",
 	terms: "服务条款",

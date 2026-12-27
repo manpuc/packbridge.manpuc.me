@@ -93,8 +93,6 @@ export interface Translation {
 	sourceChoices: string;
 	sourceUnknown: string;
 	engineMinimum: string;
-	noticeAutoSwitchedToBedrockToJava?: string;
-	noticeAutoSwitchedToJavaToBedrock?: string;
 
 	footer: string;
 	terms: string;

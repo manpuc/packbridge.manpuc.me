@@ -264,10 +264,7 @@ export default function Converter({
 
   // Use the same declarations and compatibility list as the Worker. Changing
   // the target must not reset a user's choice among matching source releases.
-  const switched = pack && detectEditionAutoSwitch(requestedDirection, pack.editions);
-  const direction = switched ?? requestedDirection;
-  const notice = switched === 'bedrock-to-java' ? t.noticeAutoSwitchedToBedrockToJava :
-    switched === 'java-to-bedrock' ? t.noticeAutoSwitchedToJavaToBedrock : null;
+  const direction = (pack && detectEditionAutoSwitch(requestedDirection, pack.editions)) ?? requestedDirection;
   const fromJava = direction.startsWith('java');
   const javaDefault = pack?.javaDefault?.id ?? (direction === initialDirection ? initialSourceJavaVersion : undefined);
   const bedrockDefault = pack?.engine?.join('.') ?? (direction === initialDirection ? initialSourceBedrockVersion : undefined);
@@ -613,7 +610,6 @@ export default function Converter({
             canConvert={!!pack && !unsupported}
             error={unsupported ? t.errorUnsupportedVersion : error}
             warning={warning}
-            notice={notice}
             isProcessing={isProcessing}
             progress={progress}
             dropOrigin={dropOrigin}

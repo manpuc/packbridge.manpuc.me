@@ -2090,10 +2090,6 @@ footer {
   color: var(--color-warning);
 }
 
-.converter-message.is-notice {
-  color: var(--color-accent-blue);
-}
-
 .converter-target-section {
   display: flex;
   flex-direction: column;
