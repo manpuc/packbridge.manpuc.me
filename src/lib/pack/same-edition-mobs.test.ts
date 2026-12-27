@@ -1338,3 +1338,103 @@ it('keeps real 1.12.2 aliases, custom model consumers and unknown names separate
     expect(out[normal + '.png']).toEqual(png);
   }
 });
+
+const bePig = be + 'pig/pig';
+
+it.each([1, 2, 3, 4, 8, 16])('maps Bedrock adult pig artwork to the active 64×32 or 64×64 sheet at %dx', async scale => {
+  const w = scale * 64;
+  const pixels = new Uint8Array(w * w * 2);
+  for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 31 + (i >> 8)) & 255;
+  for (const upgrade of [true, false]) {
+    const from = upgrade ? bePig : bePig + '_v3', to = upgrade ? bePig + '_v3' : bePig;
+    const rgba = new Uint8Array(upgrade ? pixels.length : 2 * pixels.length);
+    rgba.set(pixels);
+    const height = upgrade ? w / 2 : w;
+    const name = from.slice(from.lastIndexOf('/') + 1);
+    const input = {
+      [from + '.png']: encodeRgbaToPngSync(w, height, rgba),
+      [from + '_normal.tga']: encodeRgbaToTgaSync(w, height, rgba),
+      [from + '.texture_set.json']: json({ 'minecraft:texture_set': { color: name, normal: './' + name + '_normal.tga' } }),
+      'textures/textures_list.json': json([from, from + '_normal.tga']),
+    };
+    const { out } = await run('be', upgrade ? '1.21.50' : '1.26.70', upgrade ? '1.26.50' : '1.20.80',
+      input, true, true, !upgrade);
+    expect(out[to + '.png']).toBeDefined();
+    for (const image of [decodePngToRgbaSync(out[to + '.png'])!, decodeTgaToRgba(out[to + '_normal.tga'])!]) {
+      expect([image.width, image.height]).toEqual([w, upgrade ? w : w / 2]);
+      expect(image.rgba.every((v, i) => v === (pixels[i] ?? 0))).toBe(true);
+    }
+    const active = upgrade ? 'pig_v3' : 'pig';
+    expect(parseJsonc(strFromU8(out[to + '.texture_set.json']))).toEqual({
+      'minecraft:texture_set': { color: active, normal: './' + active + '_normal.tga' },
+    });
+    expect(parseJsonc(strFromU8(out['textures/textures_list.json']))).toEqual([to, to + '_normal.tga']);
+    expect(out[from + '.png']).toBeUndefined();
+  }
+});
+
+it('keeps ambiguous, nonstandard or disabled Bedrock pig families untouched in either ZIP order', async () => {
+  const a = bePig + '.png', b = bePig + '_v3.png';
+  const skin = encodeRgbaToPngSync(64, 32, new Uint8Array(8192).fill(112));
+  const large = encodeRgbaToPngSync(64, 64, new Uint8Array(16384).fill(153));
+  const source = '1.21.50', target = '1.26.70';
+  for (const reverse of [true, false]) {
+    for (const [model, extra] of [
+      [false, {}], [null, {}], [true, { [b]: large }], [true, { [bePig + '.tga']: tga }],
+      [true, { [bePig + '_normal.png']: png }],
+      [true, { [bePig + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'other' } }) }],
+      [true, { 'entity/custom.json': json({ 'minecraft:client_entity': { description: { identifier: 'minecraft:pig' } } }) }],
+      [true, { 'models/entity/animal.geo.json': json({ description: { identifier: 'geometry.pig.v3' } }) }],
+      [true, { ['subpacks/alt/' + a]: skin }],
+    ] as [boolean | null, Record<string, Uint8Array>][]) {
+      const { out, report } = await run('be', source, target, { [a]: skin, ...extra }, model, true, reverse);
+      expect(out[a]).toEqual(skin);
+      expect(out[b]).toEqual(extra[b]);
+      expect(report.details.find(d => d.filename === a)?.warning).toBe(true);
+    }
+    const { out, report } = await run('be', target, source, { [b]: large }, true, false, reverse);
+    expect(out[b]).toEqual(large);
+    expect(out[a]).toBeUndefined();
+    expect(report.details.find(d => d.filename === b)?.warning).toBe(true);
+  }
+});
+
+it('keeps regional, baby and saddle roles separate from the Bedrock pig body', async () => {
+  const pixels = new Uint8Array(16384);
+  pixels[2] = 123;
+  const source = encodeRgbaToPngSync(64, 64, pixels);
+  const other = { [bePig + '_warm.png']: png, [bePig + '_cold.png']: alt,
+    [bePig + '_temperate_baby.png']: png, [be + 'saddle_v2.png']: alt };
+  const { out } = await run('be', '1.26.50', '1.12.0', { [bePig + '_v3.png']: source, ...other }, true);
+  expect(out[bePig + '.png']).toEqual(encodeRgbaToPngSync(64, 32, pixels.slice(0, 8192)));
+  for (const [key, value] of Object.entries(other)) expect(out[key]).toEqual(value);
+  expect(out[bePig + '_saddle.png']).toBeUndefined();
+});
+
+it('keeps lower channel data and hidden RGB recoverable when shrinking the Bedrock pig canvas', async () => {
+  const body = bePig + '_v3', pixels = new Uint8Array(64 * 64 * 4);
+  pixels[3] = 239;
+  pixels[8192] = 123;
+  const skin = encodeRgbaToPngSync(64, 64, pixels);
+  pixels[8195] = 41;
+  const mers = encodeRgbaToTgaSync(64, 64, pixels);
+  const input = {
+    [body + '.png']: skin, [body + '_mers.tga']: mers,
+    [body + '.texture_set.json']: json({ 'minecraft:texture_set': {
+      color: 'pig_v3', metalness_emissive_roughness_subsurface: 'pig_v3_mers',
+    } }),
+  };
+  const old = await run('be', '1.26.60', '1.21.0', input, true, true);
+  for (const [key, bytes] of Object.entries(input)) {
+    expect(old.out[key]).toEqual(bytes);
+    expect(old.report.details.find(d => d.filename === key)?.reason).toMatch(/does not support this texture set/);
+  }
+  const { out, report } = await run('be', '1.26.60', '1.21.50', input, true, true);
+  for (const suffix of ['.png', '_mers.tga']) {
+    const key = body + suffix;
+    expect(out['packbridge-originals/' + key]).toEqual(input[key]);
+    expect(report.details.find(d => d.filename === key)?.warning).toBe(true);
+    const read = suffix === '.png' ? decodePngToRgbaSync : decodeTgaToRgba;
+    expect(read(out[bePig + suffix])!.rgba).toEqual(pixels.slice(0, 8192));
+  }
+});
