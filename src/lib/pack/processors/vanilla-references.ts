@@ -134,8 +134,9 @@ export function createVanillaReferences(
   entries: Iterable<[string, Uint8Array]>,
   bindings: { identifiers: Set<string>; textures: Set<string> },
   includeCurrent: boolean,
-  versions: MobVersions | undefined,
+  sheets: MobVersions | undefined,
 ) {
+  const versions = sheets?.horseOnly ? undefined : sheets;
   const overridden = new Set<string>();
   const present = new Set<string>();
   const tga = new Set<string>();
@@ -283,7 +284,8 @@ export function createVanillaReferences(
       references.set(alias, { ...ref, blocked: 'Inactive model sheet. Expected ' + source });
     }
   }
-  if (versions) visitMobSheets(versions, toBedrock, (model, je, be, width, height, material, old, blocked) => {
+  if (sheets) visitMobSheets(sheets, toBedrock, (model, je, be, width, height, material, old, blocked) => {
+    if (sheets.horseOnly && (model !== 'horse' || material !== 'tack')) return;
     const j = je && java + 'entity/' + je + '.png';
     const b = be && 'textures/entity/' + be + '.png';
     const source = toBedrock ? j : b;
@@ -299,21 +301,21 @@ export function createVanillaReferences(
     const legacyCollar = material === 'collar' && legacyWolf;
     const companion = tack ? java + 'entity/equipment/' + model + '_saddle/saddle.png'
       : material === 'tame-cat' ? java + 'entity/cat/cat_collar' + (width === 32 ? '_baby' : '') + '.png'
-      : material === 'worn-strider' ? java + 'entity/' + (versions.java.packFormat >= 55 ? 'equipment/strider_saddle/saddle.png' : 'strider/strider_saddle.png')
+      : material === 'worn-strider' ? java + 'entity/' + (sheets.java.packFormat >= 55 ? 'equipment/strider_saddle/saddle.png' : 'strider/strider_saddle.png')
       : combinedPig ? pigBodyPath
       : material === 'lamb' ? java + 'entity/sheep/sheep_wool_baby.png'
       : material === 'baby-drowned' ? java + 'entity/zombie/drowned_outer_layer_baby.png'
       : material === 'frostbite' ? java + 'entity/zombie/frostbite_outer_layer.png'
       : material === 'horse-leather' && j ? j.replace('.png', '_overlay.png')
       : material === 'collar' ? java + 'entity/wolf/wolf_collar' + (width === 32 ? '_baby' : '') + '.png'
-      : spider ? java + 'entity/' + (versions.folders ? 'spider/' : '') + 'spider_eyes.png'
+      : spider ? java + 'entity/' + (sheets.folders ? 'spider/' : '') + 'spider_eyes.png'
       : material === 'phantom' || material === 'eyes' || material === 'dragon' ? j?.replace('.png', '_eyes.png')
       : undefined;
     // A standalone adult coat already uses the normal Java alias rules,
     // including packs with non-vanilla dimensions. Only compose a pair.
     if (material === 'tame-cat' && width === 64 && state && companion &&
         !present.has(toBedrock ? companion : state)) return;
-    const legacyTrim = material === 'horse-leather' && versions.java.packFormat < 75;
+    const legacyTrim = material === 'horse-leather' && sheets.java.packFormat < 75;
     const custom = overridden.has(model) || bindings.textures.has(source.slice(0, -4)) ||
       (!!state && bindings.textures.has(state.slice(0, -4))) ||
       (tack && !model.startsWith('camel') && overridden.has('mount')) ||
@@ -327,8 +329,8 @@ export function createVanillaReferences(
 
     const target = destination && toBedrock && material && material !== 'frostbite' && material !== 'muzzle' && !combinedPig && !tack && !alternate ? destination.replace('.png', '.tga') : destination;
     const pig = model === 'pig' && (be === 'pig/pig' || be === 'pig/pig_v3' || be === 'saddle_v2' || combinedPig);
-    const javaHeight = pig || material === 'muzzle' ? (versions.java.packFormat >= 55 ? 64 : 32)
-      : material === 'magma' ? (versions.java.packFormat >= 46 ? 64 : 32) : height;
+    const javaHeight = pig || material === 'muzzle' ? (sheets.java.packFormat >= 55 ? 64 : 32)
+      : material === 'magma' ? (sheets.java.packFormat >= 46 ? 64 : 32) : height;
     const ref: VanillaReference = {
       model, width, height: toBedrock ? javaHeight : height, material, custom,
       target: target ?? source, companion, legacyCollar, alternate,
@@ -336,7 +338,7 @@ export function createVanillaReferences(
       changeHeight: javaHeight !== height && !combinedPig,
       shift: be === 'sea_turtle' ? (toBedrock ? -1 : 1) : 0,
       swapSaddle: be === 'saddle_v2',
-      legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && versions.java.packFormat >= 5,
+      legacyTrim, copyWing: model === 'ender_dragon' && toBedrock && sheets.java.packFormat >= 5,
       shared: spider || material === 'collar' || tack || !!alternate,
       preferTga: !toBedrock && material !== 'muzzle' && (!!material || pig) && tga.has(source),
       blocked: blocked ?? (!target && source.endsWith('_baby.png')

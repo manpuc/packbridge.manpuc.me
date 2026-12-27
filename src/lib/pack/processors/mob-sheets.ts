@@ -8,9 +8,13 @@ import { type DecodedRgbaImage, decodeImageToRgbaSync, encodeRgbaToPngSync, enco
 export const bedrockMobReleases = ['1.20.0', '1.20.50', '1.20.80', '1.21.0', '1.21.50', '1.26.50', '1.26.60', '1.26.70'];
 
 export function mobVersions(java: JavaVersion | null | undefined, bedrock: string | undefined) {
-  if (!java || !bedrock || !bedrockMobReleases.includes(bedrock)) return;
+  if (!java || !bedrock) return;
+  // Only the seven horse_v3 coats share the verified renderer/UV evidence
+  // here. Do not opt these releases into the rest of bedrockMobReleases.
+  const horseOnly = (bedrock === '1.18.0' || bedrock === '1.19.0') && java.packFormat >= 55 && java.packFormat <= 104;
+  if (!horseOnly && !bedrockMobReleases.includes(bedrock)) return;
   return {
-    java, bedrock,
+    java, bedrock, horseOnly,
     folders: java.packFormat >= 84,
     babies: bedrock.startsWith('1.26.'),
     since114: java.packFormat >= 5 || java.id === '1.14.0',

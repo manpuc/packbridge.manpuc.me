@@ -64,6 +64,14 @@ BE 1.20.0・1.20.50 のシロクマ、スノウゴーレム、アイアンゴー
 |ウィザー|白い防具は JE 全選択版で可視画素とアルファが一致。透明部分の RGB は保持する。青い別画像は対象外|
 |革馬鎧|BE の `controller.render.horse.v4` の装備レイヤー、JE の [1.21.11 の装備定義](https://github.com/misode/mcmeta/blob/c5b876288e0df01b5cd5798434b066ab97eff88c/assets/minecraft/equipment/leather.json) と [26.4 の装備定義](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/equipment/leather.json)|
 
+## 成体馬の鞍を両版で照合する
+
+BE 1.18.0・1.19.0 では、JE 1.21.5〜26.4 の標準馬7毛色だけを追加で合成・分離する。BE の同名の `textures/entity/saddle.png` に出力しても馬の鞍には使われない。モデル BETA が ON のときは、JE の `entity/equipment/horse_saddle/saddle.png` と BE の各 `entity/horse2/horse_*.png` の該当面を対応させる。鞍なしの入力で他の馬から色を補わない。
+
+- [BE 1.20.0.1 の馬定義](https://github.com/Mojang/bedrock-samples/blob/60083d4b1d4a62bc88f71636a23992b750d659d1/resource_pack/entity/horse_v3.entity.json#L4-L30)は最低版 1.17.10。描画材質は `horse_leather_armor`。[制御器](https://github.com/Mojang/bedrock-samples/blob/60083d4b1d4a62bc88f71636a23992b750d659d1/resource_pack/render_controllers/horse_v3.render_controllers.json#L4-L49)は毛色別の本体を参照し、鞍と頭絡は装着中、手綱はさらに騎乗中に表示する。[箱の UV](https://github.com/Mojang/bedrock-samples/blob/60083d4b1d4a62bc88f71636a23992b750d659d1/resource_pack/models/entity/horse_v3.geo.json#L285-L298) を展開すると64×64のうち鞍522、頭絡とはみ306、手綱96の計924テクセル。体の参照2,600テクセルとは重ならない。
+- [1.18.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/tree/681c5b1d804c84879775e1341c5a9eec3e0640f4) と [1.19.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/tree/44213405854e5651c574bda5d945291da2422481) の補助索引で、上記3定義と7毛色の Git blob が公式 1.20.0.1 と一致する。JE 側は9選択版で同じ鞍の登録ハッシュ `ad5809e1be18341143f81a88956409b475ba9900` を確認。正本 JAR の描画と実機の材質は未確認。
+- 既存の全種検査の `proxy` と区別し、`pnpm exec vitest run src/lib/pack/cross-edition-mobs.test.ts -t 'horse tack|never resolves conflicting riding|uses the same riding faces'` で個別に検査する。共有先の異なる色、PBR、PNG/TGA の競合、モデル OFF・未指定、一覧外版、独自モデルを対照にする。幼体・別種・他の旧 BE はこの根拠から推定しない。
+
 ## 参照版
 
 BE の client entity で対象版以下の最大の `min_engine_version` を選び、render controller の texture 配列から参照される画像と geometry を照合した。動的な分岐は候補に含める。古いサンプルで本体が省略されたモデルは空欄。JE ではクライアント実行コードの代わりに公開のアセット索引を補助にした。色の一致と面の向きの証明は別に扱う。
