@@ -120,3 +120,12 @@ JE はアセットミラーと取得可能なレジストリ、旧版 ID は補�
 [旧形状](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/pig.geo.json) と [新形状](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/models/entity/pig.v3.geo.json) の上側 64×32 に頭・鼻・胴・脚 4 本の計 42 面が同じ UV で収まる。脚 1 と 3 の鏡映も同じ。新しい 64×64 の鞍用ボックスは別の面。実画像の等倍率で上半分の RGBA を移し、色画像の下半分が可視なら切り落とさない。透明部の RGB や補助画像の余剰データは元ファイルを退避する。
 
 確認した資料は 1.20.0 以降の選択版 8 件の Mojang サンプルと [1.12.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/tree/db6c57e9a7d5b470471c120dc966745e17266062/) から 1.19.0 の選択版 5 件の補助資料。1.17.0、1.26.71、一覧外の下限宣言だけ、モデル設定 OFF、独自定義、両方の名前が共存、異なる密度、移行先で扱えない材質は元のまま理由を示す。子・暖帯・寒帯・装着状態をこの通常時の検査に含めない。実ゲームの材質と発色は要確認。
+
+### 温帯成体の鞍を着けた状態
+
+上表の [旧コントローラー](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/render_controllers/pig.render_controllers.json) は鞍を着けると全身画像を差し替える。[新版](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/entity/pig.entity.json) にも旧名 `saddled` が残るが、[装着時のコントローラー](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/render_controllers/saddle.render_controllers.json) が使うのは `saddle`。対象はブタの胴だけで、アイコンと他種用の鞍は別扱い。
+
+- [旧版](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/pig.geo.json) の胴の展開図は 10×16×8、UV 起点 (28,8)。[新版](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/models/entity/pig.v3.geo.json) には同じ胴と、同じ向きで外に 0.5 広げた箱 (28,32) がある。両端面 20×8 と側面 36×16 を合わせた 736 セルを、元の倍率で上下に 24 移す。
+- 旧→新は通常画像との差があり、双方が不透明なセルだけを別の鞍にする。同じ色で覆われたセルと未被覆セルは入力から識別できない。新→旧は通常の温帯成体に不透明な鞍を載せる。独立した厚み、暖帯・寒帯別の装着状態は旧形式で分けられない。いずれも部分変換を通知し、変換した鞍の原本を退避する。
+- 色と同じ範囲を揃った補助画像に適用する。材質チャンネルの A 値は被覆判定に使わない。元の解像度、役割、描画定義が合わない場合や、通常画像の欠落、異なる全身、半透明の変化、併存する新旧パスでは、該当する鞍は元のまま理由を示す。独立して移行可能な通常画像は扱う。
+- 実機はバックアップ済みのテスト用ワールドで、他パックを切り、温帯の成体を横・正面・後方・上下から観察する。鞍の着脱を交互に試し、頭・脚が変わらず腹と背のマーカーだけが切り替わることを両方向で確認する。
