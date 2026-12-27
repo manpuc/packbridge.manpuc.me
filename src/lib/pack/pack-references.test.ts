@@ -1423,3 +1423,220 @@ it.each([false, true])('stonecutter archives dedicated sidecars but still reads 
   expect(active.report.details.filter(d => d.filename === name)).toMatchObject([{ status: 'converted' }]);
   expect(active.out['packbridge-originals/' + name]).toBeUndefined();
 });
+
+const piston = blocks + 'piston_';
+const jp = tex + 'block/piston_';
+const pistonRoles = [
+  // Bedrock keys, Bedrock stems, modern Java stems
+  ['top', 'inner', 'inner'],
+  ['top_normal', 'top_normal', 'top'],
+  ['top_sticky', 'top_sticky', 'top_sticky'],
+  ['side', 'side', 'side'],
+  ['bottom', 'bottom', 'bottom'],
+] as const;
+
+it.each([false, true])('piston keeps the normal face separate from an unbound top (reverse=%s)', async reverse => {
+  const files = {
+    [piston + 'top.png']: first, [piston + 'inner.png']: first,
+    [piston + 'top_normal.png']: second, [piston + 'top_normal_normal.png']: second,
+  };
+  const { out, report } = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion: true }, reverse);
+  expect(out[jp + 'top.png']).toEqual(second);
+  expect(out[jp + 'inner.png']).toEqual(first);
+  expect(decodePngToRgbaSync(out[jp + 'top_n.png'])?.rgba[0]).toBe(144);
+  expect(out['packbridge-originals/' + piston + 'top.png']).toEqual(first);
+  expect(report.details.filter(d => d.filename === piston + 'top.png')).toMatchObject([{ status: 'skipped', warning: true }]);
+  const explicit = await run('BE:1.12.0', '1.12.2', {
+    ...files, [terrain]: data({ piston_top: { textures: [piston + 'top'] } }), [piston + 'inner.png']: second,
+  }, { enablePbrConversion: true }, reverse);
+  expect(explicit.out[tex + 'blocks/piston_top_normal.png']).toEqual(second);
+  expect(explicit.out[tex + 'blocks/piston_inner.png']).toEqual(first);
+  expect(explicit.out[tex + 'blocks/piston_inner_n.png']).toBeUndefined();
+});
+
+it.each([false, true])('piston binds each selected color and normal and rejects stale materials (reverse=%s)', async reverse => {
+  const files: Files = {};
+  const refs: Record<string, unknown> = {};
+  for (const [i, [key, stem]] of pistonRoles.entries()) {
+    const src = blocks + 'surface_' + i;
+    refs['piston_' + key] = { textures: [src] };
+    files[src + '.png'] = image(16, 16, 22 + i);
+    files[src + '_normal.png'] = image(16, 16, 92 + i);
+    files[piston + stem + '.png'] = first;
+    files[piston + stem + '_normal.png'] = second;
+  }
+  files[terrain] = data(refs);
+  const { out, report } = await run('BE:1.20.50', '1.13.0', files, { enablePbrConversion: true }, reverse);
+  for (const [i, [, stem, id]] of pistonRoles.entries()) {
+    expect(out[jp + id + '.png']).toEqual(files[blocks + 'surface_' + i + '.png']);
+    expect(decodePngToRgbaSync(out[jp + id + '_n.png'])?.rgba[0]).toBe(92 + i);
+    expect(report.details.filter(d => d.filename === piston + stem + '.png')).toMatchObject([{ status: 'skipped', warning: true }]);
+  }
+});
+
+it.each(['BE:1.12.0', 'BE:1.26.70'])('piston generates all five terrain keys for %s', async version => {
+  const files: Files = {};
+  for (const [i, [, , id]] of pistonRoles.entries()) files[jp + id + '.png'] = image(16, 16, 95 + i);
+  const { out } = await run('26.4.0', version, files);
+  const atlas = read(out[terrain]).texture_data;
+  for (const [key, stem, id] of pistonRoles) {
+    expect(atlas['piston_' + key]?.textures).toEqual([piston + stem]);
+    expect(out[piston + stem + '.png']).toEqual(files[jp + id + '.png']);
+  }
+  expect(atlas.piston_inner).toBeUndefined();
+});
+
+it.each([[null], [[blocks + 'missing']], [[blocks + 'a', blocks + 'b']]])('piston does not revive a missing or ambiguous inside (%j)', async value => {
+  const { out, report } = await run('BE:1.26.70', '1.21.4', {
+    [terrain]: data({ piston_top: { textures: value } }), [piston + 'inner.png']: first,
+    [piston + 'top_normal.png']: second, [blocks + 'a.png']: first, [blocks + 'b.png']: second,
+  });
+  expect(out[jp + 'inner.png']).toBeUndefined();
+  expect(out[jp + 'top.png']).toEqual(second);
+  expect(report.details.some(d => d.warning && /piston/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it.each([false, true])('piston retains a selected color from a texture set when PBR is %s', async enabled => {
+  const alias = blocks + 'driven', selected = blocks + 'simple';
+  const files = {
+    [terrain]: data({ piston_top: { textures: [alias] } }),
+    [alias + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'simple', normal: 'other_normal' } }),
+    [selected + '.png']: second, [blocks + 'other_normal.png']: second, [piston + 'inner.png']: first,
+  };
+  const { out } = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion: enabled });
+  expect(out[jp + 'inner.png']).toEqual(second);
+  expect(!!out[jp + 'inner_n.png']).toBe(enabled);
+  expect(out[tex + 'block/simple.png']).toBeUndefined();
+});
+
+it.each([false, true])('piston preserves the active outermost face when its image is shared (reverse=%s)', async reverse => {
+  const { out, report } = await run('BE:1.26.70', '1.21.4', {
+    [terrain]: data({ piston_top: { textures: piston + 'top_normal' } }),
+    [piston + 'top_normal.png']: second, [piston + 'inner.png']: first,
+    [blocks + 'stone.png']: first,
+  }, {}, reverse);
+  expect(out[jp + 'top.png']).toEqual(second);
+  expect(out[jp + 'inner.png']).toEqual(second);
+  expect(report.details.some(d => d.filename === piston + 'inner.png' && d.warning)).toBe(true);
+});
+
+it('piston reads keyed overrides and rejects conflicting placed faces without exporting loose aliases', async () => {
+  const definition = { textures: { up: 'middle' }, carried_textures: { up: 'endcap' } };
+  const files = {
+    'blocks.json': json({ 'minecraft:piston': definition, sticky_piston: { textures: { up: 'middle' } } }),
+    [terrain]: data({ middle: { textures: [blocks + 'orange'] }, endcap: { textures: [blocks + 'blue'] } }),
+    [blocks + 'orange.png']: first, [blocks + 'blue.png']: second, [piston + 'inner.png']: second,
+  };
+  const { out } = await run('BE:1.26.70', '1.14.0', files);
+  expect(out[jp + 'inner.png']).toEqual(first);
+  expect(out[jp + 'top.png']).toEqual(second);
+  const split = await run('BE:1.26.70', '1.14.0', { ...files, 'blocks.json': json({ piston: definition }) });
+  expect(split.out[jp + 'inner.png']).toBeUndefined();
+  expect(split.out[jp + 'top.png']).toEqual(second);
+  expect(split.out[tex + 'block/orange.png']).toBeUndefined();
+  expect(split.report.details.some(d => d.warning && /piston/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it('piston collision overrides cannot displace the base, nor become unbound Java textures', async () => {
+  const { out, report } = await run('BE:1.20.50', '26.4.0', {
+    [piston + 'inner.png']: second, [blocks + 'swatch.png']: first,
+    'blocks.json': json({ pistonArmCollision: { textures: 'unused_arm' } }),
+    [terrain]: data({ unused_arm: { textures: blocks + 'swatch' } }),
+  });
+  expect(out[jp + 'inner.png']).toEqual(second);
+  expect(out[tex + 'block/swatch.png']).toBeUndefined();
+  expect(report.details.some(d => d.warning && /piston/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it.each([false, true])('piston shares all material channels but keeps each tile animation (reverse=%s)', async reverse => {
+  const color = blocks + 'drive';
+  const frames = image(16, 48, 36);
+  const flips = ['piston_top', 'piston_top_normal'].map((atlas_tile, i) => ({
+    atlas_tile, atlas_index: 0, flipbook_texture: color, ticks_per_frame: i + 3, frames: [2 - i, 0],
+  }));
+  const { out, report } = await run('BE:1.26.70', '1.12.2', {
+    [color + '.png']: frames, [color + '_normal.png']: frames,
+    [terrain]: data({ piston_top: { textures: [color] }, piston_top_normal: { textures: [color] } }),
+    'textures/flipbook_textures.json': json(reverse ? flips.reverse() : flips),
+  }, { enablePbrConversion: true }, reverse);
+  for (const [i, id] of ['inner', 'top_normal'].entries()) {
+    const path = tex + 'blocks/piston_' + id;
+    expect(out[path + '.png']).toEqual(frames);
+    expect(decodePngToRgbaSync(out[path + '_n.png'])?.rgba[0]).toBe(36);
+    expect(read(out[path + '.png.mcmeta']).animation).toMatchObject({ frametime: i + 3, frames: [2 - i, 0] });
+  }
+  expect(report.details.filter(d => d.filename === color + '.png')).toMatchObject([{ status: 'converted' }, { status: 'converted' }]);
+  expect(report.errorCount).toBe(0);
+});
+
+it.each([false, true])('piston resolves shared color names without stealing independent colors (PBR=%s)', async enabled => {
+  const left = blocks + 'left', right = blocks + 'right';
+  const set = json({ 'minecraft:texture_set': { color: 'side_alt' } });
+  const files = {
+    [terrain]: data({ piston_top: { textures: left }, piston_top_normal: { textures: right } }),
+    [left + '.texture_set.json']: set, [right + '.texture_set.json']: set,
+    [blocks + 'side_alt.png']: second, [blocks + 'side_alt.tga']: encodeRgbaToTgaSync(16, 16, decodePngToRgbaSync(first)!.rgba),
+    [blocks + 'stone.png']: first,
+  };
+  const { out } = await run('BE:1.19.0', '26.4.0', files, { enablePbrConversion: enabled });
+  expect(out[jp + 'top.png']).toEqual(second);
+  expect(out[jp + 'inner.png']).toEqual(second);
+  expect(out[tex + 'block/side_alt.png']).toBeUndefined();
+  const shared = await run('BE:1.19.0', '26.4.0', {
+    ...files, [right + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'stone' } }),
+  }, { enablePbrConversion: enabled });
+  expect(shared.out[tex + 'block/stone.png']).toEqual(first);
+  expect(shared.out[jp + 'top.png']).toEqual(first);
+  expect(shared.out[jp + 'inner.png']).toEqual(second);
+});
+
+it('piston exchanges two explicitly reassigned vanilla faces and does not revive unresolved color-only materials', async () => {
+  const swapped = await run('BE:1.12.0', '26.4.0', {
+    [terrain]: data({ piston_top: { textures: [piston + 'top_normal'] }, piston_top_normal: { textures: [piston + 'inner'] } }),
+    [piston + 'inner.png']: first, [piston + 'top_normal.png']: second,
+  });
+  expect(swapped.out[jp + 'inner.png']).toEqual(second);
+  expect(swapped.out[jp + 'top.png']).toEqual(first);
+  const path = piston + 'inner.texture_set.json';
+  const { out, report } = await run('BE:1.26.70', '26.4.0', {
+    [blocks + 'stone.png']: second, [path]: json({ 'minecraft:texture_set': { color: 'missing_color' } }),
+  }, { enablePbrConversion: false });
+  expect(out[jp + 'inner.png']).toBeUndefined();
+  expect(report.details.filter(d => d.filename === path)).toMatchObject([{ status: 'skipped', warning: true }]);
+});
+
+it.each([false, true])('piston only exports channels of a resolved material and leaves shared maps usable (reverse=%s)', async reverse => {
+  const mat = (color: string) => json({ 'minecraft:texture_set': {
+    color, normal: 'second_normal', metalness_emissive_roughness: 'second_mer',
+  } });
+  const files = {
+    [blocks + 'stone.png']: second, [piston + 'inner.texture_set.json']: mat('missing_color'),
+    [blocks + 'second_normal.png']: first, [blocks + 'second_mer.png']: first,
+  };
+  const opts = { enablePbrConversion: true };
+  const { out, report } = await run('BE:1.26.70', '26.4.0', files, opts, reverse);
+  expect(Object.keys(out).filter(p => p.startsWith(tex + 'block/') && p.endsWith('.png'))).toEqual([tex + 'block/stone.png']);
+  expect(report.details.some(d => d.warning && d.filename === piston + 'inner.texture_set.json')).toBe(true);
+  const active = await run('BE:1.26.70', '26.4.0', {
+    ...files, [piston + 'top_normal.png']: first, [piston + 'top_normal.texture_set.json']: mat('piston_top_normal'),
+  }, opts, reverse);
+  expect(active.out[jp + 'top_n.png']).toBeDefined();
+  expect(active.out[jp + 'top_s.png']).toBeDefined();
+  expect(active.out[jp + 'inner_n.png']).toBeUndefined();
+});
+
+it('piston projects a single animated tile onto both consumers of that key', async () => {
+  const color = blocks + 'drive';
+  const { out } = await run('BE:1.26.70', '1.12.2', {
+    'blocks.json': json({ piston: { carried_textures: { up: 'piston_top' } } }),
+    [color + '.png']: image(16, 48, 36), [terrain]: data({ piston_top: { textures: [color] } }),
+    'textures/flipbook_textures.json': json([{
+      atlas_tile: 'piston_top', flipbook_texture: color, ticks_per_frame: 5, frames: [2, 0],
+    }]),
+  });
+  for (const id of ['inner', 'top_normal']) {
+    const stem = tex + 'blocks/piston_' + id;
+    expect(out[stem + '.png']).toBeDefined();
+    expect(read(out[stem + '.png.mcmeta']).animation).toMatchObject({ frametime: 5, frames: [2, 0] });
+  }
+});

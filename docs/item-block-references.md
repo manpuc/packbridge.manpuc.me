@@ -79,3 +79,9 @@ pnpm exec vitest run src/lib/pack/pack-references.test.ts --maxWorkers=1
 [合成ZIP試験](../src/lib/pack/pack-references.test.ts)では版の境界前後・両向き、ZIP順、透明画素、静的参照・独自ID、上書きと警告を検査する。旧版用の標準画像がある場合、物理パスとJSONが解決した先の両方で色マーカーを確認する。
 
 実機ではコピーした検査用ワールドで、JE 1.12.2 ⇄ 1.13 の鉄格子、地図、草、石と剣、JE 1.21.9 ⇄ 1.21.11 の持ち物と手持ち、BE 1.21.50 ⇄ 1.26.70 の石と心臓（側面、上面、状態、速度）を見比べる。JE ⇄ BE では花の上下、木の槍の手持ちとアイコン、乾燥ガスト、水、コンジット、革を確認する。使用した版・設定・入力・出力・警告とゲーム側のログを同じ行で記録する。原素材は公開リポジトリに置かない。
+
+### ピストンの内面、先端と手持ち
+
+- Bedrock で `piston_top` は [設置定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/blocks.json) のキーで、[アトラス](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json) 上の画像は `piston_inner`。一方、手持ちの上面は通常が `piston_top_normal`、粘着が `piston_top_sticky`。両方の下面と側面は `piston_bottom` と `piston_side` を共有する。これら5枠の対応は1.20.0〜1.26.70の公式8版と1.12.0〜[1.19.0の補助資料](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/44213405854e5651c574bda5d945291da2422481/blocks.json) 5版で一致。1.17.0、1.26.71、一覧外をこの証拠の分母に含めない。
+- Java は伸長時の [旧本体](https://github.com/InventivetalentDev/minecraft-assets/blob/3360cc4a4e7be0183be2fae38622dfece4468401/assets/minecraft/models/block/piston_extended_normal.json) と [新版の本体](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/block/piston_base.json) が `piston_inner` を使う。通常の先端は1.12.2まで `blocks/piston_top_normal`、[1.13](https://github.com/InventivetalentDev/minecraft-assets/blob/b42fce915639d94144c62fffe940b000b81fe185/assets/minecraft/models/block/piston.json) から `block/piston_top`。32版の補助メタデータで通常と粘着、伸縮と先端を追跡。1.8の分割ロッドは後世代と形が異なるため、部品のUVを他版に一括適用しない。
+- 明示したキーから画像へ進み、色、法線、材質、アニメーションの採用元を揃える。単一素材で複数面を兼ねる指定は各宛先に展開する。未参照の同名画像、独立した衝突判定用の上書き、色欠損、Javaで同じ面を使う通常と粘着の異なる指定は警告対象。独立した色画像や共有したマップの直接利用は維持する。実機、動的描画、独自モデルは未確認。

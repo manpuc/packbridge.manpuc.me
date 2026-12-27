@@ -17,6 +17,36 @@ type Slot = {
 };
 export type BedrockSlots = ReadonlyMap<string, Slot>;
 
+// The placed piston body and the carried piston use different top tiles.
+const pistonTiles = {
+  piston_top: 'piston_inner',
+  piston_top_normal: 'piston_top_normal',
+  piston_top_sticky: 'piston_top_sticky',
+  piston_bottom: 'piston_bottom',
+  piston_side: 'piston_side',
+};
+
+// Java shares the base's inside and side between both piston types. A
+// distinct carried face can be selected only for each type's outer cap.
+function pistonFaceKeys(blocks: Record<string, any> | undefined, tile: string) {
+  const face = tile === 'piston_bottom' ? 'down' : tile === 'piston_side' ? 'side' : 'up';
+  const keys: unknown[] = [];
+  for (const name of ['piston', 'sticky_piston']) {
+    const desc = blocks?.[name] ?? blocks?.['minecraft:' + name];
+    const cap = name === 'piston' ? 'piston_top_normal' : 'piston_top_sticky';
+    for (const channel of ['textures', 'carried_textures']) {
+      if (face === 'up' && tile !== (channel === 'textures' ? 'piston_top' : cap)) continue;
+      const refs = desc?.[channel];
+      if (blocks?.[name] && blocks?.['minecraft:' + name]) keys.push(null);
+      else if (typeof refs === 'string') keys.push(refs);
+      else if (refs === undefined) keys.push(tile);
+      else if (refs && typeof refs === 'object' && !Array.isArray(refs)) keys.push(Object.hasOwn(refs, face) ? refs[face] : tile);
+      else keys.push(null);
+    }
+  }
+  return keys;
+}
+
 // File stems are the stable roles here, not the atlas keys. The selected
 // samples use 5, 6 or 7 slots. No sampled layout for 1.17.0 or 1.26.71.
 export function bedrockSlots(id?: string, engine?: [number, number, number]): BedrockSlots | undefined {
@@ -33,6 +63,10 @@ export function bedrockSlots(id?: string, engine?: [number, number, number]): Be
   };
   const blocks = 'textures/blocks/';
   const items = 'textures/items/';
+  for (const [key, file] of Object.entries(pistonTiles)) {
+    const stem = blocks + file;
+    slots.set(stem, { key, textures: [stem], index: 0 });
+  }
   const count = minor >= 26 ? 7 : minor >= 18 ? 6 : 5;
   for (const key of ['sword', 'pickaxe', 'shovel', 'axe', 'hoe', 'helmet', 'chestplate', 'leggings', 'boots']) {
     const armor = ['helmet', 'chestplate', 'leggings', 'boots'].includes(key);
@@ -133,7 +167,10 @@ export function planBedrockAtlas(
   const warnings = new Map<string, string>();
   const changed = new Map<string, Uint8Array>();
   const flipbooks = new Map<string, Slot>();
-  const bound = new Map<string, { canonical: string; tile: string; index?: number }>();
+  const bound = new Map<string, {
+    canonical: string; tile: string; index?: number; face?: boolean;
+    peers?: { canonical: string; tile: string }[];
+  }>();
   const hidden = new Set<string>();
   const custom = new Set<string>();
   const dropped = new Set<string>();
@@ -191,6 +228,7 @@ export function planBedrockAtlas(
   const blockChanges = new Map<string, string>();
   if (source && docs.size) {
     for (const [stem, slot] of source) {
+      if (Object.hasOwn(pistonTiles, slot.key)) continue; // Placed and carried faces are checked together below.
       const file = atlasFile(stem), table = docs.get(file)?.texture_data;
       const block = slot.block && docs.get('blocks.json')?.[slot.block]?.textures;
       const override = typeof block === 'string' ? block : slot.face && block?.[slot.face];
@@ -363,11 +401,45 @@ export function planBedrockAtlas(
     const atlas = docs.get(terrain)?.texture_data;
     const workstation = blocks?.stonecutter_block ?? blocks?.['minecraft:stonecutter_block'];
     const faces = workstation?.textures;
-    const invalid = warnings.has(terrain) || warnings.has('blocks.json') ||
-      (docs.has(terrain) && (!atlas || typeof atlas !== 'object' || Array.isArray(atlas))) ||
-      (blocks?.stonecutter_block && blocks?.['minecraft:stonecutter_block']) ||
+    const invalidAtlas = warnings.has(terrain) || warnings.has('blocks.json') ||
+      (docs.has(terrain) && (!atlas || typeof atlas !== 'object' || Array.isArray(atlas)));
+    const invalid = invalidAtlas || (blocks?.stonecutter_block && blocks?.['minecraft:stonecutter_block']) ||
       (faces !== undefined && !((faces && typeof faces === 'object' && !Array.isArray(faces)) || typeof faces === 'string'));
     const used = new Set<string>();
+    function reserved(path: string) {
+      return bound.has(path) || source?.has(path.slice(0, -4)) ||
+        Object.hasOwn(getActiveMappings().bedrock_to_java, path) || Object.hasOwn(getFallbackMappings().bedrock_to_java, path);
+    }
+    // Resolve before PBR and flipbooks, including an alias selected with an
+    // otherwise inactive filename. Never use an inactive default as fallback.
+    function bindFace(block: string, role: string, canonical: string, key: string, value: unknown, errorFile?: string) {
+      const path = readPath(Array.isArray(value) && value.length === 1 ? value[0] : value);
+      const label = block === 'stonecutter' ? 'stonecutter workstation' : block;
+      held.set(canonical, 'Inactive or unresolved Bedrock ' + label + ' face: ' + role);
+      if (!path?.startsWith('textures/blocks/') || !material(path.slice(0, -4))) {
+        if (errorFile) warnings.set(errorFile, 'Missing or ambiguous ' + block + ' ' + role + ' material. No substitute chosen');
+        return;
+      }
+      const prior = bound.get(path);
+      // Several piston keys may deliberately share one image. Their Java
+      // outputs are independent, including the selected PBR channels.
+      if (block === 'piston' && prior?.canonical.startsWith('textures/blocks/piston_')) {
+        (prior.peers ??= []).push({ canonical, tile: key });
+        return;
+      }
+      if (used.has(path)) {
+        bound.delete(path);
+        held.set(path, 'Shared ' + block + ' material requires multiple Java faces');
+        return;
+      }
+      const pistonStem = block === 'piston' && path.startsWith('textures/blocks/piston_') && source?.has(path.slice(0, -4));
+      if (!pistonStem && path !== canonical && reserved(path)) {
+        warnings.set(path, 'Shared ' + block + ' alias. Kept the independent material instead of assigning it to one face');
+        return;
+      }
+      used.add(path);
+      bound.set(path, { canonical, tile: key, index: 0, face: true });
+    }
     for (const role of ['top', 'bottom', 'side', 'other_side']) {
       held.set('textures/blocks/stonecutter_' + role + '.png', src
         ? 'Legacy Bedrock stonecutter cube has no separate Java block' : 'Unverified Bedrock stonecutter layout');
@@ -386,25 +458,46 @@ export function planBedrockAtlas(
       const explicit = valid && atlas && Object.hasOwn(atlas, key);
       const value = explicit ? atlas[key]?.textures : valid && (key === vanilla || /^stonecutter_(top|bottom|side|other_side)$/.test(key))
         ? 'textures/blocks/' + key : undefined;
-      const path = readPath(Array.isArray(value) && value.length === 1 ? value[0] : value);
-      held.set(canonical, 'Inactive or unresolved Bedrock stonecutter workstation face: ' + role);
-      if (!path?.startsWith('textures/blocks/') || !material(path.slice(0, -4))) {
-        if (explicit || key !== vanilla) warnings.set(explicit ? terrain : 'blocks.json',
-          'Missing or ambiguous stonecutter ' + role + ' material. No substitute chosen');
+      bindFace('stonecutter', role, canonical, key, value, explicit ? terrain : key !== vanilla ? 'blocks.json' : undefined);
+    }
+    // The name piston_top is a key, not a standard Bedrock image. Its
+    // unbound namesake would otherwise collide with Java's external face.
+    const loose = 'textures/blocks/piston_top.png';
+    held.set(loose, 'No verified piston face references this Bedrock image');
+    for (const [tile, file] of Object.entries(pistonTiles)) {
+      const stem = 'textures/blocks/' + file;
+      const canonical = stem + '.png';
+      if (!src) {
+        if (material(stem)) warnings.set(canonical, 'Unverified Bedrock piston layout. Check the terrain references');
         continue;
       }
-      if (used.has(path)) {
-        bound.delete(path);
-        held.set(path, 'Shared stonecutter material requires multiple Java faces');
-        continue;
+      const keys = pistonFaceKeys(blocks, tile);
+      const key = keys[0];
+      const valid = !invalidAtlas && typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
+      const explicit = valid && atlas && Object.hasOwn(atlas, key);
+      const value = explicit ? atlas[key]?.textures : valid && key === tile ? stem : undefined;
+      const changedKey = keys.some(k => k !== tile);
+      const errorFile = explicit ? terrain : changedKey || (!valid && material(stem)) ? 'blocks.json' : undefined;
+      bindFace('piston', file, canonical, typeof key === 'string' ? key : tile, value, errorFile);
+      if (!valid) for (const other of keys) holdPistonAlias(other);
+      if (Array.isArray(value) && value.length !== 1) holdPistonAlias(key);
+    }
+    function holdPistonAlias(key: unknown) {
+      if (typeof key !== 'string' || !atlas || !Object.hasOwn(atlas, key)) return;
+      const refs = atlas[key]?.textures;
+      for (const ref of Array.isArray(refs) ? refs : [refs]) {
+        const path = readPath(ref);
+        if (path?.startsWith('textures/blocks/') && !reserved(path)) {
+          held.set(path, 'Separate Bedrock piston override has no verified Java face');
+        }
       }
-      if (path !== canonical && (bound.has(path) || source?.has(path.slice(0, -4)) ||
-          Object.hasOwn(getActiveMappings().bedrock_to_java, path) || Object.hasOwn(getFallbackMappings().bedrock_to_java, path))) {
-        warnings.set(path, 'Shared stonecutter alias. Kept the independent material instead of assigning it to one face');
-        continue;
+    }
+    for (const name of ['pistonArmCollision', 'stickyPistonArmCollision']) {
+      const arm = blocks?.[name] ?? blocks?.['minecraft:' + name];
+      if (arm?.textures && arm.textures !== 'piston_top') {
+        warnings.set('blocks.json', 'Custom piston collision override. No separate Java texture assumed');
+        holdPistonAlias(arm.textures);
       }
-      used.add(path);
-      bind(path, canonical, key, 0);
     }
     for (const path of held.keys()) {
       if (bound.has(path)) held.delete(path);

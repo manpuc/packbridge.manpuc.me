@@ -681,6 +681,7 @@ export async function convertBuffer(
   let bedrockWater: ReturnType<typeof planBedrockWater> | undefined;
   let ocean: ReturnType<typeof oceanAppearance>;
   interface ClaimedPbrEntry {
+    face?: boolean;
     sharedColor?: boolean;
     unsupportedReason?: string;
     unsupportedEvidence?: ZeroConversionEvidence;
@@ -782,10 +783,17 @@ export async function convertBuffer(
       if (!/\.texture_set\.json(?:\.json)?$/i.test(lowerRel)) continue;
       const baseBedrockTexturePath = entry.relPath.replace(/\.texture_set\.json(?:\.json)?$/i, '.png');
       const groupKey = baseBedrockTexturePath.toLowerCase();
-      const heldMaterial = bedrockAtlas?.held.get(groupKey);
       const lastSlash = entry.relPath.lastIndexOf('/');
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
+      const baseStem = groupKey.slice(0, -4);
+      const hasDirectColor = bedrockActiveFiles.has(groupKey) || bedrockActiveFiles.has(`${baseStem}.tga`);
+      const colorHit = parsedTs?.color ? resolveBedrockTextureRef(tsDir, parsedTs.color) : undefined;
+      const blockFace = bedrockAtlas?.bound.get(groupKey)?.face;
+      if (bedrockAtlas && blockFace && parsedTs?.color && !hasDirectColor && !colorHit) {
+        bedrockAtlas.held.set(groupKey, 'Missing atlas color. No material substituted');
+      }
+      const heldMaterial = bedrockAtlas?.held.get(groupKey);
       // An unsupported material can still share images with an active one.
       // Exclude only its dedicated aliases from standalone output.
       const sheet = referenceFor?.(baseBedrockTexturePath, true);
@@ -831,17 +839,25 @@ export async function convertBuffer(
       if (parsedTs) {
         group.parsedTs = parsedTs;
         if (parsedTs.color) {
-          const baseStem = baseBedrockTexturePath.replace(/\.png$/i, '').toLowerCase();
-          const hasDirectColor = bedrockActiveFiles.has(`${baseStem}.png`) || bedrockActiveFiles.has(`${baseStem}.tga`);
-          const colorHit = resolveBedrockTextureRef(tsDir, parsedTs.color);
           if (hasDirectColor && colorHit?.relPath.toLowerCase().replace(/\.tga$/, '.png') !== groupKey) {
             group.conflictingColor = true;
           }
+          if (blockFace && bedrockAtlas) {
+            for (const hit of findAllBedrockTextureRefs(tsDir, parsedTs.color)) {
+              const key = hit.relPath.toLowerCase();
+              if (key.replace(/\.tga$/, '.png') === groupKey || (!hasDirectColor && hit.sourcePath === colorHit?.sourcePath)) continue;
+              if (!bedrockAtlas.bound.has(key.replace(/\.tga$/, '.png')) && isOwnedBedrockColorAlias(key)) {
+                bedrockAtlas.held.set(key, 'Inactive or conflicting atlas color. Preserved outside the Java textures');
+              }
+            }
+          }
           if (colorHit && !hasDirectColor && colorHit.relPath.replace(/\.(png|tga)$/i, '').toLowerCase() !== baseStem) {
             group.colorAliasFile = { sourcePath: colorHit.sourcePath, relPath: colorHit.relPath, bytes: colorHit.bytes };
-            if (isOwnedBedrockColorAlias(colorHit.relPath)) {
+            const lower = colorHit.relPath.toLowerCase();
+            if (isOwnedBedrockColorAlias(lower) && !(blockFace && bedrockAtlas?.bound.has(lower.replace(/\.tga$/, '.png')))) {
               group.colorAliasOwned = true;
-              markPbrClaim(claimedBedrockColorAliases, colorHit.relPath.toLowerCase(), isUnsupportedSaddleGroup);
+              markPbrClaim(claimedBedrockColorAliases, lower, isUnsupportedSaddleGroup);
+              if (blockFace) claimedBedrockColorAliases.get(lower)!.face = true;
             }
           }
           if (isUnsupportedSaddleGroup) {
@@ -933,6 +949,10 @@ export async function convertBuffer(
       }
       if (options.enablePbrConversion) {
         pendingBedrockPbrGroups.set(groupKey, group);
+      } else if (group.colorAliasFile && bedrockAtlas?.bound.get(groupKey)?.face) {
+        // The color is still required if the player disables material conversion.
+        const { colorAliasFile, colorAliasOwned } = group;
+        pendingBedrockPbrGroups.set(groupKey, { baseBedrockTexturePath, colorAliasFile, colorAliasOwned });
       }
     }
     // A PBR reference may read a diffuse image without owning its direct output.
@@ -1633,7 +1653,7 @@ export async function convertBuffer(
             recordTrackedSkip(path, colorClaim.unsupportedReason, colorClaim.unsupportedEvidence, colorClaim.unsupportedWarning);
             continue;
           }
-          if (options.enablePbrConversion && !water) {
+          if ((options.enablePbrConversion || colorClaim.face) && !water) {
             continue;
           }
         }
@@ -2591,12 +2611,15 @@ export async function convertBuffer(
                   const tile = bedrockAtlas?.bound.get(bPath);
                   const particle = !tile && bedrockBlockParticle(bPath);
                   if (particle && (entry.atlas_tile !== particle || (entry.atlas_index ?? 0) !== 0)) continue;
-                  if (!binding && (tile ? tile.tile !== entry.atlas_tile || (entry.atlas_index !== undefined && entry.atlas_index !== tile.index)
+                  if (!binding && (tile ? entry.atlas_index !== undefined && entry.atlas_index !== tile.index
                     : bedrockAtlas?.hidden.has(bPath))) continue;
-                  const jPath = binding?.target ?? getTargetContext(tile?.canonical ?? bPath, 'bedrock-to-java');
-                  if (jPath) {
-                    const formattedJPath = formatTargetJavaPath(jPath);
-                    pendingJavaFlipbooks.push({ sourcePath: path, javaPngPath: formattedJPath, entry });
+                  const faces = tile && !binding
+                    ? [tile, ...(tile.peers ?? [])].filter(p => p.tile === entry.atlas_tile).map(p => p.canonical)
+                    : [bPath];
+                  for (const face of faces) {
+                    const jPath = binding?.target ?? getTargetContext(face, 'bedrock-to-java');
+                    if (!jPath) continue;
+                    pendingJavaFlipbooks.push({ sourcePath: path, javaPngPath: formatTargetJavaPath(jPath), entry });
                     mappedCount++;
                   }
                 }
@@ -3613,7 +3636,7 @@ export async function convertBuffer(
   }
 
   // Bedrock -> Java PBR Composition Phase (texture_set.json + MER/MERS/Normal/Heightmap -> LabPBR _s/_n)
-  if (direction === 'bedrock-to-java' && options.enablePbrConversion && pendingBedrockPbrGroups.size > 0) {
+  if (direction === 'bedrock-to-java' && pendingBedrockPbrGroups.size > 0) {
     const convertedMerCache = new Map<string, Uint8Array | null>();
     for (const group of pendingBedrockPbrGroups.values()) {
       const primaryGroupSrc =
@@ -3631,7 +3654,8 @@ export async function convertBuffer(
         const display = displayTextureFormat(role);
         const sourceSprite = /^textures\/(?:items|blocks)\//.test(role) && getTargetContext(role, 'bedrock-to-java');
         const colorMismatch = group.conflictingColor || group.colorUniform;
-        const unsupported = isBedSheet(material) && colorMismatch
+        const unsupported = atlasSlot?.face && group.conflictingColor ? 'Atlas face color differs from the direct image. No material maps attached'
+          : isBedSheet(material) && colorMismatch
           ? 'Bed material needs a matching color image. Uniform or conflicting color reference'
           : bedrockBlockParticle(role) && colorMismatch ? 'Block particle material needs a matching color image'
           : !atlasSlot && bedrockAtlas?.hidden.has(material) ? 'Bedrock atlas selects a different material'
@@ -3730,6 +3754,7 @@ export async function convertBuffer(
           deferTrackedSkip(group.colorAliasFile.sourcePath, 'Target base texture already present');
         }
 
+        if (!options.enablePbrConversion) continue;
         const color = checkLayout ? writtenColorLayout(formattedBase, reference?.changeHeight) : null;
         // sourceFiles may already have been released. Only the actual winner, including
         // its active subpack, can identify the material.
@@ -3926,6 +3951,33 @@ export async function convertBuffer(
       recordTrackedSkip(skip.filename, skip.reason, skip.evidence, skip.warning);
     }
     pendingTrackedSkips.clear();
+  }
+
+  // Expand an explicitly shared piston material only after the primary
+  // output has a winner. Each tile retains its own animation binding.
+  if (direction === 'bedrock-to-java' && bedrockAtlas) {
+    for (const face of bedrockAtlas.bound.values()) {
+      if (!face.peers) continue;
+      const primary = getTargetContext(face.canonical, direction);
+      if (!primary) continue;
+      const src = formatTargetJavaPath(primary);
+      if (!targetFiles[src]) continue;
+      for (const peer of face.peers) {
+        const other = getTargetContext(peer.canonical, direction);
+        if (!other) continue;
+        const dest = formatTargetJavaPath(other);
+        if (targetFiles[dest]) continue;
+        for (const suffix of ['.png', '_n.png', '_s.png']) {
+          const from = src.replace(/\.png$/, suffix), to = dest.replace(/\.png$/, suffix);
+          const data = targetFiles[from];
+          if (!Array.isArray(data) || !(data[0] instanceof Uint8Array)) continue;
+          const owner = targetFileWinners.get(from) ?? report.details.find(d => d.outputPath === from && d.status === 'converted')?.filename;
+          if (owner) writeSlicedOutputs(owner, { [to]: data[0] });
+        }
+        const dims = javaOutputPngDims.get(src);
+        if (dims && targetFiles[dest]) javaOutputPngDims.set(dest, dims);
+      }
+    }
   }
 
   // 3D Custom Model & Entity Geometry Conversion Phase (Deferred for cross-file parent/.jpm/:parent inheritance)
