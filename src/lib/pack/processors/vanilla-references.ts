@@ -1,4 +1,4 @@
-import { chargeAlpha, copyDragonUnderside, hasPigOverlay, convertMagmaSheet, visitMobSheets, type Material, type MobVersions } from './mob-sheets';
+import { chargeAlpha, copyDragonUnderside, projectCowMuzzle, hasPigOverlay, convertMagmaSheet, visitMobSheets, type Material, type MobVersions } from './mob-sheets';
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { alignDolphin } from './dolphin-textures';
@@ -408,30 +408,8 @@ export function alignVanillaSheet(bytes: Uint8Array, ref: VanillaReference, pbr?
   if (ref.model === 'dolphin') return alignDolphin(sheet, ref.target.startsWith('textures/'), pbr === 'normal');
   if (ref.material === 'magma') return convertMagmaSheet(sheet, !!ref.changeHeight, ref.target.endsWith('.tga'), !!pbr);
   if (ref.material === 'muzzle') {
-    // Both modern 6x3 fronts begin at (2,34). They cover the bottom
-    // three rows of the 8x8 face at (6,6). All other old faces stay put.
-    const { width, rgba } = sheet;
-    const scale = width / 64;
-    if (!pbr) {
-      // Depth is two on Java and one on Bedrock. Refuse extra lower
-      // artwork or a see-through front: there is no second layer on target.
-      const depth = ref.target.startsWith('textures/') ? 2 : 1;
-      for (let y = 32 * scale; y < width; y++) {
-        const caps = y < 34 * scale;
-        const side = (caps ? 2 : 2 - depth) * scale;
-        for (let x = 0; x < width; x++) {
-          const alpha = rgba[(y * width + x) * 4 + 3];
-          if (y < (34 - depth) * scale || y >= 37 * scale || x < side || x >= 16 * scale - side) {
-            if (alpha) return null;
-          } else if (!caps && x >= 2 * scale && x < 8 * scale && alpha !== 255) return null;
-        }
-      }
-    }
-    for (let row = 0; row < 3 * scale; row++) {
-      const start = ((34 * scale + row) * width + 2 * scale) * 4;
-      rgba.copyWithin(((11 * scale + row) * width + 7 * scale) * 4, start, start + 24 * scale);
-    }
-    return encodeRgbaToPngSync(width, width / 2, rgba.subarray(0, width * width * 2));
+    const pixels = projectCowMuzzle(sheet, ref.target.startsWith('textures/') ? 2 : 1, !!pbr);
+    return pixels && encodeRgbaToPngSync(sheet.width, sheet.width / 2, pixels);
   }
   if (ref.copyWing) {
     copyDragonUnderside(sheet);

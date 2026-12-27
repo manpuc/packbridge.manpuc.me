@@ -1200,7 +1200,7 @@ export async function convertBuffer(
     const mob = sameEditionMobs?.get(relativePath);
     if (mob?.skip) {
       const detail = recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
-      if (mob.archive) heldOriginals.push([relativePath.slice('assets/minecraft/textures/entity/'.length), content, detail]);
+      if (mob.archive) heldOriginals.push([relativePath.replace(/^assets\/minecraft\/textures\/entity\//, ''), content, detail]);
       continue;
     }
     const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -2996,7 +2996,7 @@ export async function convertBuffer(
         if (water || claimedBedrockPbrFiles.get(relativePath.toLowerCase())?.sharedColor) recordTrackedConverted(detail);
         else report.details.push(detail);
         targetFileDetails.set(targetPath, detail);
-        if (mob?.archive) heldOriginals.push([relativePath.slice('assets/minecraft/textures/entity/'.length), content, detail]);
+        if (mob?.archive) heldOriginals.push([relativePath.replace(/^assets\/minecraft\/textures\/entity\//, ''), content, detail]);
         const extra = sound?.extraDefinition ?? javaReference?.extraDefinition;
         if (extra && !targetFiles[extra.path]) {
           targetFiles[extra.path] = [extra.bytes, { level: getFileCompressionLevel(extra.path) }];
