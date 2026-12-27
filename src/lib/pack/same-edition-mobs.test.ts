@@ -1122,3 +1122,165 @@ it('keeps the Java horse Beta opt-in and protects metadata, independent models a
     expect((await run('je', a, b, { [horseSheet]: sheet }, true)).out[horseSheet]).toEqual(sheet);
   }
 });
+
+// Same path, different UV: the two mooshroom names survive 1.21.5.
+function raisedCow(scale = 1, kind: 'color' | 'material' | 'hole' | 'extra' = 'color', tga = false) {
+  const size = 64 * scale;
+  const rgba = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; ++y) for (let x = 0; x < size; ++x) {
+    const p = 4 * (size * y + x);
+    const nose = x >= 2 * scale && x < 8 * scale && y >= 34 * scale && y < 37 * scale;
+    rgba[p] = x;
+    rgba[p + 1] = y;
+    rgba[p + 2] = kind === 'material' ? 92 : 73;
+    rgba[p + 3] = kind === 'material' ? (x + y) % 256 : nose ? 255 : y < size / 2 ? 210 : 0;
+  }
+  if (kind === 'hole') rgba[4 * (size * 34 + 2) * scale + 3] = 175;
+  if (kind === 'extra') rgba[rgba.length - 1] = 255;
+  return (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(size, size, rgba);
+}
+
+const cowsJE = je + 'entity/cow/';
+const cowsBE = be + 'cow/';
+
+it.each([1, 2, 3, 4, 8, 16])('projects only the adult nose into the flat face in a Java downgrade at %dx', async scale => {
+  const color = raisedCow(scale), normal = raisedCow(scale, 'material');
+  const src = cowsJE + 'cow_temperate', dst = cowsJE + 'cow';
+  const files = { [src + '.png']: color, [src + '_n.png']: normal };
+  const { out, report } = await run('je', '26.4.0', '1.12.2', files, true, true, scale % 2 === 0);
+  for (const suffix of ['.png', '_n.png']) {
+    const path = dst + suffix;
+    expect(out[path], path).toBeDefined();
+    const image = decodePngToRgbaSync(out[path])!;
+    expect([image.width, image.height]).toEqual([64 * scale, 32 * scale]);
+    const source = decodePngToRgbaSync(files[src + suffix])!;
+    const expected = source.rgba.slice(0, image.rgba.length);
+    for (let y = 0; y < 3 * scale; ++y) {
+      const p = ((34 * scale + y) * image.width + 2 * scale) * 4;
+      const q = ((11 * scale + y) * image.width + 7 * scale) * 4;
+      expected.set(source.rgba.subarray(p, p + 24 * scale), q);
+    }
+    expect(image.rgba.every((v, i) => v === expected[i])).toBe(true);
+    expect(out['packbridge-originals/cow/cow_temperate' + suffix].every((v, i) => v === files[src + suffix][i])).toBe(true);
+    expect(report.details.find(d => d.filename === src + suffix)).toMatchObject({
+      status: 'converted', outputPath: path, warning: true, reason: expect.stringMatching(/muzzle/),
+    });
+  }
+});
+
+it('uses version-specific adult coats without mapping baby, regional or unavailable brown skins', async () => {
+  const modern = raisedCow();
+  for (const reversed of [true, false]) {
+    for (const [v, from, to, expectRed] of [
+      ['1.21.5', 'red_mooshroom', '1.21.4', 'red_mooshroom'],
+      ['26.4.0', 'mooshroom_red', '1.14.0', 'red_mooshroom'],
+      ['26.1.0', 'mooshroom_red', '1.13.0', 'mooshroom'],
+    ]) {
+      const brown = from === 'red_mooshroom' ? 'brown_mooshroom' : 'mooshroom_brown';
+      const { out } = await run('je', v, to, {
+        [cowsJE + from + '.png']: modern, [cowsJE + brown + '.png']: modern,
+        [cowsJE + 'cow_warm.png']: modern, [cowsJE + 'cow_temperate_baby.png']: modern,
+      }, true, false, reversed);
+      expect(decodePngToRgbaSync(out[cowsJE + expectRed + '.png'])?.height).toBe(32);
+      expect(!!out[cowsJE + 'brown_mooshroom.png']).toBe(to !== '1.13.0');
+      expect(out[cowsJE + 'cow.png']).toBeUndefined();
+    }
+  }
+});
+
+it('moves the matching Bedrock set, explicit texture list and TGA together; protects the source', async () => {
+  const from = cowsBE + 'cow_v2', to = cowsBE + 'cow';
+  const files = {
+    [from + '.tga']: raisedCow(2, 'color', true),
+    [from + '_normal.png']: raisedCow(2, 'material'),
+    [from + '.texture_set.json']: json({ format_version: '1.16.100', 'minecraft:texture_set': { color: 'cow_v2', normal: from + '_normal' } }),
+    'textures/textures_list.json': json([from, from + '.tga', from + '_normal.png']),
+  };
+  for (const reversed of [true, false]) {
+    const { out } = await run('be', '1.26.70', '1.21.50', files, true, true, reversed);
+    expect(out[to + '.tga']).toBeDefined();
+    const img = decodeTgaToRgba(out[to + '.tga'])!;
+    expect([img.width, img.height]).toEqual([128, 64]);
+    const at = (22 * 128 + 14) * 4;
+    expect([...img.rgba.slice(at, at + 4)]).toEqual([4, 68, 73, 255]);
+    expect([...decodePngToRgbaSync(out[to + '_normal.png'])!.rgba.slice(at, at + 4)]).toEqual([4, 68, 92, 72]);
+    expect(JSON.parse(strFromU8(out[to + '.texture_set.json']))['minecraft:texture_set']).toEqual({ color: 'cow', normal: to + '_normal' });
+    expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual([to, to + '.tga', to + '_normal.png']);
+    expect(out['packbridge-originals/' + from + '.tga']).toEqual(files[from + '.tga']);
+  }
+});
+
+it('retains a prepared flat sheet and does not detach materials, shared references, or custom UVs', async () => {
+  const a = cowsJE + 'cow_temperate', b = cowsJE + 'cow';
+  const skin = raisedCow(), side = raisedCow(1, 'material'), bed = cowsBE + 'cow_v2';
+  const set = (normal: string) => json({ 'minecraft:texture_set': { color: 'cow_v2', normal } });
+  const javaCases: Record<string, Uint8Array>[] = [
+    { [b + '.png']: alt, [b + '_n.png']: png },
+    { [a + '_n.png']: raisedCow(2, 'material') },
+    { [a + '.png.mcmeta']: json({ animation: {} }) },
+    { 'assets/minecraft/optifine/cem/cow.jem': json({ models: [] }) },
+    { [a + '.png']: raisedCow(1, 'extra') }, { [a + '.png']: raisedCow(1, 'hole') },
+  ];
+  const bedrockCases: Record<string, Uint8Array>[] = [
+    { [bed + '.tga']: raisedCow(1, 'color', true) },
+    { [bed + '.texture_set.json']: set('cow_v2_normal') },
+    { [bed + '.texture_set.json']: set('shared'), [cowsBE + 'shared.png']: side },
+    { [bed + '.texture_set.json']: set('cow_v2_normal.tga'), [bed + '_normal.png']: side },
+    { [cowsBE + 'other.texture_set.json']: json({ 'minecraft:texture_set': { color: 'cow_v2' } }) },
+    { 'models/entity/other.geo.json': json({ 'geometry.cow.v2': { bones: [] } }) },
+    { 'entity/other.entity.json': json({ 'minecraft:client_entity': { description: { textures: { custom: bed } } } }) },
+    { ['subpacks/high/' + bed + '.png']: skin },
+  ];
+  for (const reversed of [true, false]) {
+    for (const other of javaCases) {
+      const files = { [a + '.png']: skin, ...other };
+      const { out, report } = await run('je', '26.4.0', '1.12.2', files, true, true, reversed);
+      for (const [name, bytes] of Object.entries(files)) expect(out[name]).toEqual(bytes);
+      expect(report.details.find(d => d.filename === a + '.png')?.warning).toBe(true);
+      expect(out[b + '.png']).toEqual(files[b + '.png']);
+    }
+    for (const more of bedrockCases) {
+      const { out, report } = await run('be', '1.26.70', '1.21.50', { [bed + '.png']: skin, ...more }, true, true, reversed);
+      expect(out[bed + '.png']).toEqual(skin);
+      expect(out[cowsBE + 'cow.png']).toBeUndefined();
+      expect(report.details.find(d => d.filename === bed + '.png')?.warning).toBe(true);
+    }
+  }
+});
+
+it('requires an active adult, model opt-in and a verified edition boundary', async () => {
+  const skin = raisedCow(), s = cowsJE + 'cow_temperate.png', t = cowsBE + 'cow_v2.png';
+  for (const model of [false, null]) {
+    const a = await run('je', '26.4.0', '1.12.2', { [s]: skin }, model);
+    const b = await run('be', '1.26.70', '1.21.50', { [t]: skin }, model);
+    expect(a.out[s]).toEqual(skin);
+    expect(b.out[t]).toEqual(skin);
+    expect(a.out[cowsJE + 'cow.png']).toBeUndefined();
+    expect(b.out[cowsBE + 'cow.png']).toBeUndefined();
+  }
+  for (const [v, to] of [['1.26.71', '1.21.50'], ['1.26.70', '1.17.0'], ['1.26.70', '1.26.60']]) {
+    const { out } = await run('be', v, to, { [t]: skin }, true);
+    expect(out[t]).toEqual(skin);
+    expect(out[cowsBE + 'cow.png']).toBeUndefined();
+  }
+  const old = cowsJE + 'temperate_cow.png';
+  const same = await run('je', '26.4.0', '26.4.0', { [s]: skin }, true);
+  const alias = await run('je', '26.4.0', '1.12.2', { [old]: skin }, true);
+  expect(same.out[s]).toEqual(skin);
+  expect(alias.out[old]).toEqual(skin);
+  expect(alias.out[cowsJE + 'cow.png']).toBeUndefined();
+});
+
+it('keeps an already flat mooshroom on its active path and only archives unsafe raised sheets', async () => {
+  const stem = cowsJE + 'red_mooshroom';
+  const legacy = encodeRgbaToPngSync(64, 32, new Uint8Array(64 * 32 * 4).fill(203));
+  const filename = stem + '.png', backup = 'packbridge-originals/cow/red_mooshroom.png';
+  for (const [bytes, safe] of [[legacy, true], [raisedCow(1, 'extra'), false]] as const) {
+    const { out, report } = await run('je', '1.21.5', '1.21.4', { [filename]: bytes, [je + 'block/stone.png']: png }, true);
+    expect(out[safe ? filename : backup]).toEqual(bytes);
+    expect(out[safe ? backup : filename]).toBeUndefined();
+    expect(report.details.find(d => d.filename === filename)).toMatchObject({
+      warning: true, status: safe ? 'converted' : 'skipped', outputPath: safe ? filename : backup,
+    });
+  }
+});

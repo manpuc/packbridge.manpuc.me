@@ -484,6 +484,31 @@ export function convertMagmaSheet(
   return (toBedrock && !pbr ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(width, rows, out);
 }
 
+export function projectCowMuzzle({ width, rgba }: DecodedRgbaImage, depth: 1 | 2, pbr: boolean) {
+  // Both modern 6x3 fronts begin at (2,34). They cover the bottom
+  // three rows of the 8x8 face at (6,6). All other old faces stay put.
+  const scale = width / 64;
+  if (!pbr) {
+    // Depth is two on Java and one on Bedrock. Refuse extra lower
+    // artwork or a see-through front: there is no second layer on target.
+    for (let y = 32 * scale; y < width; y++) {
+      const caps = y < 34 * scale;
+      const side = (caps ? 2 : 2 - depth) * scale;
+      for (let x = 0; x < width; x++) {
+        const alpha = rgba[(y * width + x) * 4 + 3];
+        if (y < (34 - depth) * scale || y >= 37 * scale || x < side || x >= 16 * scale - side) {
+          if (alpha) return null;
+        } else if (!caps && x >= 2 * scale && x < 8 * scale && alpha !== 255) return null;
+      }
+    }
+  }
+  for (let row = 0; row < 3 * scale; row++) {
+    const start = ((34 * scale + row) * width + 2 * scale) * 4;
+    rgba.copyWithin(((11 * scale + row) * width + 7 * scale) * 4, start, start + 24 * scale);
+  }
+  return rgba.subarray(0, width * width * 2);
+}
+
 // Java 1.15+ samples a single plane for each wing membrane. The Bedrock
 // dragon samples two neighboring 56x56 faces per plane, in the same order.
 export function copyDragonUnderside({ width, rgba }: DecodedRgbaImage) {

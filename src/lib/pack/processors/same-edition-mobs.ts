@@ -3,7 +3,7 @@ import { parseJsonc } from '../metadata';
 import type { BedrockSource } from '../pack-input';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../versions';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
-import { bedrockMobReleases, copyDragonUnderside } from './mob-sheets';
+import { bedrockMobReleases, copyDragonUnderside, projectCowMuzzle } from './mob-sheets';
 import type { planJavaEquipment } from './java-equipment';
 import { getBedrockModelBindings, getJavaCemBindings } from './model-texture-scope';
 import { projectLegacyHorse } from './legacy-horse';
@@ -13,7 +13,7 @@ import { bedrockMobSlots, javaMobSlots } from './same-edition-mob-paths';
 
 type Change = { target: string; bytes?: Uint8Array; warning?: string; skip?: string; archive?: boolean };
 type Entry = { path: string; stem: string; suffix: string; bytes: Uint8Array };
-type Family = { from: string; to: string; files: Entry[]; transform?: 'magma' | 'wolf' | 'dragon' };
+type Family = { from: string; to: string; files: Entry[]; transform?: 'magma' | 'wolf' | 'dragon' | 'muzzle' };
 
 const missing = 'No compatible mob slot in the target version; original file kept';
 const layout = 'Mob model or UV layout changed; original file kept for manual conversion';
@@ -129,10 +129,7 @@ function dragonWings(files: Entry[], downgrade: boolean, changes: Map<string, Ui
   }
 }
 
-// The same nine unmirrored boxes are used across JE 1.21.4 and BE 1.21.50.
-// Old top/bottom faces overlap; a downgrade is only possible when all
-// samples targeting the same texel agree, including material channels.
-function magmaCube(file: Entry, upgrade: boolean, width: number) {
+function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 1 | 2) {
   const { bytes, suffix } = file;
   const tga = suffix.endsWith('.tga');
   const size = tga && bytes.length >= 18
@@ -142,6 +139,12 @@ function magmaCube(file: Entry, upgrade: boolean, width: number) {
       size.height !== (upgrade ? size.width / 2 : size.width) || (!tga && bytes[24] > 8)) return null;
   const image = tga ? decodeTgaToRgba(bytes) : decodePngToRgbaSync(bytes);
   if (!image || image.width !== size.width || image.height !== size.height) return null;
+  if (muzzleDepth) {
+    const pixels = projectCowMuzzle(image, muzzleDepth, suffix.startsWith('_'));
+    return pixels && { width: image.width, bytes: (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(image.width, image.width / 2, pixels) };
+  }
+  // The same nine unmirrored magma boxes are used across JE 1.21.4 and BE 1.21.50.
+  // Old caps overlap; all samples targeting the same texel must agree, including materials.
   const scale = image.width / 64;
   const height = (upgrade ? 64 : 32) * scale;
   const src = new Uint32Array(image.rgba.buffer, image.rgba.byteOffset, image.width * image.height);
@@ -216,11 +219,12 @@ function readMaterial(path: string, bytes: Uint8Array, shared: Set<string>) {
   return data;
 }
 
-function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean) {
+function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean, projected?: Entry[]) {
   try {
     const json = parseJsonc(strFromU8(bytes)) as Record<string, Record<string, unknown>>;
     const set = json?.['minecraft:texture_set'];
     if (!set || Array.isArray(set) || typeof set !== 'object') return null;
+    if (projected && (typeof set.color !== 'string' || set.color.startsWith('#'))) return null;
     const old = from.replace(subpack, '');
     const next = to.replace(subpack, '');
     const before = old.slice(old.lastIndexOf('/') + 1);
@@ -230,6 +234,15 @@ function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean)
       const ref = set[key];
       if (typeof ref !== 'string' || ref.startsWith('#')) continue;
       const name = ref.replace(/^\.\//, '').replace(/(?:_(?:normal|heightmap|mers?))?(?:\.(?:png|tga))?$/, '');
+      if (projected) {
+        // Keep the original set if a channel points outside this family,
+        // to a missing file, or to an ambiguous PNG/TGA pair.
+        const local = ref.replace(/^\.\//, '').replace(/\.(png|tga)$/, '');
+        const slot = local.startsWith('textures/') ? local : old.slice(0, -before.length) + local;
+        const ext = ref.match(/\.(png|tga)$/)?.[0];
+        const peers = projected.filter(f => /\.(png|tga)$/.test(f.suffix) && f.path.slice(0, -4) === slot);
+        if (peers.length !== 1 || (ext && !peers[0].path.endsWith(ext)) || (key === 'color') !== (slot === old)) return null;
+      }
       if (name === old) set[key] = ref.replace(old, next);
       else if (name === before) set[key] = ref.replace(before, after);
       else if (remapUV || (!ref.startsWith('textures/') && old.slice(0, -before.length) !== next.slice(0, -after.length))) return null;
@@ -338,9 +351,13 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const incompatible = new Map<string, { skin: string; id: string; reason: string; equine?: boolean; bytes: Uint8Array }>();
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
+  const flattenCows = enableModelConversion && src < dst && crosses(java ? '1.21.5' : '1.26.50') &&
+    (java || (!unlisted && bedrockMobReleases.includes(source) && bedrockMobReleases.includes(target)));
+  const cows = new Set<string>();
+  let customCow = false;
   const shared = new Set(equipment?.blocked);
-  if (legacyTarget && spriteReferences) for (const path of spriteReferences) {
-    if (path.startsWith('assets/minecraft/textures/entity/')) shared.add(path.replace(/(?:_[ns])?\.png$/, ''));
+  if ((legacyTarget || flattenCows) && spriteReferences) for (const path of spriteReferences) {
+    if (path.startsWith(legacyTarget ? 'assets/minecraft/textures/entity/' : 'assets/minecraft/textures/entity/cow/')) shared.add(path.replace(/(?:_[ns])?\.png$/, ''));
   }
   if (equipment) for (const path of equipment.aliases.values()) shared.delete(path.slice(0, -4));
   const invalidSets = new Set<string>();
@@ -364,6 +381,15 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       // Legacy armor normalization must not collapse two distinct names on a no-op.
       if (java && m) plan.set(path, { target: path });
       continue;
+    }
+    if (flattenCows && !java && !customCow) {
+      const local = path.replace(subpack, '');
+      if (local !== path && local.startsWith('textures/entity/cow/')) customCow = true;
+      if (/^(?:models|entity|render_controllers|materials)\/.+\.(?:json|material)$/.test(local)) {
+        const refs = modelReferences(strFromU8(bytes));
+        customCow = !refs || /\/(?:cow|mooshroom)[._]/i.test(local) ||
+          /"(?:geometry\.|controller\.render\.|minecraft:)?(?:cow|mooshroom)[._":]/i.test(refs);
+      }
     }
     if (wolfBoundary) {
       const local = path.replace(subpack, '');
@@ -432,6 +458,24 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const stages = slots.get(name);
     const from = stages?.findLast(([id]) => src <= rank.get(id)!)?.[1];
     const to = stages?.findLast(([id]) => dst <= rank.get(id)!)?.[1];
+    if (flattenCows && name.startsWith('cow/')) {
+      // Only the active temperate adult and the two adult mooshroom
+      // coats have a flat equivalent. Names can stay equal across the UV change.
+      const key = stem(root, name);
+      cows.add(key);
+      let flat: string | undefined;
+      if (java && from === name) {
+        if (name === 'cow/temperate_cow' || name === 'cow/cow_temperate') flat = 'cow/cow';
+        else if (/^cow\/(?:(?:red|brown)_mooshroom|mooshroom_(?:red|brown))$/.test(name)) flat = to;
+      }
+      if (!java && /^cow\/(?:cow|mooshroom|brown_mooshroom)_v2$/.test(name)) flat = name.slice(0, -3);
+      if (flat) {
+        const group: Family = families.get(key) ?? { from: key, to: stem(root, flat), files: [], transform: 'muzzle' };
+        group.files.push({ path, stem: key, suffix, bytes });
+        families.set(key, group);
+        continue;
+      }
+    }
     if (java && source === '1.8.0' && name === 'zombie/zombie_villager' && to) {
       plan.set(path, { target: path, warning: 'Both zombie villager paths exist in this Java release. Active skin unverified; original kept' });
       continue;
@@ -512,6 +556,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const moves = new Map<string, string | null>();
   for (const { from, to, files, transform } of families.values()) {
     const magmaUV = transform === 'magma';
+    const muzzle = transform === 'muzzle';
     const primary = files.filter(f => f.stem === from);
     const hasColor = primary.some(f => f.suffix === '.png' || f.suffix === '.tga');
     const protectedRef = [from, to, ...files.map(f => f.stem)].some(s =>
@@ -520,6 +565,13 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     // A minimum alone cannot identify the active skin when both names exist.
     if (unlisted && primary.length !== files.length) warning = unverified;
     const changes = new Map<string, Uint8Array>();
+    if (muzzle) {
+      const model = from.includes('mooshroom') ? /^(?:mooshroom|mushroom_cow)\d*$/ : /^cow\d*$/;
+      if (customCow || [...bindings.identifiers].some(id => model.test(id))) warning = custom;
+      else if (to !== from && cows.has(to)) warning = 'Existing flat cow texture or companion takes priority; original files kept';
+      else if (!hasColor || new Set(primary.map(f => f.suffix.replace(/\.(?:png|tga)$/, ''))).size !== primary.length ||
+          primary.some(f => plan.get(f.path)?.warning)) warning = 'Missing or ambiguous cow texture or material; original files kept';
+    }
     if (transform === 'wolf') {
       const body = from.slice(0, -'_tame'.length);
       const skin = wolfSkins.get(body + '.png');
@@ -568,16 +620,16 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     for (const file of primary) {
       if (warning) break;
       if (file.suffix === '.texture_set.json') {
-        const updated = !invalidSets.has(file.path) && material(file.bytes, from, to, magmaUV);
+        const updated = !invalidSets.has(file.path) && material(file.bytes, from, to, magmaUV || muzzle, muzzle ? primary : undefined);
         if (updated) changes.set(file.path, updated);
         else warning = custom;
-      } else if (magmaUV) {
+      } else if (magmaUV || muzzle) {
         try {
           if (file.suffix.endsWith('.mcmeta')) {
             if (!isStaticMobMetadata(file.bytes)) warning = layout;
             continue;
           }
-          const image = magmaCube(file, src > dst, width);
+          const image = remapSheet(file, src > dst, width, muzzle ? (java ? 2 : 1) : undefined);
           if (image === 'shared') warning = legacyTarget
             ? 'Java 1.12.2 magma cube faces require different values for a shared texel' : layout;
           else if (!image) warning = layout;
@@ -592,16 +644,29 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     }
     if (!hasColor && primary.length !== files.length) warning ??= 'Source mob color missing; alternate names kept';
     if (magma && warning) override = null;
+    // A pack can already supply the 2:1 sheet under the unchanged name.
+    // Only an incompatible square color would bind to the wrong faces.
+    const raised = muzzle && from === to && warning === layout &&
+      primary.some(f => {
+        if (f.suffix !== '.png') return false;
+        const size = getPngDimensions(f.bytes);
+        return size && size.width === size.height && size.width % 64 === 0;
+      });
     const suffixes = new Set(primary.map(f => f.suffix));
     for (const { path, stem, suffix } of files) {
       if (warning) {
-        if (legacyTarget && magmaUV && warning !== custom) {
+        if (raised) {
+          plan.set(path, { target: path, archive: true, skip: 'Cannot bind a nonstandard raised muzzle sheet to a flat cow face' });
+        } else if (legacyTarget && magmaUV && warning !== custom) {
           plan.set(path, { target: path, archive: true, skip: warning + '. The underlying pack supplies the 1.12.2 magma cube.' });
         } else plan.set(path, { target: path, warning });
         continue;
       }
       if (stem !== from) {
         plan.set(path, { target: path, skip: 'Primary mob texture for the source version is already present' });
+      } else if (muzzle) {
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
+          warning: 'Partial cow projection. The flat head shows the muzzle front but has no separate side or cap faces.' });
       } else {
         const death = changes.has(path) && path.endsWith('/dragon_exploding.png');
         plan.set(path, { target: to + suffix, bytes: changes.get(path), warning: death
