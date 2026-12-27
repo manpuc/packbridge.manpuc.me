@@ -1,5 +1,6 @@
 import { strFromU8, strToU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
+import { getBedrockAtlasTile } from './animation';
 import type { BedrockSource } from '../pack-input';
 import { isSafePath, isUnsafeObjectKey } from '../security';
 import { BEDROCK_VERSIONS } from '../versions';
@@ -178,10 +179,11 @@ export function planBedrockAtlas(
   const removedIndices = new Set<string>();
   for (const [path, bytes] of files) {
     const lower = path.toLowerCase();
-    if (target && /^(?:textures\/)?flipbook_textures\.json$/.test(lower)) {
+    if (/^(?:textures\/)?flipbook_textures\.json$/.test(lower)) {
       try {
         const entries = parseJsonc(strFromU8(bytes));
         if (Array.isArray(entries)) docs.set(lower, entries);
+        else if (!targetId) warnings.set(lower, 'Invalid flipbook metadata');
       } catch {
         warnings.set(lower, 'Invalid flipbook metadata. Original file preserved');
       }
@@ -421,9 +423,9 @@ export function planBedrockAtlas(
         return;
       }
       const prior = bound.get(path);
-      // Several piston keys may deliberately share one image. Their Java
-      // outputs are independent, including the selected PBR channels.
-      if (block === 'piston' && prior?.canonical.startsWith('textures/blocks/piston_')) {
+      // A shared image may drive several independent Java faces.
+      if (prior?.face && (block === 'piston' && prior.canonical.startsWith('textures/blocks/piston_') ||
+          block === 'command block')) {
         (prior.peers ??= []).push({ canonical, tile: key });
         return;
       }
@@ -497,6 +499,78 @@ export function planBedrockAtlas(
       if (arm?.textures && arm.textures !== 'piston_top') {
         warnings.set('blocks.json', 'Custom piston collision override. No separate Java texture assumed');
         holdPistonAlias(arm.textures);
+      }
+    }
+    // A command block tile has a static atlas image and a separate
+    // flipbook. Java uses one sprite, with its animation beside it.
+    const books = ['textures/flipbook_textures.json', 'flipbook_textures.json'];
+    const invalidBook = books.some(file => warnings.has(file));
+    const strips = new Map<string, { path?: string; first: boolean; file: string }[]>();
+    for (const file of books) {
+      const entries = docs.get(file);
+      if (!Array.isArray(entries)) continue;
+      for (const e of entries) {
+        if (typeof e?.atlas_tile !== 'string') continue;
+        const paths = strips.get(e.atlas_tile) ?? [];
+        const raw = typeof e.flipbook_texture === 'string'
+          ? e.flipbook_texture.trim().replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase() : '';
+        const path = readPath(raw.startsWith('textures/') ? raw : 'textures/' + raw);
+        paths.push({ path, first: (e.atlas_index ?? 0) === 0 && (e.atlas_tile_variant ?? 0) === 0, file });
+        strips.set(e.atlas_tile, paths);
+      }
+    }
+    const directions = {
+      front: ['north'], back: ['south'], side: ['east', 'west'], conditional: ['up', 'down'],
+    };
+    for (const name of ['command_block', 'chain_command_block', 'repeating_command_block']) {
+      const desc = blocks?.[name] ?? blocks?.['minecraft:' + name];
+      const textures = desc?.textures;
+      for (const [role, sides] of Object.entries(directions)) {
+        const stem = 'textures/blocks/' + name + '_' + role;
+        const canonical = stem + '.png', still = stem + '_mipmap';
+        const tile = getBedrockAtlasTile(stem);
+        const keys = sides.map(side => {
+          if (textures === undefined) return tile;
+          if (typeof textures === 'string') return textures;
+          if (!textures || Array.isArray(textures) || typeof textures !== 'object') return null;
+          return Object.hasOwn(textures, side) ? textures[side] : tile;
+        });
+        const key = keys[0];
+        const valid = src && !invalidAtlas && !invalidBook && !(blocks?.[name] && blocks?.['minecraft:' + name]) &&
+          typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
+        const entries = valid ? strips.get(key) : undefined;
+        const explicit = valid && atlas && Object.hasOwn(atlas, key);
+        const base = explicit ? atlas[key]?.textures : valid && key === tile ? still : undefined;
+        const flat = Array.isArray(base) && base.length === 1 ? base[0] : base;
+        const selected = entries?.length === 1 && entries[0].first ? entries[0].path : undefined;
+        // A missing or ambiguous explicit strip must never fall back to a dormant file.
+        const inherited = !entries && valid && key === tile && material(stem);
+        const choice = entries ? selected : inherited ? stem : flat;
+        const chosen = readPath(choice);
+        const conflict = 'Unresolved Bedrock command block material or flipbook. No inactive substitute chosen';
+        const reason = valid && chosen && material(chosen.slice(0, -4))
+          ? 'Java command block has one texture per face. Other source preserved separately' : conflict;
+        held.set(still + '.png', reason);
+        if (!src) {
+          if (material(stem)) warnings.set(canonical, 'Unverified Bedrock command block layout. Check the flipbook');
+          continue;
+        }
+        for (const alias of keys) {
+          if (typeof alias !== 'string' || isUnsafeObjectKey(alias)) continue;
+          const values = atlas?.[alias]?.textures;
+          for (const ref of [...(strips.get(alias) ?? []).map(entry => entry.path), ...(Array.isArray(values) ? values : [values])]) {
+            const path = readPath(ref);
+            if (path?.startsWith('textures/blocks/') && !reserved(path)) held.set(path, reason);
+          }
+        }
+        if (!valid || !chosen || !material(chosen.slice(0, -4))) {
+          held.set(canonical, conflict);
+          if (entries) for (const entry of entries) warnings.set(entry.file, conflict);
+          else if (explicit) warnings.set(terrain, conflict);
+          continue;
+        }
+        bindFace('command block', role, canonical, key, choice);
+        if (!selected && !inherited) warnings.set(chosen, 'Only the static Bedrock command block material is present. Animation not inferred');
       }
     }
     for (const path of held.keys()) {

@@ -1640,3 +1640,154 @@ it('piston projects a single animated tile onto both consumers of that key', asy
     expect(read(out[stem + '.png.mcmeta']).animation).toMatchObject({ frametime: 5, frames: [2, 0] });
   }
 });
+
+const commandBook = 'textures/flipbook_textures.json';
+const commandBase = blocks + 'chain_command_block_conditional';
+const commandKey = 'command_block_chain_conditional_side';
+const commandSheet = image(16, 48, 78);
+const commandTile = (path: string, tile = commandKey) => ({
+  atlas_tile: tile, flipbook_texture: path, ticks_per_frame: 7, blend_frames: true, frames: [2, 0, 1],
+});
+
+it.each([false, true])('uses the selected command block strip, its frames and its material (reverse=%s)', async reverse => {
+  const dest = tex + 'blocks/chain_command_block_conditional';
+  const alt = blocks + 'moon';
+  const still = commandBase + '_mipmap';
+  const files = {
+    [terrain]: data({ [commandKey]: { textures: still } }),
+    [commandBook]: json([commandTile(alt)]),
+    [commandBase + '.png']: image(16, 48, 99),
+    [still + '.png']: second, [still + '_normal.png']: second,
+    [alt + '.png']: commandSheet, [alt + '_normal.png']: image(16, 48, 77),
+  };
+  const { out, report } = await run('BE:1.26.70', '1.12.2', files, { enablePbrConversion: true }, reverse);
+  expect(out[dest + '.png']).toEqual(commandSheet);
+  expect(read(out[dest + '.png.mcmeta']).animation).toEqual({ frametime: 7, interpolate: true, frames: [2, 0, 1] });
+  expect(decodePngToRgbaSync(out[dest + '_n.png'])?.rgba[0]).toBe(77);
+  expect(Object.keys(out).filter(p => p.startsWith(tex) && /moon|_mipmap/.test(p))).toEqual([]);
+  for (const file of [still, commandBase]) {
+    expect(report.details.some(d => d.filename === file + '.png' && d.status === 'skipped' && d.warning)).toBe(true);
+  }
+});
+
+it.each(['1.12.0', '1.20.0', '1.26.70'])('keeps a standalone Bedrock command fallback visible with a warning (%s)', async source => {
+  const dest = tex + 'block/repeating_command_block_front';
+  const color = blocks + 'repeating_command_block_front_mipmap.png';
+  const { out, report } = await run('BE:' + source, '26.4.0', { [color]: first });
+  expect(out[dest + '.png']).toEqual(first);
+  expect(out[dest + '.png.mcmeta']).toBeUndefined();
+  expect(out[dest + '_mipmap.png']).toBeUndefined();
+  expect(report.details.some(d => d.filename === color && d.warning && /static/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it.each([false, true])('resolves a shared animated command block alias without choosing an arbitrary frame list (reverse=%s)', async reverse => {
+  const path = blocks + 'pulse';
+  const { out } = await run('BE:1.19.0', '26.4.0', {
+    [path + '.png']: commandSheet, [commandBook]: json([
+      commandTile(path), { ...commandTile(path, 'command_block_front'), frames: [0, 1], ticks_per_frame: 11 },
+    ]),
+  }, {}, reverse);
+  for (const [id, speed] of [['chain_command_block_conditional', 7], ['command_block_front', 11]] as const) {
+    const target = tex + 'block/' + id + '.png';
+    expect(out[target]).toEqual(commandSheet);
+    expect(read(out[target + '.mcmeta']).animation.frametime).toBe(speed);
+  }
+});
+
+it.each([false, true])('holds unresolved command strips without resurrecting dormant images (reverse=%s)', async reverse => {
+  const other = blocks + 'pulse';
+  const files = {
+    [blocks + 'stone.png']: second, [commandBase + '.png']: first,
+    [commandBase + '_mipmap.png']: second,
+  };
+  for (const book of [[commandTile(other)], [commandTile(other), commandTile(commandBase)]]) {
+    const { out, report } = await run('BE:1.26.70', '26.4.0', {
+      ...files, [commandBook]: json(book),
+      ...book.length > 1 ? { [other + '.png']: commandSheet } : {},
+    }, {}, reverse);
+    expect(out[tex + 'block/stone.png']).toEqual(second);
+    expect(Object.keys(out).filter(p => p.startsWith(tex) && /command_block|pulse/.test(p))).toEqual([]);
+    expect(report.details.some(d => d.warning && /command/i.test(d.reason ?? ''))).toBe(true);
+  }
+});
+
+it.each([0, 1])('binds relative flipbook paths only for command tile index zero (%s)', async index => {
+  const { out, report } = await run('BE:1.26.70', '26.4.0', {
+    [blocks + 'stone.png']: first, [commandBase + '.png']: first, [blocks + 'pulse.png']: commandSheet,
+    [commandBook]: json([{ ...commandTile('blocks/pulse'), atlas_index: index }]),
+    [blocks + 'independent.png']: first,
+  });
+  const dest = tex + 'block/chain_command_block_conditional.png';
+  expect(out[tex + 'block/independent.png']).toEqual(first);
+  expect(out[tex + 'block/pulse.png']).toBeUndefined();
+  if (index === 0) {
+    expect(out[dest]).toEqual(commandSheet);
+    expect(read(out[dest + '.mcmeta']).animation.frames).toEqual([2, 0, 1]);
+  } else {
+    expect(out[dest]).toBeUndefined();
+    expect(report.details.some(d => d.filename === blocks + 'pulse.png' && d.warning)).toBe(true);
+  }
+});
+
+it('does not let an absent command strip suppress a different tile in the same flipbook', async () => {
+  const pump = blocks + 'command_block_front';
+  const { out, report } = await run('BE:1.26.70', '26.4.0', {
+    [pump + '.png']: commandSheet, [commandBase + '.png']: first,
+    [commandBook]: json([commandTile(blocks + 'missing'), commandTile(pump, 'command_block_front')]),
+  });
+  expect(read(out[tex + 'block/command_block_front.png.mcmeta']).animation).toMatchObject({ frametime: 7, frames: [2, 0, 1] });
+  expect(out[tex + 'block/chain_command_block_conditional.png']).toBeUndefined();
+  expect(report.details.some(d => d.filename === commandBase + '.png' && d.warning)).toBe(true);
+  expect(report.details.some(d => d.filename === commandBook && d.warning && d.reason?.includes('Unresolved'))).toBe(true);
+});
+
+it.each([false, true])('retains every available role of a shared command block and a different block (reverse=%s)', async reverse => {
+  const src = blocks + 'signal';
+  for (const tile of ['piston_bottom', 'stonecutter2_top']) {
+    const other = tile === 'piston_bottom' ? tile : 'stonecutter_top';
+    for (const target of ['1.8.0', '1.12.2', '1.14.0', '26.4.0']) {
+      const { out, report } = await run('BE:1.26.70', target, {
+        [blocks + 'stone.png']: second, [src + '.png']: commandSheet,
+        [src + '_normal.png']: image(16, 48, 103),
+        [terrain]: data({ [tile]: { textures: src } }),
+        [commandBook]: json([commandTile(src), { ...commandTile(src, tile), ticks_per_frame: 11 }]),
+      }, { enablePbrConversion: true }, reverse);
+      const pre = tex + (target === '1.8.0' || target === '1.12.2' ? 'blocks/' : 'block/');
+      expect(out[pre + 'stone.png']).toEqual(second);
+      const faces = [
+        ['chain_command_block_conditional', target !== '1.8.0', 7],
+        [other, tile === 'piston_bottom' || pre === tex + 'block/', 11],
+      ] as const;
+      for (const [id, active, speed] of faces) {
+        const name = pre + id;
+        expect(out[name + '.png']).toEqual(active ? commandSheet : undefined);
+        expect(!!out[name + '_n.png']).toBe(active);
+        if (active) expect(read(out[name + '.png.mcmeta']).animation.frametime).toBe(speed);
+        else expect(out[name + '.png.mcmeta']).toBeUndefined();
+      }
+      if (faces.some(([, active]) => !active)) expect(report.details.some(d => d.filename === src + '.png' && d.warning)).toBe(true);
+    }
+  }
+});
+
+it('does not apply conflicting command block atlas indices to an unambiguous face', async () => {
+  const src = blocks + 'apart';
+  const { out, report } = await run('BE:1.26.70', '26.4.0', {
+    [blocks + 'stone.png']: first, [src + '.png']: commandSheet,
+    [commandBook]: json([{ ...commandTile(src), atlas_index: 0, atlas_tile_variant: 1 }]),
+  });
+  expect(out[tex + 'block/chain_command_block_conditional.png']).toBeUndefined();
+  expect(out['packbridge-originals/' + src + '.png']).toEqual(commandSheet);
+  expect(report.details.some(d => d.filename === commandBook && d.warning)).toBe(true);
+});
+
+it.each([false, true])('holds a static command block face whose target has no split sprite (pbr=%s)', async pbr => {
+  const stem = commandBase + '_mipmap';
+  const { out, report } = await run('BE:1.26.70', '1.8.0', {
+    [blocks + 'stone.png']: second, [stem + '.png']: first, [stem + '_normal.png']: second,
+  }, { enablePbrConversion: pbr });
+  expect(out[tex + 'blocks/stone.png']).toEqual(second);
+  expect(out['packbridge-originals/' + stem + '.png']).toEqual(first);
+  expect(Object.keys(out).filter(path => path.startsWith(tex) && path.includes('command_block'))).toEqual([]);
+  expect(report.details.filter(d => d.filename === stem + '.png')).toMatchObject([{ status: 'skipped', warning: true }]);
+});
