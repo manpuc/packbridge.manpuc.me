@@ -668,6 +668,11 @@ export function hasPigOverlay(image: DecodedRgbaImage) {
   return false;
 }
 
+export function pigSaddleFace(x: number, y: number, scale: number) {
+  return y >= 16 * scale ? y < 32 * scale && x >= 28 * scale
+    : y >= 8 * scale && x >= 36 * scale && x < 56 * scale;
+}
+
 // controller.render.pig selects the entire saddled skin, unlike the later
 // controller.render.saddle which draws a second body box. Only changes on
 // the 10×16×8 body net can be a separate Java saddle.
@@ -690,9 +695,7 @@ function convertSaddledPig(
       const a = rgba[at + 3], b = body.rgba[at + 3];
       if (toBedrock ? !a : a === b && (!a || (rgba[at] === body.rgba[at] &&
           rgba[at + 1] === body.rgba[at + 1] && rgba[at + 2] === body.rgba[at + 2]))) continue;
-      const onBody = y >= 16 * scale ? y < 32 * scale && x >= 28 * scale
-        : y >= 8 * scale && x >= 36 * scale && x < 56 * scale;
-      if (!onBody || a !== 255 || b !== 255) {
+      if (!pigSaddleFace(x, y, scale) || a !== 255 || b !== 255) {
         return { files: [], warning: 'Saddle and pig body have incompatible opacity or differences outside the body UVs' };
       }
       out.set(rgba.subarray(at, at + 4), at);

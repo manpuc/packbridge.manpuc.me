@@ -3,7 +3,7 @@ import { parseJsonc } from '../metadata';
 import type { BedrockSource } from '../pack-input';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../versions';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
-import { bedrockMobReleases, copyDragonUnderside, hasPigOverlay, projectCowMuzzle } from './mob-sheets';
+import { bedrockMobReleases, copyDragonUnderside, hasPigOverlay, pigSaddleFace, projectCowMuzzle } from './mob-sheets';
 import type { planJavaEquipment } from './java-equipment';
 import { getBedrockModelBindings, getJavaCemBindings } from './model-texture-scope';
 import { projectLegacyHorse } from './legacy-horse';
@@ -217,6 +217,74 @@ function magmaOverride(models: [string, Uint8Array][], upgrade: boolean, compati
   return result;
 }
 
+// In the old controller the mounted texture replaces all seven boxes.
+// The new controller draws an inflated body 24 texels below the first net.
+// Work out coverage from color once, never from the alpha of a material channel.
+function pigSaddleCanvas(files: Entry[], skin: Entry[], upgrade: boolean, changes: Map<string, Uint8Array>) {
+  const mismatch = 'Pig saddle requires a matching body, resolution and material channels; originals kept';
+  const extent = 'Pig saddle has translucent or independent artwork outside the opaque body mask; originals kept';
+  const role = (f: Entry) => f.suffix.replace(/\.(?:png|tga)$/, '');
+  const body = new Map(skin.map(f => [role(f), f]));
+  if (files.length !== skin.length || files.some(f => !body.has(role(f)))) return mismatch;
+  try {
+    const mounted = files.find(f => !role(f));
+    if (!mounted) return mismatch;
+    const image = readSheet(mounted, upgrade, 0);
+    if (!image) return mismatch;
+    const w = image.width, scale = w / 64, offset = w * 24 * scale;
+    const half = w * w / 2;
+    const mask = new Uint8Array(half);
+    let found = false;
+    for (const file of [mounted, ...files.filter(f => f !== mounted)]) {
+      const kind = role(file), base = body.get(kind)!;
+      if (kind === '.texture_set.json') {
+        // A uniform channel cannot be layered like the two matching rasters.
+        for (const f of [file, base]) {
+          const data = parseJsonc(strFromU8(f.bytes)) as Record<string, Record<string, unknown>>;
+          const set = data['minecraft:texture_set'];
+          if (Object.keys(set).length !== body.size - 1 || ('normal' in set && 'heightmap' in set) ||
+              ('metalness_emissive_roughness' in set && 'metalness_emissive_roughness_subsurface' in set)) return mismatch;
+          for (const [key, ref] of Object.entries(set)) {
+            if (key === 'color') continue; // validated by material()
+            const channel = key === 'metalness_emissive_roughness' ? 'mer'
+              : key === 'metalness_emissive_roughness_subsurface' ? 'mers'
+              : key === 'normal' || key === 'heightmap' ? key : undefined;
+            if (!channel || typeof ref !== 'string' || !body.has('_' + channel) ||
+                !ref.replace(/\.(png|tga)$/, '').endsWith('_' + channel)) return mismatch;
+          }
+        }
+        continue;
+      }
+      const layer = file === mounted ? image : readSheet(file, upgrade, w);
+      const source = readSheet(base, upgrade, w);
+      if (!layer || !source) return mismatch;
+      const out = upgrade ? new Uint8Array(w * w * 4) : source.rgba.slice(0, half * 4);
+      if (!kind) {
+        for (let i = 0; i < layer.rgba.length / 4; i++) {
+          const p = i * 4, a = layer.rgba[p + 3];
+          const cell = upgrade ? i : i - offset;
+          const b = source.rgba[cell * 4 + 3];
+          if (upgrade ? a === b && (!a || (layer.rgba[p] === source.rgba[p] &&
+              layer.rgba[p + 1] === source.rgba[p + 1] && layer.rgba[p + 2] === source.rgba[p + 2])) : !a) continue;
+          if (a !== 255 || b !== 255 || !pigSaddleFace(cell % w, Math.floor(cell / w), scale)) return extent;
+          mask[cell] = 1;
+          found = true;
+        }
+        if (!found) return 'No separate visible pig saddle pixels could be identified; originals kept';
+      }
+      for (let i = 0; i < half; i++) {
+        if (!mask[i]) continue;
+        const p = (upgrade ? i : i + offset) * 4;
+        out.set(layer.rgba.subarray(p, p + 4), (upgrade ? i + offset : i) * 4);
+      }
+      const encode = file.suffix.endsWith('.tga') ? encodeRgbaToTgaSync : encodeRgbaToPngSync;
+      changes.set(file.path, encode(w, upgrade ? w : w / 2, out));
+    }
+  } catch {
+    return mismatch;
+  }
+}
+
 function readMaterial(path: string, bytes: Uint8Array, shared: Set<string>) {
   const data = parseTextureSetJson(strFromU8(bytes));
   if (!data || (!data.color && !data.colorUniform)) return null;
@@ -368,6 +436,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   let customCow = false;
   const pigBoundary = !java && crosses('1.26.50');
   let customPig = false;
+  let customSaddle = false;
+  let pigBody: Family | undefined;
+  let pigSaddle: Family | undefined;
   const shared = new Set(equipment?.blocked);
   if ((legacyTarget || flattenCows) && spriteReferences) for (const path of spriteReferences) {
     if (path.startsWith(legacyTarget ? 'assets/minecraft/textures/entity/' : 'assets/minecraft/textures/entity/cow/')) shared.add(path.replace(/(?:_[ns])?\.png$/, ''));
@@ -399,10 +470,12 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       const local = path.replace(subpack, '');
       if (local !== path && local.startsWith('textures/entity/cow/')) customCow = true;
       if (local !== path && local.startsWith('textures/entity/pig/')) customPig = true;
+      if (local !== path && local.startsWith('textures/entity/saddle_v2')) customSaddle = true;
       if (/^(?:models|entity|render_controllers|materials)\/.+\.(?:json|material)$/.test(local)) {
         const refs = modelReferences(strFromU8(bytes));
         customCow ||= !refs || /\/(?:cow|mooshroom)[._]/i.test(local) ||
           /"(?:geometry\.|controller\.render\.|minecraft:)?(?:cow|mooshroom)[._":]/i.test(refs);
+        customSaddle ||= !refs || /\/saddle[._]/i.test(local) || /"controller\.render\.saddle[."]/i.test(refs);
         customPig ||= !refs || /\/pig[._]/i.test(local) ||
           /"(?:geometry\.|controller\.render\.|minecraft:)?pig[._":]/i.test(refs);
       }
@@ -496,7 +569,8 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       plan.set(path, { target: path, warning: 'Both zombie villager paths exist in this Java release. Active skin unverified; original kept' });
       continue;
     }
-    const pig = pigBoundary && stages?.[0][1] === 'pig/pig';
+    const saddle = pigBoundary && stages?.[0][1] === 'pig/pig_saddle';
+    const pig = saddle || (pigBoundary && stages?.[0][1] === 'pig/pig');
     if (pig && (!enableModelConversion || nearby || unlisted)) {
       plan.set(path, { target: path, warning: enableModelConversion ? unverified : 'Pig UV conversion requires model Beta; original kept' });
       continue;
@@ -507,7 +581,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         (crosses('1.14.0') && /^(?:villager\/villager|zombie_villager\/zombie_villager)$/.test(name)) ||
         (crosses('1.19.3') && /^illager\/vex(?:_charging)?$/.test(name)) ||
         (crosses('1.20.3') && (name === 'bat' || name === 'bat/bat'))
-      : (crosses('1.26.50') && /^(?:cow\/(?:cow|mooshroom|brown_mooshroom)|pig\/pig_saddle|rabbit\/(?:blackrabbit|brown|gold|salt|toast|white|white_splotched)|saddle)$/.test(name)) ||
+      : (crosses('1.26.50') && /^(?:cow\/(?:cow|mooshroom|brown_mooshroom)|rabbit\/(?:blackrabbit|brown|gold|salt|toast|white|white_splotched)|saddle)$/.test(name)) ||
         (crosses('1.20.0') && /^vex\/vex(?:_charging)?$/.test(name)) ||
         (crosses('1.26.50') && name === 'ghast/ghast_shooting') ||
         (crosses('1.20.50') && (name === 'bat' || name === 'bat_v2')) ||
@@ -544,10 +618,20 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       continue;
     }
     const key = stem(root, from);
-    const group: Family = families.get(key) ?? { from: key, to: stem(root, to), files: [], transform };
+    if (saddle && subpack.test(path)) {
+      plan.set(path, { target: path, warning: custom });
+      continue;
+    }
+    const group: Family = (saddle ? pigSaddle : families.get(key)) ?? { from: key, to: stem(root, to), files: [], transform };
     group.files.push({ path, stem: stem(root, name), suffix, bytes });
-    families.set(key, group);
+    if (saddle) pigSaddle = group;
+    else {
+      if (pig && !subpack.test(path)) pigBody = group;
+      families.set(key, group);
+    }
   }
+  // Validate the selected body and its companions first, regardless of ZIP order.
+  if (pigSaddle) families.set(pigSaddle.from, pigSaddle);
   const magmaBoundary = !java && (crosses('1.21.50') || crosses('1.26.50'));
   if (!families.size && !incompatible.size && !(magmaBoundary && models.length)) return plan;
 
@@ -688,7 +772,16 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         }
       }
     }
-    if (pig && !warning && !pigCanvas(primary, src > dst, changes, pigOriginals)) warning = layout;
+    const mounted = pigSaddle?.from === from;
+    if (pig && !warning) {
+      if (mounted) {
+        const skin = pigBody;
+        if (customSaddle) warning = custom;
+        else if (!skin || skin.files.some(f => plan.get(f.path)?.target !== skin.to + f.suffix)) {
+          warning = 'Pig saddle requires a compatible body selected for the same version; originals kept';
+        } else warning = pigSaddleCanvas(primary, skin.files, src > dst, changes);
+      } else if (!pigCanvas(primary, src > dst, changes, pigOriginals)) warning = layout;
+    }
     if (!hasColor && primary.length !== files.length) warning ??= 'Source mob color missing; alternate names kept';
     if (magma && warning) override = null;
     // A pack can already supply the 2:1 sheet under the unchanged name.
@@ -711,6 +804,10 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       }
       if (stem !== from) {
         plan.set(path, { target: path, skip: 'Primary mob texture for the source version is already present' });
+      } else if (mounted) {
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true, warning: src > dst
+          ? 'Extracted different saddle pixels only. Matching colors cannot identify coverage. All adult coats share this overlay.'
+          : 'Flattened the saddle onto the temperate skin. Separate height and other coats are not retained.' });
       } else if (pigOriginals.has(path)) {
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
           warning: 'Unused lower pig pixels have no legacy slot. Full sheet archived' });

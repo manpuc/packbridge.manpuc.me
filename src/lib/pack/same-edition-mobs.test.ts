@@ -1438,3 +1438,104 @@ it('keeps lower channel data and hidden RGB recoverable when shrinking the Bedro
     expect(read(out[bePig + suffix])!.rgba).toEqual(pixels.slice(0, 8192));
   }
 });
+
+const oldMount = bePig + '_saddle', newMount = be + 'saddle_v2';
+
+function pigPair(scale: number, upgrade: boolean) {
+  const width = 64 * scale, size = width * width * 4;
+  const skin = new Uint8Array(size / 2), gear = new Uint8Array(size);
+  for (let i = 0; i < skin.length; i += 4) {
+    skin[i] = i / 4;
+    skin[i + 1] = i / 4 / width;
+    skin[i + 2] = 36;
+    skin[i + 3] = 255;
+  }
+  skin[3] = 0;
+  const mounted = skin.slice();
+  // The two end caps, both sides, front and rear in the legacy body net.
+  for (const [x, y] of [[36, 8], [55, 15], [28, 16], [45, 31], [53, 31], [63, 31]]) {
+    const i = (((y + 1) * scale - 1) * width + (x + 1) * scale - 1) * 4;
+    const mark = [228, x, y, 255];
+    mounted.set(mark, i);
+    gear.set(mark, i + 24 * width * scale * 4);
+  }
+  const full = new Uint8Array(size);
+  full.set(skin);
+  const from = upgrade ? bePig : bePig + '_v3', src = upgrade ? oldMount : newMount;
+  const to = upgrade ? bePig + '_v3' : bePig, dst = upgrade ? newMount : oldMount;
+  const h = upgrade ? width / 2 : width;
+  const input = {
+    [from + '.png']: encodeRgbaToPngSync(width, h, upgrade ? skin : full),
+    [src + '.tga']: encodeRgbaToTgaSync(width, h, upgrade ? mounted : gear),
+    'textures/textures_list.json': json([from, src + '.tga']),
+  };
+  return { input, src, dst, from, to, width, h, expected: upgrade ? gear : mounted };
+}
+
+it.each([1, 2, 3, 4, 8, 16].flatMap(scale => [true, false].map(upgrade => ({ scale, upgrade }))))(
+  'moves all six Bedrock pig saddle faces at $scale× with upgrade=$upgrade', async ({ scale, upgrade }) => {
+    const { input, src, dst, to, width, expected } = pigPair(scale, upgrade);
+    const { out, report } = await run('be', upgrade ? '1.21.50' : '1.26.70', upgrade ? '1.26.50' : '1.20.80',
+      input, true, true, !upgrade);
+    expect(out[dst + '.tga']).toBeDefined();
+    const img = decodeTgaToRgba(out[dst + '.tga'])!;
+    expect([img.width, img.height]).toEqual([width, upgrade ? width : width / 2]);
+    expect(img.rgba.every((v, i) => v === expected[i])).toBe(true);
+    expect(out['packbridge-originals/' + src + '.tga'].every((v, i) => v === input[src + '.tga'][i])).toBe(true);
+    expect(parseJsonc(strFromU8(out['textures/textures_list.json']))).toEqual([to, dst + '.tga']);
+    const details = report.details.filter(d => d.filename === src + '.tga');
+    expect(details).toHaveLength(1);
+    expect(details[0]).toMatchObject({ status: 'converted', warning: true, outputPath: dst + '.tga' });
+  });
+
+it('moves matched Bedrock pig saddle channels using the color mask, including transparent channel data', async () => {
+  for (const upgrade of [true, false]) {
+    const { input, from, src, dst, width, h } = pigPair(1, upgrade);
+    const set = (p: string) => json({ 'minecraft:texture_set': {
+      color: p, metalness_emissive_roughness: p + '_mer',
+    } });
+    const skin = new Uint8Array(64 * 32 * 4).fill(89);
+    const body = new Uint8Array(width * h * 4);
+    body.set(skin);
+    const saddle = upgrade ? skin.slice() : new Uint8Array(width * h * 4);
+    const idx = ((upgrade ? 8 : 32) * 64 + 36) * 4;
+    saddle.set([118, 61, 57, 0], idx);
+    const { out } = await run('be', upgrade ? '1.21.50' : '1.26.70', upgrade ? '1.26.50' : '1.21.50', {
+      ...input, [from + '.texture_set.json']: set(from), [src + '.texture_set.json']: set(src),
+      [from + '_mer.png']: encodeRgbaToPngSync(width, h, body), [src + '_mer.png']: encodeRgbaToPngSync(width, h, saddle),
+    }, true, false, true);
+    const at = ((upgrade ? 32 : 8) * 64 + 36) * 4;
+    expect(out[dst + '_mer.png']).toBeDefined();
+    const img = decodePngToRgbaSync(out[dst + '_mer.png'])!;
+    expect(Array.from(img.rgba.slice(at, at + 4))).toEqual([118, 61, 57, 0]);
+    expect(img.rgba[0]).toBe(upgrade ? 0 : 89);
+    expect(parseJsonc(strFromU8(out[dst + '.texture_set.json']))).toEqual(parseJsonc(strFromU8(set(dst))));
+  }
+});
+
+it('never mistakes an independent skin or an unsupported pig material for a saddle', async () => {
+  for (const upgrade of [true, false]) {
+    const { input, src, from, dst, width, h } = pigPair(1, upgrade);
+    const changed = (offset: number, alpha: number) => {
+      const img = decodeTgaToRgba(input[src + '.tga'])!;
+      img.rgba.set([173, 8, 7, alpha], offset * 4);
+      return encodeRgbaToTgaSync(width, h, img.rgba);
+    };
+    for (const reverse of [false, true]) for (const extra of [
+      { [src + '.tga']: changed(15, 255) },
+      { [src + '.tga']: changed((upgrade ? 8 : 32) * 64 + 36, 151) },
+      { [dst + '.png']: alt }, { [src + '.png']: png }, { [from + '.tga']: tga }, { [src + '_normal.png']: png },
+      { [from + '_normal.png']: input[from + '.png'], [src + '_normal.tga']: input[src + '.tga'],
+        [from + '.texture_set.json']: json({ 'minecraft:texture_set': { color: from } }),
+        [src + '.texture_set.json']: json({ 'minecraft:texture_set': { color: src, normal: src + '_normal' } }) },
+      { 'render_controllers/override.json': json({ render_controllers: { 'controller.render.saddle': {} } }) },
+    ] as Record<string, Uint8Array>[]) {
+      const files = { ...input, ...extra };
+      const { out, report } = await run('be', upgrade ? '1.20.80' : '1.26.70', upgrade ? '1.26.70' : '1.20.80',
+        files, true, false, reverse);
+      expect(out[dst + '.tga']).toBeUndefined();
+      expect(out[src + '.tga']).toEqual(files[src + '.tga']);
+      expect(report.details.find(d => d.filename === src + '.tga')?.warning).toBe(true);
+    }
+  }
+});

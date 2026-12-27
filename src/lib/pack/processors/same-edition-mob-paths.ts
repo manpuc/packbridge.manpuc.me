@@ -52,6 +52,7 @@ for (const state of ['exposed', 'oxidized', 'weathered']) {
 }
 bedrock(['1.12.0', 'wolf/wolf_tame']);
 bedrock(['1.12.0', 'pig/pig'], ['1.26.50', 'pig/pig_v3']);
+bedrock(['1.12.0', 'pig/pig_saddle'], ['1.26.50', 'saddle_v2']);
 for (const color of ['ashen', 'black', 'chestnut', 'rusty', 'snowy', 'spotted', 'striped', 'woods']) {
   for (const state of ['', '_angry', '_tame']) {
     const name = 'wolf/wolf_' + color + state;
@@ -340,7 +341,7 @@ available(bedrockMobSlots, '1.26.50', `
   rabbit/rabbit_black rabbit/rabbit_black_baby rabbit/rabbit_brown rabbit/rabbit_brown_baby rabbit/rabbit_gold
   rabbit/rabbit_gold_baby rabbit/rabbit_salt rabbit/rabbit_salt_baby rabbit/rabbit_toast rabbit/rabbit_toast_baby
   rabbit/rabbit_white rabbit/rabbit_white_baby rabbit/rabbit_white_splotched rabbit/rabbit_white_splotched_baby
-  saddle_v2 sheep/sheep_baby sniffer/snifflet squid/squid_baby strider/strider_baby strider/strider_cold_baby
+  sheep/sheep_baby sniffer/snifflet squid/squid_baby strider/strider_baby strider/strider_cold_baby
   sulfur_cube/sulfur_cube_inner sulfur_cube/sulfur_cube_inner_small sulfur_cube/sulfur_cube_outer
   sulfur_cube/sulfur_cube_outer_small sulfur_cube/sulfur_cube_tnt turtle/sea_turtle_baby
   villager2/biomes/biome_desert_baby villager2/biomes/biome_jungle_baby villager2/biomes/biome_plains_baby
