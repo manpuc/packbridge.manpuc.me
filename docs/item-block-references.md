@@ -55,6 +55,13 @@
 - 1.19.0 からは元の2種だけ専用の地形キーへ接続し、追加された吊り看板の既定を残す。逆向きでは元の板材を地形に指定する。独自のキーと明示参照が優先。既存の共通キーの指定が吊り看板にも効く場合や、画像欠損、競合、未照合版は警告を確認する。
 - 1.19.x 途中の切替時期は未確定。出力 ZIP の参照を通した合成画像を比較している。実機でのパーティクル・文字編集・光源・下位パック併用は別に確認する。
 
+### 旧式の石切台と現行の石切台
+
+- Bedrock の [ブロック定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/blocks.json) は旧式の `stonecutter` と作業台の `stonecutter_block` を区別する。後者の上・下・南北・東西は [地形アトラス](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json) の `stonecutter2_top / bottom / side / saw` を参照する。[刃の定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/flipbook_textures.json) はコマ 0, 1, 2 を各1ティックで使う。[1.20.0以降の公式サンプル](https://github.com/Mojang/bedrock-samples/tree/60083d4b1d4a62bc88f71636a23992b750d659d1/resource_pack) 8版と[旧版の補助索引](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/db6c57e9a7d5b470471c120dc966745e17266062/blocks.json) 5版で一致。1.17.0、1.26.71、一覧外の自動推定は未照合。
+- Java は1.14から作業台の1種類。[1.14のモデル](https://github.com/misode/mcmeta/blob/379009d77a04bffc05ea7ed86b96a0afbe36ae40/assets/minecraft/models/block/stonecutter.json) から [26.4](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/block/stonecutter.json) までの26版で、天面・下面は16×16、側面は下9行、両側から見る刃は (1,9) から14×7。刃の南面は1.14〜1.16.2の採用4版で左から右、1.17以降の22版で左右反転。1枚の画像を使うため片面の変化を画像全体の反転では補えない。アイテムも [1.21.4の定義](https://github.com/misode/mcmeta/blob/12b05227c31b64d4d5fd7cf3696e750e8ab5cd4a/assets/minecraft/items/stonecutter.json) などを通じ同じモデルを使う。Java は版固定の補助メタデータで照合し、クライアントの描画は未確認。
+- Bedrock → Java で旧式の面だけを同名の作業台に転用しない。作業台が明示参照した画像は旧名でも使い、色と同じ採用元の法線・コマ設定を調べる。旧式の独立したブロック、Java 1.13以前に作業台がないこと、別名の共有・複数候補を解決できないことは別の理由。元画像の退避を成功に含めない。共有画像の複数の宛先への展開は未実装。
+- 再現は下記のテストに `-t stonecutter` を追加する。実機では使い捨てワールドで単独パックを有効にし、設置した4方位の上下面・側面・刃の両面とアニメーション、持ち物・手持ち、破壊時の下面、無関係な鉱石ブロックを確認する。
+
 ### 照合範囲の更新方法
 
 [固定リビジョン一覧](same-edition-mobs.md#検査に使った版の固定先)と同じ版で、JE は `assets/minecraft`、BE はリソースパックのルートを起点にする。JE 32枠は補助資料。BE は公式試料8枠、旧版の補助資料5枠。BE 1.17.0 と 1.26.71 は厳密な資料がないため、近接版を登録の根拠から外す。選択枠ごとの比較であり、間のパッチ版すべてを検査したわけではない。

@@ -1294,3 +1294,132 @@ it('keeps incomplete mangrove sign metadata intact instead of activating the oth
   expect(out[mangroveSign + '.texture_set.json']).toEqual(custom);
   expect(report.details.some(d => d.warning && d.reason?.includes('mangrove'))).toBe(true);
 });
+
+const cutter = tex + 'block/stonecutter_';
+const oldCutter = blocks + 'stonecutter_';
+const station = blocks + 'stonecutter2_';
+
+it.each([false, true])('stonecutter uses the workstation, not the legacy cube, for color and normals (reverse=%s)', async reverse => {
+  const files: Files = { [blocks + 'stone.png']: first };
+  for (const face of ['top', 'bottom', 'side', 'other_side']) files[oldCutter + face + '.png'] = first;
+  files[oldCutter + 'top_normal.png'] = first;
+  const only = await run('BE:1.12.0', '1.14.0', files, { enablePbrConversion: true }, reverse);
+  expect(Object.keys(only.out).filter(p => p.startsWith(cutter))).toEqual([]);
+  for (const path of Object.keys(files).slice(1)) {
+    expect(only.out['packbridge-originals/' + path]).toEqual(files[path]);
+    expect(only.report.details.filter(d => d.filename === path)).toMatchObject([{ status: 'skipped', warning: true }]);
+  }
+  for (const face of ['top', 'bottom', 'side']) files[station + face + '.png'] = second;
+  files[station + 'top_normal.png'] = second;
+  const both = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion: true }, reverse);
+  for (const face of ['top', 'bottom', 'side']) expect(both.out[cutter + face + '.png']).toEqual(second);
+  expect(decodePngToRgbaSync(both.out[cutter + 'top_n.png'])?.rgba[0]).toBe(144);
+  expect(both.report.details.filter(d => d.filename === oldCutter + 'top_normal.png')).toHaveLength(1);
+  delete files[station + 'top_normal.png'];
+  const missing = await run('BE:1.26.70', '1.21.4', files, { enablePbrConversion: true }, reverse);
+  expect(missing.out[cutter + 'top_n.png']).toBeUndefined();
+});
+
+it.each([false, true])('stonecutter resolves per-face block keys and the chosen animation and material (reverse=%s)', async reverse => {
+  const frames = image(16, 48, 174);
+  const files: Files = {
+    'blocks.json': json({ stonecutter_block: { textures: { up: 'work', east: 'disc', west: 'disc' } } }),
+    [terrain]: data({ work: { textures: blocks + 'rock' }, disc: { textures: { path: blocks + 'teeth' } },
+      stonecutter2_bottom: { textures: oldCutter + 'bottom' } }),
+    [blocks + 'rock.png']: second, [blocks + 'rock_normal.png']: second,
+    [blocks + 'teeth.png']: frames, [oldCutter + 'bottom.png']: second,
+    [station + 'top.png']: first, [station + 'top_normal.png']: first,
+    [station + 'bottom.png']: first, [station + 'saw.png']: image(16, 48, 19),
+    'textures/flipbook_textures.json': json([
+      { atlas_tile: 'stonecutter2_saw', flipbook_texture: station + 'saw', ticks_per_frame: 2 },
+      { atlas_tile: 'disc', atlas_index: 0, flipbook_texture: blocks + 'teeth', ticks_per_frame: 7, frames: [2, 0, 1] },
+    ]),
+  };
+  const { out } = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion: true }, reverse);
+  for (const face of ['top', 'bottom']) expect(out[cutter + face + '.png']).toEqual(second);
+  expect(decodePngToRgbaSync(out[cutter + 'top_n.png'])?.rgba[0]).toBe(144);
+  expect(out[cutter + 'saw.png']).toEqual(frames);
+  expect(read(out[cutter + 'saw.png.mcmeta']).animation).toMatchObject({ frametime: 7, frames: [2, 0, 1] });
+});
+
+it.each([[blocks + 'absent'], [[blocks + 'one', blocks + 'two']], [null]])('stonecutter rejects missing or conflicting overrides (%j)', async value => {
+  const { out, report } = await run('BE:1.20.0', '1.14.0', {
+    [terrain]: data({ stonecutter2_top: { textures: value } }),
+    [blocks + 'stone.png']: second, [station + 'top.png']: first,
+  });
+  expect(out[cutter + 'top.png']).toBeUndefined();
+  expect(out['packbridge-originals/' + station + 'top.png']).toEqual(first);
+  expect(report.details.some(d => d.warning && /stonecutter/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it('stonecutter respects both Bedrock roles, a target without the station, and an unrelated shared image', async () => {
+  const files = { [station + 'top.png']: first, [oldCutter + 'top.png']: second, [blocks + 'stone.png']: first };
+  const same = await run('BE:1.12.0', 'BE:1.26.70', files);
+  for (const [path, bytes] of Object.entries(files)) expect(same.out[path]).toEqual(bytes);
+  const early = await run('BE:1.26.70', '1.13.0', files);
+  expect(Object.keys(early.out).some(p => p.startsWith(tex) && p.includes('stonecutter'))).toBe(false);
+  const shared = await run('BE:1.26.70', '26.4.0', {
+    ...files, [terrain]: data({ stonecutter2_top: { textures: blocks + 'stone' } }),
+  });
+  expect(shared.out[tex + 'block/stone.png']).toEqual(first);
+  expect(shared.out[cutter + 'top.png']).toBeUndefined();
+  expect(shared.report.details.some(d => d.warning)).toBe(true);
+});
+
+it('stonecutter keeps the old cube available when an active block key explicitly selects it', async () => {
+  const { out } = await run('BE:1.26.70', '1.14.0', {
+    'blocks.json': json({ stonecutter_block: { textures: { up: 'stonecutter_top' } } }),
+    [blocks + 'stone.png']: first, [station + 'top.png']: first, [oldCutter + 'top.png']: second,
+  });
+  expect(out[cutter + 'top.png']).toEqual(second);
+  expect(out['packbridge-originals/' + station + 'top.png']).toEqual(first);
+});
+
+it('stonecutter cannot claim an unrelated or multiply-bound material as an exclusive alias', async () => {
+  const { out, report } = await run('BE:1.26.70', '26.4.0', {
+    [terrain]: data({ stonecutter2_top: { textures: blocks + 'diamond_block' },
+      stonecutter2_side: { textures: blocks + 'own' }, stonecutter2_bottom: { textures: blocks + 'own' } }),
+    [blocks + 'own.png']: first, [blocks + 'diamond_block.png']: second, [station + 'top.png']: first,
+  });
+  expect(out[tex + 'block/diamond_block.png']).toEqual(second);
+  expect(out[cutter + 'top.png']).toBeUndefined();
+  expect(out[tex + 'block/own.png']).toBeUndefined();
+  expect(report.details.filter(d => d.filename === blocks + 'own.png')).toMatchObject([{ status: 'skipped', warning: true }]);
+});
+
+it('stonecutter holds only a conflicting side pair and keeps independently resolved faces', async () => {
+  const { out, report } = await run('BE:1.26.70', '26.4.0', {
+    'blocks.json': json({ stonecutter_block: { textures: { north: 'one', south: 'two' } } }),
+    [station + 'top.png']: first, [station + 'side.png']: second,
+  });
+  expect(out[cutter + 'top.png']).toEqual(first);
+  expect(out[cutter + 'side.png']).toBeUndefined();
+  expect(report.details.some(d => d.warning && /stonecutter/i.test(d.reason ?? ''))).toBe(true);
+});
+
+it.each([false, true])('stonecutter archives dedicated sidecars but still reads a shared normal (reverse=%s)', async reverse => {
+  const name = blocks + 'other_normal.png';
+  const files: Files = {
+    [oldCutter + 'top.png']: first, [station + 'top.png']: second, [name]: second,
+    [oldCutter + 'top.texture_set.json']: json({ 'minecraft:texture_set': {
+      color: 'stonecutter_top', normal: 'other_normal', metalness_emissive_roughness: 'own_mer',
+    } }),
+    [blocks + 'own_mer.png']: first,
+  };
+  for (const enablePbrConversion of [true, false]) {
+    const inactive = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion }, reverse);
+    for (const p of [name, blocks + 'own_mer.png']) {
+      expect(inactive.out['packbridge-originals/' + p]).toEqual(files[p]);
+      expect(inactive.report.details.filter(d => d.filename === p)).toMatchObject([{ status: 'skipped', warning: true }]);
+    }
+    expect(inactive.out[tex + 'block/other_n.png']).toBeUndefined();
+    expect(inactive.out[tex + 'block/own_s.png']).toBeUndefined();
+  }
+  files[station + 'top.texture_set.json'] = json({ 'minecraft:texture_set': {
+    color: 'stonecutter2_top', normal: 'other_normal',
+  } });
+  const active = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion: true }, reverse);
+  expect(decodePngToRgbaSync(active.out[cutter + 'top_n.png'])?.rgba[0]).toBe(144);
+  expect(active.report.details.filter(d => d.filename === name)).toMatchObject([{ status: 'converted' }]);
+  expect(active.out['packbridge-originals/' + name]).toBeUndefined();
+});

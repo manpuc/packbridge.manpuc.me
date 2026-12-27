@@ -782,6 +782,7 @@ export async function convertBuffer(
       if (!/\.texture_set\.json(?:\.json)?$/i.test(lowerRel)) continue;
       const baseBedrockTexturePath = entry.relPath.replace(/\.texture_set\.json(?:\.json)?$/i, '.png');
       const groupKey = baseBedrockTexturePath.toLowerCase();
+      const heldMaterial = bedrockAtlas?.held.get(groupKey);
       const lastSlash = entry.relPath.lastIndexOf('/');
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
@@ -791,27 +792,29 @@ export async function convertBuffer(
       const weather = WEATHER.test(groupKey);
       const scene = scenes.get(entry.relPath);
       const sceneHold = scene && 'hold' in scene ? scene.hold : undefined;
-      const ignoreAliases = !!sceneHold || weather || !!sheet?.model && !sheet.custom && (!!sheet.blocked || !options.enablePbrConversion);
-      const materialWarning = sceneHold || (weather ? WEATHER_WARNING : sheet?.blocked ? sheet.blocked
+      const ignoreAliases = !!heldMaterial || !!sceneHold || weather || !!sheet?.model && !sheet.custom && (!!sheet.blocked || !options.enablePbrConversion);
+      const materialWarning = heldMaterial || sceneHold || (weather ? WEATHER_WARNING : sheet?.blocked ? sheet.blocked
         : ignoreAliases ? 'Model texture_set alias requires PBR conversion (Beta)'
         : referencePair && groupKey === PAINTING_ATLAS ? PAINTING_MAP_WARNING
         : /^textures\/(?:ui|gui)\//.test(lowerRel) ? 'No LabPBR target for Bedrock UI materials' : undefined);
       if (materialWarning) {
-        if (options.enablePbrConversion && !weather && !sceneHold) {
+        if (options.enablePbrConversion && !weather && !sceneHold && !heldMaterial) {
           recordClassifiedSkip(entry.sourcePath, materialWarning, 'UNSUPPORTED_TARGET', true);
         }
         for (const ref of [ignoreAliases && parsedTs?.color, parsedTs?.mer, parsedTs?.normal, parsedTs?.heightmap]) {
           if (!ref || (!ignoreAliases && ref === parsedTs?.color)) continue;
           for (const hit of findAllBedrockTextureRefs(tsDir, ref)) {
             const rel = hit.relPath.toLowerCase();
-            if (ignoreAliases && /^textures\/(?:blocks?|items?)\//.test(rel)) continue;
+            if (heldMaterial ? bedrockAtlas?.bound.has(rel.replace(/\.tga$/, '.png')) :
+                ignoreAliases && /^textures\/(?:blocks?|items?)\//.test(rel)) continue;
             if (!isOwnedBedrockColorAlias(rel) || referenceFor?.(rel) ||
                 getBedrockToModernJavaGuiPath(rel, targetJavaVersion.packFormat) ||
                 getBedrockGuiSheetTarget(rel, targetJavaVersion.packFormat) ||
                 getBedrockContainerToModernJavaPaths(rel, targetJavaVersion.packFormat).length) continue;
             const base = classifyBedrockPbrPath(rel)?.baseBedrockTexturePath;
             if (base && (bedrockActiveFiles.has(base) || bedrockActiveFiles.has(base.slice(0, -4) + '.tga'))) continue;
-            unsupportedMaterialMaps.set(rel, materialWarning);
+            if (heldMaterial) bedrockAtlas?.held.set(rel, heldMaterial);
+            else unsupportedMaterialMaps.set(rel, materialWarning);
           }
         }
         continue;
@@ -1642,6 +1645,11 @@ export async function convertBuffer(
           continue;
         }
         const pbrInfo = classifyBedrockPbrPath(relativePath);
+        const held = bedrockAtlas?.held.get(lowerRel) ?? bedrockAtlas?.held.get(pbrInfo?.baseBedrockTexturePath.toLowerCase() ?? atlasPath);
+        if (held && !water) {
+          holdOriginal(path, relativePath, content, held);
+          continue;
+        }
         if (!water && !atlasSlot && !pbrInfo && bedrockAtlas?.hidden.has(atlasPath)) {
           recordTrackedSkip(path, 'Bedrock atlas selects another color for this role', 'UNSUPPORTED_TARGET', true);
           continue;

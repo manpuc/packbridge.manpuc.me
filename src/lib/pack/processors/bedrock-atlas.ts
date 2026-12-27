@@ -3,7 +3,7 @@ import { parseJsonc } from '../metadata';
 import type { BedrockSource } from '../pack-input';
 import { isSafePath, isUnsafeObjectKey } from '../security';
 import { BEDROCK_VERSIONS } from '../versions';
-import { blockParticleTiles, displayTextureFormat, driedGhastTiles } from '../rules';
+import { blockParticleTiles, displayTextureFormat, driedGhastTiles, getActiveMappings, getFallbackMappings } from '../rules';
 import { unavailableSprite } from './texture-versions';
 import { classifyBedrockPbrPath, parseTextureSetJson } from './pbr';
 
@@ -356,6 +356,61 @@ export function planBedrockAtlas(
   const material = (stem: string) => present.has(stem + '.png') ? stem + '.png'
     : present.has(stem + '.texture_set.json') ? stem + '.texture_set.json' : undefined;
   const blocks = docs.get('blocks.json');
+  // Bedrock's stonecutter (legacy cube) and stonecutter_block (workstation)
+  // coexist. Only the latter drives Java's stonecutter. Resolve before PBR.
+  const held = new Map<string, string>();
+  if (!targetId) {
+    const atlas = docs.get(terrain)?.texture_data;
+    const workstation = blocks?.stonecutter_block ?? blocks?.['minecraft:stonecutter_block'];
+    const faces = workstation?.textures;
+    const invalid = warnings.has(terrain) || warnings.has('blocks.json') ||
+      (docs.has(terrain) && (!atlas || typeof atlas !== 'object' || Array.isArray(atlas))) ||
+      (blocks?.stonecutter_block && blocks?.['minecraft:stonecutter_block']) ||
+      (faces !== undefined && !((faces && typeof faces === 'object' && !Array.isArray(faces)) || typeof faces === 'string'));
+    const used = new Set<string>();
+    for (const role of ['top', 'bottom', 'side', 'other_side']) {
+      held.set('textures/blocks/stonecutter_' + role + '.png', src
+        ? 'Legacy Bedrock stonecutter cube has no separate Java block' : 'Unverified Bedrock stonecutter layout');
+    }
+    for (const [role, sides] of Object.entries({ top: ['up'], bottom: ['down'], side: ['north', 'south'], saw: ['west', 'east'] })) {
+      const vanilla = 'stonecutter2_' + role;
+      const stem = 'textures/blocks/' + vanilla;
+      const canonical = stem + '.png';
+      if (!src) {
+        if (material(stem)) warnings.set(canonical, 'Unverified Bedrock stonecutter layout. Check the workstation references');
+        continue;
+      }
+      const keys = sides.map(side => typeof faces === 'string' ? faces : faces && Object.hasOwn(faces, side) ? faces[side] : vanilla);
+      const key = keys[0];
+      const valid = !invalid && typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
+      const explicit = valid && atlas && Object.hasOwn(atlas, key);
+      const value = explicit ? atlas[key]?.textures : valid && (key === vanilla || /^stonecutter_(top|bottom|side|other_side)$/.test(key))
+        ? 'textures/blocks/' + key : undefined;
+      const path = readPath(Array.isArray(value) && value.length === 1 ? value[0] : value);
+      held.set(canonical, 'Inactive or unresolved Bedrock stonecutter workstation face: ' + role);
+      if (!path?.startsWith('textures/blocks/') || !material(path.slice(0, -4))) {
+        if (explicit || key !== vanilla) warnings.set(explicit ? terrain : 'blocks.json',
+          'Missing or ambiguous stonecutter ' + role + ' material. No substitute chosen');
+        continue;
+      }
+      if (used.has(path)) {
+        bound.delete(path);
+        held.set(path, 'Shared stonecutter material requires multiple Java faces');
+        continue;
+      }
+      if (path !== canonical && (bound.has(path) || source?.has(path.slice(0, -4)) ||
+          Object.hasOwn(getActiveMappings().bedrock_to_java, path) || Object.hasOwn(getFallbackMappings().bedrock_to_java, path))) {
+        warnings.set(path, 'Shared stonecutter alias. Kept the independent material instead of assigning it to one face');
+        continue;
+      }
+      used.add(path);
+      bind(path, canonical, key, 0);
+    }
+    for (const path of held.keys()) {
+      if (bound.has(path)) held.delete(path);
+      else hidden.add(path);
+    }
+  }
   const table = output.get(terrain);
   const add = (key: string, stem: string) => {
     if (table) table[key] = { textures: stem };
@@ -506,5 +561,5 @@ export function planBedrockAtlas(
     if (updated && !retained.length) dropped.add(file);
     else if (updated) changed.set(file, strToU8(JSON.stringify(retained, null, 2)));
   }
-  return { bound, hidden, custom, warnings, changed, dropped, newItems, newTerrain, newBlocks };
+  return { bound, hidden, held, custom, warnings, changed, dropped, newItems, newTerrain, newBlocks };
 }
