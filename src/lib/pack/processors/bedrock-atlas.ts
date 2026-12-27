@@ -3,7 +3,7 @@ import { parseJsonc } from '../metadata';
 import type { BedrockSource } from '../pack-input';
 import { isSafePath, isUnsafeObjectKey } from '../security';
 import { BEDROCK_VERSIONS } from '../versions';
-import { displayTextureFormat, driedGhastTiles } from '../rules';
+import { blockParticleTiles, displayTextureFormat, driedGhastTiles } from '../rules';
 import { unavailableSprite } from './texture-versions';
 import { classifyBedrockPbrPath, parseTextureSetJson } from './pbr';
 
@@ -44,6 +44,7 @@ export function bedrockSlots(id?: string, engine?: [number, number, number]): Be
       put(m + '_spear', [items + 'spear/' + m + '_spear']);
     }
     for (const [key, paths] of Object.entries(driedGhastTiles)) put(key, paths);
+    for (const key of blockParticleTiles) put(key, ['textures/particle/' + key]);
   }
 
   const rocks = minor > 21 || (minor === 21 && patch >= 50);
@@ -93,11 +94,12 @@ const terrain = 'textures/terrain_texture.json', items = 'textures/item_texture.
 const atlasFile = (path: string) => path.startsWith('textures/items/') ? items : terrain;
 const fileKey = (path: string) => path.toLowerCase().replace(/\.tga$/, '.png');
 
-function readPath(value: unknown): string | undefined {
+function readPath(value: unknown, particle = false): string | undefined {
   if (value && typeof value === 'object' && 'path' in value) value = value.path;
   if (typeof value !== 'string') return;
   const path = value.toLowerCase().replace(/\\/g, '/').replace(/\.(png|tga)$/, '') + '.png';
-  if (/^textures\/(?:items|blocks)\/.+/.test(path) && isSafePath(path) && !classifyBedrockPbrPath(path)) return path;
+  if ((/^textures\/(?:items|blocks)\/.+/.test(path) || particle && /^textures\/particle\/.+/.test(path)) &&
+      isSafePath(path) && !classifyBedrockPbrPath(path)) return path;
 }
 
 // Verified file layouts only. An unlisted engine minimum is not a sample.
@@ -152,7 +154,7 @@ export function planBedrockAtlas(
       } catch {
         warnings.set(lower, 'Invalid Bedrock atlas metadata. No aliases resolved');
       }
-    } else if (/^textures\/(?:items|blocks)\//.test(lower)) {
+    } else if (/^textures\/(?:items|blocks|particle)\//.test(lower)) {
       present.add(fileKey(lower));
       if (targetId && lower.endsWith('.texture_set.json')) sets.set(lower, bytes);
     }
@@ -172,6 +174,12 @@ export function planBedrockAtlas(
       bound.delete(sourcePath);
     } else if (!warnings.has(sourcePath)) {
       bound.set(sourcePath, { canonical, tile: key, index });
+    }
+  }
+  if (targetId && (!source || !target || input?.unlisted)) {
+    for (const key of blockParticleTiles) {
+      const path = 'textures/particle/' + key + '.png';
+      if (present.has(path)) warnings.set(path, 'Unverified block particle layout. Original path preserved');
     }
   }
   const blockChanges = new Map<string, string>();
@@ -208,10 +216,17 @@ export function planBedrockAtlas(
           if (list.length > next.textures.length) warnings.set(file, 'Target predates some material slots. Only supported indices retained');
         } else warnings.set(file, 'Non-standard material slot count. Original array preserved');
       }
+      const particle = blockParticleTiles.has(slot.key);
+      if (particle && !targetId && (Array.isArray(list) && list.length !== 1 || !list)) {
+        warnings.set(file, 'Ambiguous block particle entry. No alternative chosen');
+        hidden.add(stem + '.png');
+        continue;
+      }
       const raw = Array.isArray(list) ? list[idx] : idx === 0 ? list : undefined;
       if (raw === undefined) continue;
-      const sourcePath = readPath(raw), canonical = stem + '.png';
+      const sourcePath = readPath(raw, particle), canonical = stem + '.png';
       if (!sourcePath || atlasFile(sourcePath) !== file) {
+        if (particle && !targetId) hidden.add(canonical);
         warnings.set(file, 'Unsupported texture alias or atlas entry. No substitute chosen');
         continue;
       }
@@ -265,7 +280,7 @@ export function planBedrockAtlas(
       }
       if (sourcePath === canonical) continue;
       hidden.add(canonical);
-      bind(sourcePath, canonical, key, slot.index);
+      bind(sourcePath, canonical, key, particle ? 0 : slot.index);
     }
   }
   // Both keys outlived their original image paths. Keep the source files in

@@ -1,6 +1,6 @@
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
-import { displayTextureFormat, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
+import { bedrockBlockParticle, displayTextureFormat, unboundBlockParticle, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
 import { unavailableSprite, unverifiedFallback } from './processors/texture-versions';
 import { planJavaPackReferences, planJavaSpriteAliases } from './processors/java-pack-references';
 import { resolveJavaOverlays } from './processors/java-overlays';
@@ -494,7 +494,7 @@ export async function convertBuffer(
     baseBedrockTexturePath: string;
     textureSetSourcePath?: string;
     parsedTs?: ParsedTextureSet;
-    conflictingBedColor?: boolean;
+    conflictingColor?: boolean;
     colorAliasFile?: { sourcePath: string; relPath: string; bytes: Uint8Array };
     colorAliasOwned?: boolean;
     colorUniform?: [number, number, number, number];
@@ -831,8 +831,8 @@ export async function convertBuffer(
           const baseStem = baseBedrockTexturePath.replace(/\.png$/i, '').toLowerCase();
           const hasDirectColor = bedrockActiveFiles.has(`${baseStem}.png`) || bedrockActiveFiles.has(`${baseStem}.tga`);
           const colorHit = resolveBedrockTextureRef(tsDir, parsedTs.color);
-          if (isBedSheet(groupKey) && hasDirectColor && colorHit?.relPath.toLowerCase().replace(/\.tga$/, '.png') !== groupKey) {
-            group.conflictingBedColor = true;
+          if (hasDirectColor && colorHit?.relPath.toLowerCase().replace(/\.tga$/, '.png') !== groupKey) {
+            group.conflictingColor = true;
           }
           if (colorHit && !hasDirectColor && colorHit.relPath.replace(/\.(png|tga)$/i, '').toLowerCase() !== baseStem) {
             group.colorAliasFile = { sourcePath: colorHit.sourcePath, relPath: colorHit.relPath, bytes: colorHit.bytes };
@@ -1370,10 +1370,16 @@ export async function convertBuffer(
         continue;
       }
     }
-    if (crossEdition && (atlasSlot || /_spear|dried_ghast_/i.test(relativePath))) {
+    if (crossEdition && (atlasSlot || /_spear|dried_ghast_|_particle/i.test(relativePath))) {
       const color = toBedrock ? classifyJavaLabPbrPath(relativePath)?.baseJavaTexturePath
         : classifyBedrockPbrPath(relativePath)?.baseBedrockTexturePath;
-      const required = displayTextureFormat(atlasSlot?.canonical ?? color ?? relativePath.replace(/\.mcmeta$/, ''));
+      const base = color ?? relativePath.replace(/\.mcmeta$/, '');
+      const role = (color && bedrockAtlas?.bound.get(color.toLowerCase())?.canonical) ?? atlasSlot?.canonical ?? base;
+      if (unboundBlockParticle(role)) {
+        holdOriginal(path, relativePath, content, 'Block particle in an unbound folder. Kept outside the active atlas');
+        continue;
+      }
+      const required = displayTextureFormat(role);
       if (required && !displaySupported(required)) {
         recordTrackedSkip(path, displayVersionWarning, 'UNSUPPORTED_TARGET', true);
         continue;
@@ -2503,7 +2509,8 @@ export async function convertBuffer(
             if (relativePath.endsWith('.png.mcmeta')) {
               const bedrockPngPath = targetPath.replace(/\.mcmeta$/, '');
               if (
-                !bedrockPngPath.startsWith('textures/blocks/') ||
+                (!bedrockPngPath.startsWith('textures/blocks/') &&
+                  !(bedrockPngPath.startsWith('textures/particle/') && targetSlots?.has(bedrockPngPath.slice(0, -4)))) ||
                 relativePath.startsWith('assets/minecraft/textures/entity/') ||
                 /_[sn]\.png\.mcmeta$/i.test(relativePath)
               ) {
@@ -2571,6 +2578,8 @@ export async function convertBuffer(
                   const binding = bedrockWater?.bindings.get(bPath);
                   if (binding ? binding.animation !== entry : /^(still|flowing)_water(_grey)?$/.test(entry.atlas_tile)) continue;
                   const tile = bedrockAtlas?.bound.get(bPath);
+                  const particle = !tile && bedrockBlockParticle(bPath);
+                  if (particle && (entry.atlas_tile !== particle || (entry.atlas_index ?? 0) !== 0)) continue;
                   if (!binding && (tile ? tile.tile !== entry.atlas_tile || (entry.atlas_index !== undefined && entry.atlas_index !== tile.index)
                     : bedrockAtlas?.hidden.has(bPath))) continue;
                   const jPath = binding?.target ?? getTargetContext(tile?.canonical ?? bPath, 'bedrock-to-java');
@@ -3610,9 +3619,12 @@ export async function convertBuffer(
         const role = atlasSlot?.canonical ?? group.baseBedrockTexturePath;
         const display = displayTextureFormat(role);
         const sourceSprite = /^textures\/(?:items|blocks)\//.test(role) && getTargetContext(role, 'bedrock-to-java');
-        const unsupported = group.conflictingBedColor || isBedSheet(material) && group.colorUniform
+        const colorMismatch = group.conflictingColor || group.colorUniform;
+        const unsupported = isBedSheet(material) && colorMismatch
           ? 'Bed material needs a matching color image. Uniform or conflicting color reference'
+          : bedrockBlockParticle(role) && colorMismatch ? 'Block particle material needs a matching color image'
           : !atlasSlot && bedrockAtlas?.hidden.has(material) ? 'Bedrock atlas selects a different material'
+          : unboundBlockParticle(role) ? 'Block particle material belongs to an unbound image'
           : sourceSprite && unavailableSprite(formatTargetJavaPath(sourceSprite), targetJavaVersion.id) ? displayVersionWarning
           : display && !displaySupported(display) ? displayVersionWarning
           : vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(group.baseBedrockTexturePath, false)

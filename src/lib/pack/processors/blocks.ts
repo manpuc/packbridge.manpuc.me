@@ -311,9 +311,10 @@ export function generateTerrainTexture(
     }
 
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
-    if (bedrockPath && bedrockPath.startsWith('textures/blocks/')) {
+    if (bedrockPath) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, ''); // Bedrock paths skip extension
       const slot = slots?.get(texturePath);
+      if (!texturePath.startsWith('textures/blocks/') && !(texturePath.startsWith('textures/particle/') && slot)) continue;
       if (slot) {
         terrainTexture.texture_data[slot.key] = { textures: slot.textures };
         continue;
