@@ -86,7 +86,7 @@ export default function Converter({
   const [enableGuiConversion, setEnableGuiConversion] = useState(false);
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
   const [enablePbrConversion, setEnablePbrConversion] = useState(false);
-  const [enableModelConversion, setEnableModelConversion] = useState(false);
+  const [enableModelConversion, setEnableModelConversion] = useState(true);
   const [enableFontConversion, setEnableFontConversion] = useState(false);
   const [dropOrigin, setDropOrigin] = useState<{ x: number; y: number; seq: number } | null>(null);
 
@@ -109,8 +109,7 @@ export default function Converter({
       const savedPbr = localStorage.getItem(`${BETA_KEY_PREFIX}pbr`);
       if (savedPbr !== null) setEnablePbrConversion(savedPbr === 'true');
 
-      // model_v2: new key so model conversion starts OFF once after the
-      // broken-rendering warning was added; other BETA settings are kept.
+      // An explicit saved preference, including OFF, takes precedence over the UI default.
       const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model_v2`);
       if (savedModel !== null) setEnableModelConversion(savedModel === 'true');
 
