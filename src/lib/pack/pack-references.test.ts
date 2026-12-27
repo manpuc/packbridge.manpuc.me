@@ -1375,7 +1375,7 @@ it('stonecutter keeps the old cube available when an active block key explicitly
   expect(out['packbridge-originals/' + station + 'top.png']).toEqual(first);
 });
 
-it('stonecutter cannot claim an unrelated or multiply-bound material as an exclusive alias', async () => {
+it('stonecutter shares declared faces without claiming an unrelated diamond block', async () => {
   const { out, report } = await run('BE:1.26.70', '26.4.0', {
     [terrain]: data({ stonecutter2_top: { textures: blocks + 'diamond_block' },
       stonecutter2_side: { textures: blocks + 'own' }, stonecutter2_bottom: { textures: blocks + 'own' } }),
@@ -1384,7 +1384,11 @@ it('stonecutter cannot claim an unrelated or multiply-bound material as an exclu
   expect(out[tex + 'block/diamond_block.png']).toEqual(second);
   expect(out[cutter + 'top.png']).toBeUndefined();
   expect(out[tex + 'block/own.png']).toBeUndefined();
-  expect(report.details.filter(d => d.filename === blocks + 'own.png')).toMatchObject([{ status: 'skipped', warning: true }]);
+  expect(out[cutter + 'side.png']).toEqual(first);
+  expect(out[cutter + 'bottom.png']).toEqual(first);
+  expect(report.details.filter(d => d.filename === blocks + 'own.png' && d.status === 'converted')
+    .map(d => d.outputPath).sort()).toEqual([cutter + 'bottom.png', cutter + 'side.png']);
+  expect(report.details.some(d => d.filename === blocks + 'diamond_block.png' && d.warning && /Shared stonecutter/.test(d.reason ?? ''))).toBe(true);
 });
 
 it('stonecutter holds only a conflicting side pair and keeps independently resolved faces', async () => {
@@ -2162,4 +2166,95 @@ it('retains the shared alias warning as well as the static limitation', async ()
   const messages = report.details.filter(d => d.warning).map(d => d.reason).join(' ');
   expect(messages).toMatch(/shared/i);
   expect(messages).toMatch(/static/i);
+});
+
+const cmdRoles = ['command_block_front', 'command_block_back', 'command_block_side', 'command_block_conditional'];
+it.each([false, true])('binds all command tiles to the same physical face regardless of its name (reverse=%s)', async reverse => {
+  for (const name of [...cmdRoles, 'sheet']) {
+    const path = blocks + name;
+    const entries = cmdRoles.map((id, i) => ({
+      ...commandTile(path, i === 3 ? id + '_side' : id), ticks_per_frame: i + 4,
+    }));
+    const { out } = await run('BE:1.21.50', '26.4.0', {
+      [path + '.png']: commandSheet, [path + '_normal.png']: commandSheet,
+      [commandBook]: json(reverse ? entries.reverse() : entries),
+    }, { enablePbrConversion: true }, reverse);
+    for (const [i, id] of cmdRoles.entries()) {
+      const dest = tex + 'block/' + id;
+      expect(out[dest + '.png'], name + ' → ' + id).toEqual(commandSheet);
+      for (const suffix of ['.png', '_n.png']) {
+        expect(read(out[dest + suffix + '.mcmeta']).animation.frametime).toBe(i + 4);
+      }
+    }
+  }
+});
+
+it.each([false, true])('shares a command key including aliases and inherited vanilla references (reverse=%s)', async reverse => {
+  for (const key of ['command_block_back', 'selection']) {
+    const path = blocks + 'command_block_back';
+    const { out } = await run('BE:1.21.50', '26.4.0', {
+      [path + '.png']: commandSheet,
+      'blocks.json': json({ command_block: { textures: key } }),
+      ...(key === 'selection' ? { [terrain]: data({ selection: { textures: { path } } }) } : {}),
+    }, {}, reverse);
+    for (const id of cmdRoles) {
+      const dest = tex + 'block/' + id;
+      expect(out[dest + '.png'], key + ' → ' + id).toEqual(commandSheet);
+      expect(!!out[dest + '.png.mcmeta']).toBe(key === 'command_block_back');
+    }
+  }
+});
+
+it.each([false, true])('resolves individual, side and default face entries before choosing a file (reverse=%s)', async reverse => {
+  const { out } = await run('BE:1.21.50', '26.4.0', {
+    'blocks.json': json({
+      command_block: { textures: { '*': 'caps', side: 'walls', north: 'single' } },
+      'minecraft:stonecutter_block': { textures: { side: 'walls', '*': 'caps' } },
+    }),
+    [terrain]: data({ caps: { textures: blocks + 'caps' }, walls: { textures: blocks + 'walls' },
+      single: { textures: blocks + 'single' } }),
+    [blocks + 'command_block_side.png']: first, [station + 'side.png']: first,
+    [blocks + 'caps.png']: first, [blocks + 'walls.png']: second, [blocks + 'single.png']: image(16, 16, 53),
+  }, {}, reverse);
+  for (const id of ['command_block_side', 'command_block_back', 'stonecutter_side', 'stonecutter_saw']) {
+    expect(out[tex + 'block/' + id + '.png'], id).toEqual(second);
+  }
+  for (const id of ['command_block_conditional', 'stonecutter_top', 'stonecutter_bottom']) {
+    expect(out[tex + 'block/' + id + '.png'], id).toEqual(first);
+  }
+  expect(out[tex + 'block/command_block_front.png']).toEqual(image(16, 16, 53));
+  expect(out[tex + 'block/walls.png']).toBeUndefined();
+});
+
+it('does not silently lose different east and west overrides when no default image exists', async () => {
+  const { out, report } = await run('BE:1.21.50', '26.4.0', {
+    'blocks.json': json({ command_block: { textures: { east: 'stone', west: 'dirt' } } }),
+    [blocks + 'stone.png']: first, [blocks + 'dirt.png']: second,
+  });
+  expect(out[tex + 'block/stone.png']).toEqual(first);
+  expect(out[tex + 'block/dirt.png']).toEqual(second);
+  expect(out[tex + 'block/command_block_side.png']).toBeUndefined();
+  expect(report.details.some(d => d.filename === 'blocks.json' && d.warning &&
+    /command_block.*east.*west/.test(d.reason ?? ''))).toBe(true);
+});
+
+it.each([false, true])('does not discard a stonecutter and piston sharing one atlas material (reverse=%s)', async reverse => {
+  const src = blocks + 'mill';
+  for (const target of ['26.4.0', '1.12.2']) {
+    const { out, report } = await run('BE:1.21.50', target, {
+      [terrain]: data({ stonecutter2_top: { textures: src }, piston_side: { textures: src } }),
+      [src + '.png']: second, [src + '_normal.png']: first,
+    }, { enablePbrConversion: true }, reverse);
+    const early = target === '1.12.2';
+    const base = tex + (early ? 'blocks/' : 'block/');
+    expect(out[base + 'piston_side.png']).toEqual(second);
+    expect(decodePngToRgbaSync(out[base + 'piston_side_n.png'])?.rgba[0]).toBe(81);
+    if (early) {
+      expect(out[base + 'stonecutter_top.png']).toBeUndefined();
+      expect(report.details.some(d => d.warning && /stonecutter/.test(d.reason ?? ''))).toBe(true);
+    } else {
+      expect(out[cutter + 'top.png']).toEqual(second);
+      expect(out[cutter + 'top_n.png']).toEqual(out[base + 'piston_side_n.png']);
+    }
+  }
 });

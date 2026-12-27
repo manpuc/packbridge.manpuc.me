@@ -27,6 +27,34 @@ const pistonTiles = {
   piston_side: 'piston_side',
 };
 
+// A specific face overrides the horizontal group, then the all-face default.
+// See the Bedrock blocks.json reference, "Per-face textures".
+function faceKey(textures: Record<string, unknown> | string | undefined, side: string, fallback: string) {
+  if (textures === undefined) return fallback;
+  if (typeof textures === 'string') return textures;
+  if (!textures || Array.isArray(textures) || typeof textures !== 'object') return null;
+  if (Object.hasOwn(textures, side)) return textures[side];
+  if (side !== 'up' && side !== 'down' && Object.hasOwn(textures, 'side')) return textures.side;
+  return Object.hasOwn(textures, '*') ? textures['*'] : fallback;
+}
+
+const commands = ['command_block', 'chain_command_block', 'repeating_command_block'];
+const directions = {
+  front: ['north'], back: ['south'], side: ['east', 'west'], conditional: ['up', 'down'],
+};
+const commandStems = new Map<string, string>();
+for (const name of commands) {
+  for (const role of Object.keys(directions)) {
+    const stem = 'textures/blocks/' + name + '_' + role;
+    commandStems.set(getBedrockAtlasTile(stem), stem);
+  }
+}
+// All these roles are resolved by bindFace, including those visited later.
+const faceFiles = new Set([
+  ...commandStems.values(), ...Object.values(pistonTiles).map(id => 'textures/blocks/' + id),
+  ...['top', 'bottom', 'side', 'saw'].map(id => 'textures/blocks/stonecutter2_' + id),
+].map(stem => stem + '.png'));
+
 // Java shares the base's inside and side between both piston types. A
 // distinct carried face can be selected only for each type's outer cap.
 function pistonFaceKeys(blocks: Record<string, any> | undefined, tile: string) {
@@ -413,7 +441,6 @@ export function planBedrockAtlas(
       (docs.has(terrain) && (!atlas || typeof atlas !== 'object' || Array.isArray(atlas)));
     const invalid = invalidAtlas || (blocks?.stonecutter_block && blocks?.['minecraft:stonecutter_block']) ||
       (faces !== undefined && !((faces && typeof faces === 'object' && !Array.isArray(faces)) || typeof faces === 'string'));
-    const used = new Set<string>();
     function reserved(path: string) {
       return bound.has(path) || source?.has(path.slice(0, -4)) ||
         Object.hasOwn(getActiveMappings().bedrock_to_java, path) || Object.hasOwn(getFallbackMappings().bedrock_to_java, path);
@@ -428,25 +455,17 @@ export function planBedrockAtlas(
         if (errorFile) warnings.set(errorFile, 'Missing or ambiguous ' + block + ' ' + role + ' material. No substitute chosen');
         return;
       }
-      if (block === 'piston' || (block === 'stonecutter' && role !== 'saw')) explicitTimingOnly.add(canonical);
+      if (block === 'piston' || (block === 'stonecutter' && key !== 'stonecutter2_saw')) explicitTimingOnly.add(canonical);
       const prior = bound.get(path);
       // A shared image may drive several independent Java faces.
-      if (prior?.face && (block === 'piston' && prior.canonical.startsWith('textures/blocks/piston_') ||
-          block === 'command block')) {
+      if (prior?.face) {
         (prior.peers ??= []).push({ canonical, tile: key });
         return;
       }
-      if (used.has(path)) {
-        bound.delete(path);
-        held.set(path, 'Shared ' + block + ' material requires multiple Java faces');
-        return;
-      }
-      const pistonStem = block === 'piston' && path.startsWith('textures/blocks/piston_') && source?.has(path.slice(0, -4));
-      if (!pistonStem && path !== canonical && reserved(path)) {
+      if (prior || (!faceFiles.has(path) && path !== canonical && reserved(path))) {
         warn(path, 'Shared ' + block + ' alias. Kept the independent material instead of assigning it to one face');
         return;
       }
-      used.add(path);
       bound.set(path, { canonical, tile: key, index: 0, face: true });
     }
     for (const role of ['top', 'bottom', 'side', 'other_side']) {
@@ -461,13 +480,14 @@ export function planBedrockAtlas(
         if (material(stem)) warnings.set(canonical, 'Unverified Bedrock stonecutter layout. Check the workstation references');
         continue;
       }
-      const keys = sides.map(side => typeof faces === 'string' ? faces : faces && Object.hasOwn(faces, side) ? faces[side] : vanilla);
+      const keys = sides.map(side => faceKey(faces, side, vanilla));
       const key = keys[0];
       const valid = !invalid && typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
       const explicit = valid && atlas && Object.hasOwn(atlas, key);
-      const value = explicit ? atlas[key]?.textures : valid && (key === vanilla || /^stonecutter_(top|bottom|side|other_side)$/.test(key))
+      const value = explicit ? atlas[key]?.textures : valid && /^stonecutter(2_(top|bottom|side|saw)|_(top|bottom|side|other_side))$/.test(key)
         ? 'textures/blocks/' + key : undefined;
-      bindFace('stonecutter', role, canonical, key, value, explicit ? terrain : key !== vanilla ? 'blocks.json' : undefined);
+      const errorFile = explicit ? terrain : keys.some(k => k !== vanilla) ? 'blocks.json' : undefined;
+      bindFace('stonecutter', role, canonical, valid ? key : vanilla, value, errorFile);
     }
     // The name piston_top is a key, not a standard Bedrock image. Its
     // unbound namesake would otherwise collide with Java's external face.
@@ -526,33 +546,26 @@ export function planBedrockAtlas(
         strips.set(e.atlas_tile, paths);
       }
     }
-    const directions = {
-      front: ['north'], back: ['south'], side: ['east', 'west'], conditional: ['up', 'down'],
-    };
-    for (const name of ['command_block', 'chain_command_block', 'repeating_command_block']) {
+    for (const name of commands) {
       const desc = blocks?.[name] ?? blocks?.['minecraft:' + name];
       const textures = desc?.textures;
       for (const [role, sides] of Object.entries(directions)) {
         const stem = 'textures/blocks/' + name + '_' + role;
         const canonical = stem + '.png', still = stem + '_mipmap';
         const tile = getBedrockAtlasTile(stem);
-        const keys = sides.map(side => {
-          if (textures === undefined) return tile;
-          if (typeof textures === 'string') return textures;
-          if (!textures || Array.isArray(textures) || typeof textures !== 'object') return null;
-          return Object.hasOwn(textures, side) ? textures[side] : tile;
-        });
+        const keys = sides.map(side => faceKey(textures, side, tile));
         const key = keys[0];
         const valid = src && !invalidAtlas && !invalidBook && !(blocks?.[name] && blocks?.['minecraft:' + name]) &&
           typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
         const entries = valid ? strips.get(key) : undefined;
         const explicit = valid && atlas && Object.hasOwn(atlas, key);
-        const base = explicit ? atlas[key]?.textures : valid && key === tile ? still : undefined;
+        const strip = valid ? commandStems.get(key) : undefined;
+        const base = explicit ? atlas[key]?.textures : strip && strip + '_mipmap';
         const flat = Array.isArray(base) && base.length === 1 ? base[0] : base;
         const selected = entries?.length === 1 && entries[0].first ? entries[0].path : undefined;
         // A missing or ambiguous explicit strip must never fall back to a dormant file.
-        const inherited = !entries && valid && key === tile && material(stem);
-        const choice = entries ? selected : inherited ? stem : flat;
+        const inherited = !entries && strip && material(strip);
+        const choice = entries ? selected : inherited ? strip : flat;
         const chosen = readPath(choice);
         const conflict = 'Unresolved Bedrock command block material or flipbook. No inactive substitute chosen';
         const reason = valid && chosen && material(chosen.slice(0, -4))
@@ -572,6 +585,9 @@ export function planBedrockAtlas(
         }
         if (!valid || !chosen || !material(chosen.slice(0, -4))) {
           held.set(canonical, conflict);
+          if (keys.some(k => k !== tile)) {
+            warn('blocks.json', 'Missing or conflicting ' + name + ' references for ' + sides.join('/') + '. No substitute chosen');
+          }
           if (entries) for (const entry of entries) warnings.set(entry.file, conflict);
           else if (explicit) warnings.set(terrain, conflict);
           continue;
