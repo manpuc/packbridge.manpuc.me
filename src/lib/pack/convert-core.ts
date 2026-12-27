@@ -4117,6 +4117,10 @@ export async function convertBuffer(
     }
   }
   if (report.convertedCount > 0) {
+    if (changingBedrockVersion && bedrockAtlas && Object.keys(bedrockAtlas.newItems).length) {
+      targetFiles['textures/item_texture.json'] = [strToU8(generateItemTexture(new Set(), bedrockAtlas.newItems)), { level: 1 }];
+      report.convertedCount++;
+    }
     if (direction === 'java-to-bedrock') {
       const conduitBody = sourcePackFormat >= 4 && targetFileWinners.get('textures/blocks/conduit_base.png') ===
         packRoot + 'assets/minecraft/textures/entity/conduit/base.png';
