@@ -59,7 +59,7 @@
 
 - Bedrock の [ブロック定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/blocks.json) は旧式の `stonecutter` と作業台の `stonecutter_block` を区別する。後者の上・下・南北・東西は [地形アトラス](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json) の `stonecutter2_top / bottom / side / saw` を参照する。[刃の定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/flipbook_textures.json) はコマ 0, 1, 2 を各1ティックで使う。[1.20.0以降の公式サンプル](https://github.com/Mojang/bedrock-samples/tree/60083d4b1d4a62bc88f71636a23992b750d659d1/resource_pack) 8版と[旧版の補助索引](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/db6c57e9a7d5b470471c120dc966745e17266062/blocks.json) 5版で一致。1.17.0、1.26.71、一覧外の自動推定は未照合。
 - Java は1.14から作業台の1種類。[1.14のモデル](https://github.com/misode/mcmeta/blob/379009d77a04bffc05ea7ed86b96a0afbe36ae40/assets/minecraft/models/block/stonecutter.json) から [26.4](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/block/stonecutter.json) までの26版で、天面・下面は16×16、側面は下9行、両側から見る刃は (1,9) から14×7。刃の南面は1.14〜1.16.2の採用4版で左から右、1.17以降の22版で左右反転。1枚の画像を使うため片面の変化を画像全体の反転では補えない。アイテムも [1.21.4の定義](https://github.com/misode/mcmeta/blob/12b05227c31b64d4d5fd7cf3696e750e8ab5cd4a/assets/minecraft/items/stonecutter.json) などを通じ同じモデルを使う。Java は版固定の補助メタデータで照合し、クライアントの描画は未確認。
-- Bedrock → Java で旧式の面だけを同名の作業台に転用しない。作業台が明示参照した画像は旧名でも使い、色と同じ採用元の法線・コマ設定を調べる。旧式の独立したブロック、Java 1.13以前に作業台がないこと、別名の共有・複数候補を解決できないことは別の理由。元画像の退避を成功に含めない。共有画像の複数の宛先への展開は未実装。
+- Bedrock → Java で旧式の面だけを同名の作業台に転用しない。作業台が明示参照した画像は旧名でも使い、色と同じ採用元の法線・コマ設定を調べる。旧式の独立したブロック、Java 1.13以前に作業台がないこと、別名の共有・複数候補を解決できないことは別の理由。元画像の退避を成功に含めない。下記の共有面では宣言された複数の宛先へ展開する。
 - 再現は下記のテストに `-t stonecutter` を追加する。実機では使い捨てワールドで単独パックを有効にし、設置した4方位の上下面・側面・刃の両面とアニメーション、持ち物・手持ち、破壊時の下面、無関係な鉱石ブロックを確認する。
 
 ### 照合範囲の更新方法
@@ -110,3 +110,9 @@ pnpm exec vitest run src/lib/pack/pack-references.test.ts --maxWorkers=1
 
 - Bedrock の [terrain_texture.json](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json) と [flipbook_textures.json](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/flipbook_textures.json) で役割ごとに参照する。静止用のコマンドブロック、ピストン、石切台の刃以外には、別の面での再生や縦長の形状だけを理由に再生設定を補わない。
 - 明示された再生設定は同じタイルの出力先で色・法線・反射に引き継ぐ。別名の色画像だけが採用された場合も、共有元の制限と出力できない役割を明細に残す。縦長の静止画の表示や PBR の質感は実ゲーム・利用するシェーダーで再確認する。
+
+### 1枚を複数の面が参照するとき
+
+- [Bedrock の面指定](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/blockreference/examples/blocksjsonfilestructure?view=minecraft-bedrock-stable)を各面で解決する。方角の個別指定を優先し、未指定の水平面には `side`、残りに `*` を使う。文字列は全方向に適用する。[1.21.50 の標準ブロック](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/blocks.json)と併せて確認する。
+- コマンドブロック3種、石切台とピストンの検証済みの面では、同じ入力を使っても Java の出力先、法線・反射、コマの速度と再生順は個別に決める。ファイル名に依存せず、後で評価する面の名前でも同じ扱いにする。鉱石など独立した用途がある画像を専有しない。
+- Java の1面に東西で異なる指定が必要なときは競合箇所を警告する。片方の画像だけを選ばない。Java 1.13 以前で石切台の役割がなくても、同じ画像を使うピストン側面は変換できる。対象版に存在しない役割、設定による保留、未検証のレイアウトは別に記録する。
