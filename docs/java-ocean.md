@@ -14,9 +14,17 @@ Java の [18w15a](https://feedback.minecraft.net/hc/en-us/articles/360004126612-
 
 ## 変換と保留
 
-- 選択可能な下記23版で `ocean.json` の `effects.water_color` は全て `#3f76e4`。1.12.2 を明示したダウングレードに限り、全可視画素が無彩色なら、各画素の明度にこの係数を掛けて近似する。たとえば [180,180,180,180] は [44,83,161,180] になる。αと完全透明部のRGB、解像度、フレーム、付属マップはそのまま。すでに着色済みなら画像自体を保つ。近似と元データ保持をレポートで区別する。
+- 選択可能な下記23版で `ocean.json` の `effects.water_color` は全て `#3f76e4`。1.12.2 を明示したダウングレードに限り、全可視画素が無彩色なら（流水の混色は後述）、各画素の明度にこの係数を掛けて近似する。たとえば [180,180,180,180] は [44,83,161,180] になる。αと完全透明部のRGB、解像度、フレーム、付属マップはそのまま。全体が着色済みなら画像自体を保つ。近似と元データ保持をレポートで区別する。
 - 複数バイオーム、独自色設定、異なる海域や水中効果の再現はこの3枚では保証できない。カスタム参照、未照合版、読めない画像や不明な配置は推測着色しない。1.13～1.16.1 では同形式の海洋設定を確認していない。BE用係数、同版、旧版から新版への逆変換とは区別する。
 - `pnpm exec vitest run src/lib/pack/water-conduit.test.ts`。実ゲームでは通常海洋と沼、静止面・流水・ガラス際、アニメーション、リソースパック優先順を記録する。
+
+### 流水と静止面の違い
+
+- [Java 26.4 のブロックアトラスの補助資料](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/atlases/blocks.json#L1-L22)では `block` を `block/` に登録し、他の画像は別のパスで参照する。このように ID を変えないディレクトリと別名なしの単独リソースだけなら通常の水を処理する。別名・フィルター・不明な定義では保留する。
+- Bedrock [v1.26.40.05 の宣言](https://github.com/Mojang/bedrock-samples/blob/7844835b6baad4c0010f46901a4accf87413a022/resource_pack/manifest.json#L8)は 1.26.40。[参照面](https://github.com/Mojang/bedrock-samples/blob/7844835b6baad4c0010f46901a4accf87413a022/resource_pack/blocks.json#L2544-L2549)、[地形キー](https://github.com/Mojang/bedrock-samples/blob/7844835b6baad4c0010f46901a4accf87413a022/resource_pack/textures/terrain_texture.json#L1873-L1879)、[アニメーション](https://github.com/Mojang/bedrock-samples/blob/7844835b6baad4c0010f46901a4accf87413a022/resource_pack/textures/flipbook_textures.json#L80-L87)、[通常海洋](https://github.com/Mojang/bedrock-samples/blob/7844835b6baad4c0010f46901a4accf87413a022/resource_pack/biomes/ocean.client_biome.json#L11-L13)を照合。灰色を前提とするキーだけに `#1787D4` または有効な指定値を使う。既定の不透明度は補わない。1.26.4 など未照合の宣言値は近い版に丸めない。
+- 既に着色された静止水と無彩色の流水は独立させる。流水の1点や1コマだけに色が付いている場合は、無彩色の可視画素だけに掛け、着色済みの画素と透明部分はそのまま残す。混色での部分近似を明記する。RGB の1段階差も着色として扱うため、灰色に近い有彩色は変わらない。意図的な灰色の泡と染色前の水を画素から区別することはできない。
+- [川](https://github.com/Mojang/bedrock-samples/blob/7844835b6baad4c0010f46901a4accf87413a022/resource_pack/biomes/river.client_biome.json)と[沼](https://github.com/Mojang/bedrock-samples/blob/7844835b6baad4c0010f46901a4accf87413a022/resource_pack/biomes/swampland.client_biome.json)で異なる色や不透明度を、旧版の同じテクセルに同時には焼き込めない。ターゲットのバイオーム乗算や別の拡張機能は別途検証が必要。通常海洋による近似を全域の再現に数えない。
+- 検査時は静止した上面、傾斜、滝の側面、ガラスへの接触、コマ順・透明画素と付属マップを別々に見る。合成した32×1024の流水に着色1点、1コマ、透明RGBを含め、PNG/TGAと両ZIP順で元の色と比較する。
 
 ### 固定した補助資料
 

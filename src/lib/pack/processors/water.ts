@@ -126,10 +126,10 @@ export function planBedrockWater(files: Files, pbr: boolean) {
 }
 
 // Mojang bedrock-samples v1.20.0.1..v1.21.50.7 (biomes_client.json)
-// and v1.26.50.4/60.5/70.3 (biomes/ocean.client_biome.json) agree on
+// and v1.26.40.05/50.4/60.5/70.3 (biomes/ocean.client_biome.json) agree on
 // ocean RGB. No numeric opacity is inferred from an absent property.
 const legacyBiomes = new Set(['1.20.0', '1.20.50', '1.20.80', '1.21.0', '1.21.50']);
-const clientBiomes = new Set(['1.26.50', '1.26.60', '1.26.70']);
+const clientBiomes = new Set(['1.26.40', '1.26.50', '1.26.60', '1.26.70']);
 
 export function oceanAppearance(files: Files, version?: string) {
   if (!version || (!legacyBiomes.has(version) && !clientBiomes.has(version))) return;
@@ -158,34 +158,56 @@ const javaOceanVersions = new Set([
 
 export function javaOceanAppearance(version: string, files: Iterable<[string, Uint8Array]>) {
   if (!javaOceanVersions.has(version)) return;
-  for (const [path] of files) {
-    if (/^(?:data\/minecraft\/worldgen\/biome\/|assets\/minecraft\/(?:(?:optifine|mcpatcher)\/(?:color\.properties|colormap\/water)|textures\/colormap\/water|atlases\/blocks\.json))/i.test(path)) return;
+  for (const [path, bytes] of files) {
+    if (/^(?:data\/minecraft\/worldgen\/biome\/|assets\/minecraft\/(?:(?:optifine|mcpatcher)\/(?:color\.properties|colormap\/water)|textures\/colormap\/water))/i.test(path)) return;
+    if (path.toLowerCase() !== 'assets/minecraft/atlases/blocks.json') continue;
+    // Standard atlas entries keep their texture IDs. A sprite alias,
+    // filter or other custom source can replace the water independently.
+    try {
+      const atlas = parseJsonc(strFromU8(bytes)) as { sources?: Record<string, unknown>[] };
+      if (!Array.isArray(atlas?.sources)) return;
+      for (const entry of atlas.sources) {
+        if ((entry?.type === 'directory' || entry?.type === 'minecraft:directory') &&
+            typeof entry.source === 'string' && entry.prefix === entry.source + '/') continue;
+        if ((entry?.type === 'single' || entry?.type === 'minecraft:single') &&
+            typeof entry.resource === 'string' && entry.sprite === undefined) continue;
+        return;
+      }
+    } catch { return; }
   }
   return { color: '#3f76e4', opacity: undefined, source: 'vanilla ' + version, edition: 'Java' };
 }
 
-export function legacyWater(bytes: Uint8Array, appearance: ReturnType<typeof oceanAppearance>) {
+export function legacyWater(bytes: Uint8Array, appearance: ReturnType<typeof oceanAppearance>, flow: boolean) {
   if (appearance?.edition === 'Java' && bytes[24] > 8) return;
   const image = decodePngToRgbaSync(bytes);
   if (!image) return;
   const { width, height, rgba } = image;
   if (appearance?.edition === 'Java' && height % width !== 0) return;
-  for (let i = 0; i < rgba.length; i += 4) {
-    if (rgba[i + 3] && (rgba[i] !== rgba[i + 1] || rgba[i] !== rgba[i + 2])) {
-      return { bytes, reason: 'Colored water preserved without a second tint. Legacy biome appearance is approximate' };
-    }
+  // A coloured edge or animation frame must not disable the ocean tint
+  // for every other frame of a flowing-water strip.
+  const neutral = (i: number) => rgba[i] === rgba[i + 1] && rgba[i] === rgba[i + 2];
+  let hasColor = false, hasGrey = false;
+  for (let i = 0; i < rgba.length && !(hasColor && hasGrey); i += 4) {
+    if (!rgba[i + 3]) continue;
+    if (neutral(i)) hasGrey = true;
+    else hasColor = true;
+  }
+  if (hasColor && (!flow || !hasGrey || height % width !== 0)) {
+    return { bytes, reason: 'Colored water preserved without a second tint. Legacy biome appearance is approximate' };
   }
   if (!appearance) return { bytes, reason: 'Water tint and opacity unverified. Original colors preserved for legacy Java' };
   const { color, opacity, source } = appearance;
   const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   for (let i = 0; i < rgba.length; i += 4) {
-    if (!rgba[i + 3]) continue;
+    if (!rgba[i + 3] || (hasColor && !neutral(i))) continue;
     for (let c = 0; c < 3; c++) rgba[i + c] = Math.round(rgba[i + c] * rgb[c] / 255);
     if (opacity !== undefined) rgba[i + 3] = Math.round(rgba[i + 3] * opacity);
   }
+  const scope = hasColor ? ' on neutral pixels only, colored pixels preserved' : '';
   const alpha = opacity === undefined ? 'original alpha preserved' : `alpha multiplied by ${opacity}`;
   return {
     bytes: encodeRgbaToPngSync(width, height, rgba),
-    reason: `Legacy Java water approximated from ${appearance.edition} ocean ${color} (${source}), ${alpha}. Biome differences cannot be retained`,
+    reason: `Legacy Java water approximated from ${appearance.edition} ocean ${color} (${source}), ${alpha}${scope}. Biome differences cannot be retained`,
   };
 }

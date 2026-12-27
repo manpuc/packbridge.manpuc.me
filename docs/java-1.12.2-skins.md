@@ -9,7 +9,7 @@
 |参照先（textures/entity/ 以下）|旧版での採用条件|版の根拠と検査|
 |---|---|---|
 |slime/magmacube.png|モデルBETAがONで、色と付属マップの全てが旧面で同じ値を要求すること|1.21.4の前後で64×32と64×64に分岐。[ModelMagmaCube](https://github.com/KealJones/mc-1.12.2-source_files/blob/12ae74ca50912e7f3fe279eeabd3ec02526856e6/src/minecraft/net/minecraft/client/model/ModelMagmaCube.java#L13-L36)の8段＋中心の1,376面サンプルは768セルを使う。224セルは重複。色付きの上面、異なるα、法線のどれかが衝突すれば元の一式を保留|
-|horse/ の成体5種と模様|ロバ・ラバ・ゾンビ馬・スケルトン馬、馬の7色・模様4種、合計15枚を保留|[17w45a](https://www.minecraft.net/en-us/article/minecraft-snapshot-17w45a)でモデル変更。[ModelHorse](https://github.com/KealJones/mc-1.12.2-source_files/blob/12ae74ca50912e7f3fe279eeabd3ec02526856e6/src/minecraft/net/minecraft/client/model/ModelHorse.java#L65-L205)は128角で上下顎・脚12区画・尾3区画を別々に読む。64角の新シートをそのまま割り当てるとロバ・ゾンビ馬は頭前面の旧不透明部25点中25点が透明|
+|horse/ の成体5種と模様|ロバ・ラバ・ゾンビ馬・スケルトン馬、馬の7色・模様4種、合計15枚は[条件付きの体表投影](legacy-horse-faces.md)。不適合・モデルOFFは保留|[17w45a](https://www.minecraft.net/en-us/article/minecraft-snapshot-17w45a)でモデル変更。[ModelHorse](https://github.com/KealJones/mc-1.12.2-source_files/blob/12ae74ca50912e7f3fe279eeabd3ec02526856e6/src/minecraft/net/minecraft/client/model/ModelHorse.java#L65-L205)は128角で上下顎・脚12区画・尾3区画を別々に読む。64角の新シートをそのまま割り当てるとロバ・ゾンビ馬は頭前面の旧不透明部25点中25点が透明|
 |illager/vex.png、vex_charging.png|通常と攻撃中の2枚を保留|[1.19.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-19-3)でモデル変更。旧[ModelVex](https://github.com/KealJones/mc-1.12.2-source_files/blob/12ae74ca50912e7f3fe279eeabd3ec02526856e6/src/minecraft/net/minecraft/client/model/ModelVex.java#L18-L39)とModelBipedの胸前面で96点中96点が透明|
 |villager/villager.png、zombie_villager/zombie_villager.png|旧版と同名の新素体2枚を保留。旧版職業絵の同梱時は上書きしない|[1.14](https://www.minecraft.net/en-us/article/village---pillage-out-java-)以後の地域と職業レイヤーは旧来の一枚絵と異なる。[ModelVillager](https://github.com/KealJones/mc-1.12.2-source_files/blob/12ae74ca50912e7f3fe279eeabd3ec02526856e6/src/minecraft/net/minecraft/client/model/ModelVillager.java#L31-L53) と ModelZombieVillager が読む上着の前面 (6,44) 8×18で、旧不透明部132点中132点と118点中118点が透明|
 
@@ -21,7 +21,7 @@
 - 上記の互換性のない標準シートは、他に有効な出力があれば `packbridge-originals/` 以下に元バイトを保存する。使用済みなら別の番号を使う。ゲームが参照する `assets/` には置かず、警告と保存先をスキップ明細に残す。実ゲームでは下位パックか既定素材が見える。唯一の入力が保留なら変換0件、ダウンロードなし。元の入力を手元に残す。
 - 素材を保持したこと、PNGが出たこと、下位の既定素材に戻ったことを互換性の証明には含めない。旧モデルにない子、地域別、装備、新しいレイヤーは引き続き未対応がある。
 
-## 照合した分母
+## 照合した分母（#44 基点）
 
 [26.4 の登録名](https://github.com/misode/mcmeta/blob/9d95ed818cb140a07913fcf86e597d75270398f9/entity_type/data.json)のうちスポーンエッグの89種＋ジャイアントとイリュージョナーの91種を、[旧版の登録表](https://github.com/KealJones/mc-1.12.2-source_files/blob/12ae74ca50912e7f3fe279eeabd3ec02526856e6/src/minecraft/net/minecraft/entity/EntityList.java#L311-L393)と照合した。1.12.2に独立した種がない42種と、旧IDを含めて対応する49種を分ける。
 

@@ -368,6 +368,82 @@ it('does not choose between conflicting durations for one tile by array order', 
 const modernJava = { pack: { description: 'Markers', min_format: [104, 0], max_format: [104, 0] } };
 const down = { direction: 'java-to-java', sourceJavaVersionId: '26.4.0', javaVersionId: '1.12.2' } as const;
 
+const oldFlow = java + 'blocks/water_flow.png';
+const flow = java + 'block/water_flow.png';
+const beFlow = be + 'water_flow_grey';
+const declared = (patch: number) => json({ header: { name: 'Flow', min_engine_version: [1, 26, patch] } });
+
+it('reads the confirmed 1.26.40 ocean for grey flow without tinting coloured still water or rounding versions', async () => {
+  const files = { [grey + '.png']: blueImage, [beFlow + '.png']: greyImage,
+    'textures/flipbook_textures.json': json([strip(beFlow, 'flowing_water_grey', 3)]) };
+  for (const patch of [4, 39, 40, 41, 71]) {
+    const { out, report } = await convert({ ...files, 'manifest.json': declared(patch) }, legacy);
+    expect(out[oldStill + '.png']).toEqual(blueImage);
+    expect(first(out[oldFlow])).toEqual(patch === 40 ? [16, 93, 145, 240] : [175, 175, 175, 240]);
+    expect(parse(out[oldFlow + '.mcmeta']).animation.frametime).toBe(3);
+    expect(report.details.find(d => d.filename === beFlow + '.png')).toMatchObject({
+      warning: true, reason: expect.stringMatching(patch === 40 ? /#1787d4/i : /unverified/i),
+    });
+  }
+});
+
+it.each(['Java', 'Bedrock'])('keeps coloured texels without disabling tint for the entire %s flow strip', async edition => {
+  const je = edition === 'Java';
+  const w = 32, h = 1024;
+  const pixels = new Uint8Array(w * h * 4);
+  const expected = new Uint8Array(pixels.length);
+  for (let n = 0; n < w * h; n++) {
+    const rgba = n === 0 ? [210, 205, 206, 20] : n === 31 ? [205, 0, 0, 0] :
+      n === 32 ? [201, 201, 201, 0] : n >= 31 * w * w ? [23, 108, 218, 200] : [175, 175, 175, 240];
+    pixels.set(rgba, n * 4);
+    expected.set(rgba[0] !== 175 ? rgba : je ? [43, 81, 156, 240] : [35, 105, 175, 120], n * 4);
+  }
+  const src = je ? flow : be + 'current.tga';
+  const files: Record<string, Uint8Array> = je ? {
+    'pack.mcmeta': json(modernJava), [src]: encodeRgbaToPngSync(w, h, pixels),
+    [flow + '.mcmeta']: json({ animation: { frames: [31, 0], frametime: 2 } }),
+    [still + '.png']: blueImage,
+  } : {
+    'manifest.json': declared(40), [grey + '.png']: blueImage,
+    [beFlow + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'current' } }),
+    [src]: encodeRgbaToTgaSync(w, h, pixels),
+    'textures/flipbook_textures.json': json([{ ...strip(beFlow, 'flowing_water_grey', 2), frames: [31, 0] }]),
+    'biomes/ocean.client_biome.json': json({ 'minecraft:client_biome': {
+      description: { identifier: 'minecraft:ocean' },
+      components: { 'minecraft:water_appearance': { surface_color: '#3399ff', surface_opacity: 0.5 } },
+    } }),
+  };
+  for (const reverse of [true, false]) {
+    const { out, report } = await convert(files, { ...(je ? down : legacy), enablePbrConversion: true }, reverse);
+    const img = decodePngToRgbaSync(out[oldFlow])!;
+    expect([img.width, img.height]).toEqual([w, h]);
+    expect(img.rgba.every((v, i) => v === expected[i])).toBe(true);
+    expect(out[oldStill + '.png']).toEqual(blueImage);
+    expect(parse(out[oldFlow + '.mcmeta']).animation).toMatchObject({ frametime: 2, frames: [31, 0] });
+    expect(report.details.find(d => d.filename === src)).toMatchObject({
+      outputPath: oldFlow, warning: true, reason: expect.stringMatching(/neutral.*colored/i),
+    });
+  }
+});
+
+it('allows an identity block atlas but never assumes custom water redirects are identity', async () => {
+  const path = 'assets/minecraft/atlases/blocks.json';
+  const folder = { type: 'minecraft:directory', source: 'block', prefix: 'block/' };
+  const extra = { type: 'minecraft:single', resource: 'minecraft:entity/example' };
+  for (const [atlas, identity] of [
+    [json({ sources: [folder, extra] }), true],
+    [json({ sources: [{ ...folder, type: 'directory' }] }), true],
+    [json({ sources: [{ ...folder, source: 'custom' }] }), false],
+    [json({ sources: [folder, { ...extra, sprite: 'minecraft:block/water_flow' }] }), false],
+    [json({ sources: [{ type: 'filter' }] }), false],
+    [strToU8('{'), false],
+  ] as const) {
+    const { out, report } = await convert({ 'pack.mcmeta': meta, [path]: atlas, [flow]: greyImage }, down);
+    expect(first(out[oldFlow])).toEqual(identity ? [43, 81, 156, 240] : [175, 175, 175, 240]);
+    expect(report.details.find(d => d.filename === flow)?.warning).toBe(true);
+  }
+});
+
 it.each(['still', 'flow', 'overlay'])('bakes only the Java ocean colour for grey %s water entering 1.12.2', async role => {
   const src = java + 'block/water_' + role, dst = java + 'blocks/water_' + role;
   const size = role === 'flow' ? 96 : 48, height = role === 'overlay' ? size : 2 * size;
@@ -420,5 +496,89 @@ it('respects the pinned Java tint interval and keeps custom water, coloured imag
   for (const javaVersionId of ['26.4.0', '1.13.0', '1.11.0']) {
     const { out } = await convert({ 'pack.mcmeta': json(modernJava), [src]: greyImage }, { ...down, javaVersionId });
     expect(out[javaVersionId === '1.11.0' ? old : src]).toEqual(greyImage);
+  }
+});
+
+const weather = 'textures/environment/weather';
+const rain = java + 'environment/rain';
+const snow = java + 'environment/snow';
+const sharedSheet = image(64, 64, [220, 7, 13, 255]);
+const falling = image(64, 256, [181, 186, 248, 47]);
+
+it.each([true, false, undefined])('never binds a shared weather sheet to falling rain, PBR %s', async pbr => {
+  const originals = {
+    [weather + '.png']: sharedSheet, [weather + '.tga']: encodeRgbaToTgaSync(64, 64, decodePngToRgbaSync(sharedSheet)!.rgba),
+    [weather + '_normal.png']: sharedSheet, [weather + '_mers.tga']: encodeRgbaToTgaSync(64, 64, new Uint8Array(64 * 64 * 4)),
+    [weather + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'weather', normal: 'weather_normal',
+      metalness_emissive_roughness: 'extra_material' } }),
+    'textures/environment/extra_material.png': sharedSheet,
+  };
+  for (const rev of [false, true]) {
+    const { out, report } = await convert({ ...source, ...originals, [be + 'snow.png']: dust },
+      { ...legacy, enablePbrConversion: pbr, enableModelConversion: pbr }, rev);
+    expect(out[java + 'blocks/snow.png']).toEqual(dust);
+    expect(Object.keys(out).filter(k => k.startsWith(java + 'environment/') && !k.endsWith('/'))).toEqual([]);
+    expect(report).toMatchObject({ convertedCount: 2, skippedCount: Object.keys(originals).length, errorCount: 0 });
+    for (const [file, bytes] of Object.entries(originals)) {
+      const rows = report.details.filter(d => d.filename === file);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: 'skipped', warning: true, reason: expect.stringMatching(/weather.*rain.*snow/i) });
+      expect(out['packbridge-originals/' + file]).toEqual(bytes);
+    }
+  }
+});
+
+it('keeps separate Java rain and snow out of Bedrock precipitation and protects unrelated snow blocks', async () => {
+  const files = {
+    [rain + '.png']: falling, [snow + '.png']: falling, [rain + '.png.mcmeta']: json({ texture: { blur: true } }),
+    [rain + '_n.png']: falling, [snow + '_s.png']: falling,
+  };
+  for (const enabled of [true, false]) {
+    const { out, report } = await convert({ 'pack.mcmeta': meta, ...files, [java + 'block/snow.png']: dust },
+      { enablePbrConversion: enabled }, enabled);
+    expect(out[be + 'snow.png']).toEqual(dust);
+    expect(parse(out['textures/textures_list.json'])).toEqual([be + 'snow.png']);
+    expect(report.skippedCount).toBe(Object.keys(files).length);
+    for (const [path, bytes] of Object.entries(files)) expect(out['packbridge-originals/' + path]).toEqual(bytes);
+  }
+  for (const probe of [
+    await convert({ 'pack.mcmeta': meta, [snow + '.png']: falling }),
+    await convert({ ...source, [weather + '.png']: sharedSheet }, toJava),
+  ]) {
+    expect(probe.report).toMatchObject({ convertedCount: 0, zeroConversionReason: 'UNSUPPORTED_TARGET' });
+    expect(Object.keys(probe.out)).toHaveLength(0);
+  }
+});
+
+it('does not treat a same-edition weather image as an atlas conversion', async () => {
+  const files = { [rain + '.png']: falling, [snow + '.png']: sharedSheet };
+  const je = await convert({ 'pack.mcmeta': meta, ...files }, down);
+  const bedrock = await convert({ ...source, [weather + '.png']: sharedSheet }, {
+    direction: 'bedrock-to-bedrock', sourceBedrockVersionId: '1.26.70', bedrockVersionId: '1.20.80',
+  });
+  for (const [path, bytes] of Object.entries(files)) expect(je.out[path]).toEqual(bytes);
+  expect(bedrock.out[weather + '.png']).toEqual(sharedSheet);
+});
+
+it('keeps the active subpack and a shared PBR map through another material without installing weather aliases', async () => {
+  const map = 'textures/environment/detail';
+  const actual = encodeRgbaToTgaSync(64, 64, new Uint8Array(64 * 64 * 4).fill(187));
+  const files = {
+    'manifest.json': json({ header: { name: 'Sub', min_engine_version: [1, 26, 70] },
+      subpacks: [{ folder_name: 'dense', name: 'Dense', memory_tier: 1 }] }),
+    [weather + '.png']: sharedSheet, [weather + '.texture_set.json']: json({
+      'minecraft:texture_set': { color: 'weather', normal: 'detail' },
+    }),
+    ['subpacks/dense/' + weather + '.png']: falling,
+    [map + '.tga']: actual,
+    [be + 'stone.png']: sharedSheet,
+    [be + 'stone.texture_set.json']: json({ 'minecraft:texture_set': { color: 'stone', normal: map } }),
+  };
+  for (const reverse of [false, true]) {
+    const { out, report } = await convert(files, { ...legacy, enablePbrConversion: true }, reverse);
+    expect(out[java + 'blocks/stone_n.png']).toBeDefined();
+    expect(out[java + 'environment/rain.png']).toBeUndefined();
+    expect(out['packbridge-originals/' + weather + '.png']).toEqual(falling);
+    expect(report.details.filter(d => d.filename === map + '.tga').some(d => d.status === 'skipped')).toBe(false);
   }
 });
