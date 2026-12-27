@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Check } from 'lucide-react';
+import { Check } from '@/components/ui/Icons';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { SUPPORTED_LANGUAGES, LANG_NAMES, type Language } from '@/lib/i18n';
 

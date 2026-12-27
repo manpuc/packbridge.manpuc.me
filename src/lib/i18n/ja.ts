@@ -78,7 +78,7 @@ const ja: Translation = {
 
 	footer: "PackBridge | Minecraft Resource Pack & Texture Pack Converter",
 	terms: "利用規約",
-	disclaimerPerfect: "※すべてのファイルの完全な変換を保証するものではありません。変換後に手動での修正が必要になる場合があります。",
+	disclaimerPerfect: "すべてのファイルの完全な変換を保証するものではありません。変換後に手動での修正が必要になる場合があります。",
 	error404Title: "ページが見つかりません",
 	error404Description: "申し訳ありません。お探しのページは存在しないか、移動した可能性があります。",
 

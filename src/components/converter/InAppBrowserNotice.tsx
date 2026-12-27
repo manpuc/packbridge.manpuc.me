@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, TriangleAlert, X } from 'lucide-react';
+import { ExternalLink, TriangleAlert, X } from '@/components/ui/Icons';
 import type { Translation } from '@/lib/i18n';
 import { buildExternalBrowserUrl, useInAppBrowser } from '@/lib/inAppBrowser';
 import { trackEvent } from '@/lib/analytics';

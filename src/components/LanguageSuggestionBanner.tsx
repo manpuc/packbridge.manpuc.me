@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Globe, X } from 'lucide-react';
+import { Globe, X } from '@/components/ui/Icons';
 import { LANG_NAMES, SUPPORTED_LANGUAGES, type Language } from '@/lib/i18n/config';
 
 // Native suggestions mapping

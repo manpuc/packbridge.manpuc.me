@@ -7,7 +7,6 @@ import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
 import { parseJsonc } from '@/lib/pack/metadata';
 import { useFileDrop } from '@/hooks/useFileDrop';
-import { Bug } from 'lucide-react';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
   trackEvent,
@@ -842,14 +841,14 @@ export default function Converter({
                 });
               }}
             >
-              <Bug size={16} />{rs.reportThis}
+              {rs.reportThis}
             </motion.a>
           )}
 
           <motion.div
             layout="position"
             style={{
-              fontSize: '12px',
+              fontSize: '13px',
               color: 'var(--color-text-muted)',
               textAlign: 'center',
               lineHeight: '1.5',

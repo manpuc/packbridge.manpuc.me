@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, type ChangeEvent } from 'react';
 import { motion } from 'framer-motion';
-import { ChevronDown, Search, ChevronLeft, ChevronRight, FileDown } from 'lucide-react';
+import { ChevronDown, Search, Download } from '@/components/ui/Icons';
 import { PackFallbackIcon } from './DropZone';
 import type { PackReport, ConversionResult } from '@/lib/pack/types';
 import type { Translation } from '@/lib/i18n';
@@ -29,7 +29,8 @@ interface ConversionReportDrawerProps {
 }
 
 const glideTransition = { type: "spring", stiffness: 360, damping: 34 } as const;
-const PAGE_SIZE = 20;
+const filterThumbTransition = { type: "spring", stiffness: 420, damping: 30, mass: 0.85 } as const;
+const PAGE_SIZE = 10;
 
 export function ConversionReportCard({
   report,
@@ -109,21 +110,7 @@ export function ConversionReportCard({
             }}
             className="report-download-btn primary"
           >
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="report-btn-icon"
-              aria-hidden="true"
-            >
-              <path d="M12 5v14" />
-              <path d="M6.5 13.5 12 19l5.5-5.5" />
-            </svg>
+            <Download size={17} className="report-btn-icon" aria-hidden="true" />
             <span>{t.btnDownload}</span>
           </a>
         )}
@@ -283,44 +270,33 @@ export function ConversionReportDrawer({
 
                   <div className="report-filter-bar">
                     <div className="report-filter-tabs">
-                      <button
-                        type="button"
-                        className={`report-filter-btn ${filterType === 'all' ? 'active' : ''}`}
-                        aria-pressed={filterType === 'all'}
-                        onClick={() => handleFilterChange('all')}
-                      >
-                        {t.reportFilterAll} ({nonConvertedDetails.length})
-                      </button>
-                      {report.errorCount > 0 && (
-                        <button
-                          type="button"
-                          className={`report-filter-btn ${filterType === 'error' ? 'active' : ''}`}
-                          aria-pressed={filterType === 'error'}
-                          onClick={() => handleFilterChange('error')}
-                        >
-                          {t.statusError} ({report.errorCount})
-                        </button>
-                      )}
-                      {report.skippedCount > 0 && (
-                        <button
-                          type="button"
-                          className={`report-filter-btn ${filterType === 'skipped' ? 'active' : ''}`}
-                          aria-pressed={filterType === 'skipped'}
-                          onClick={() => handleFilterChange('skipped')}
-                        >
-                          {t.statusSkipped} ({report.skippedCount})
-                        </button>
-                      )}
-                      {warningCount > 0 && (
-                        <button
-                          type="button"
-                          className={`report-filter-btn ${filterType === 'warning' ? 'active' : ''}`}
-                          aria-pressed={filterType === 'warning'}
-                          onClick={() => handleFilterChange('warning')}
-                        >
-                          {t.statusWarning} ({warningCount})
-                        </button>
-                      )}
+                      {([
+                        { value: 'all' as const, label: `${t.reportFilterAll} (${nonConvertedDetails.length})`, show: true },
+                        { value: 'error' as const, label: `${t.statusError} (${report.errorCount})`, show: report.errorCount > 0 },
+                        { value: 'skipped' as const, label: `${t.statusSkipped} (${report.skippedCount})`, show: report.skippedCount > 0 },
+                        { value: 'warning' as const, label: `${t.statusWarning} (${warningCount})`, show: warningCount > 0 },
+                      ]).filter((opt) => opt.show).map((opt) => {
+                        const isActive = filterType === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            className={`report-filter-btn ${isActive ? 'active' : ''}`}
+                            aria-pressed={isActive}
+                            onClick={() => handleFilterChange(opt.value)}
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="report-filter-thumb"
+                                className="report-filter-thumb"
+                                transition={filterThumbTransition}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="report-filter-label">{opt.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <button
@@ -329,7 +305,6 @@ export function ConversionReportDrawer({
                       onClick={handleExportTxt}
                       title={t.btnExportTxt}
                     >
-                      <FileDown size={14} aria-hidden="true" />
                       <span>{t.btnExportTxt}</span>
                     </button>
                   </div>
@@ -340,7 +315,7 @@ export function ConversionReportDrawer({
                     {t.reportNoMatches}
                   </div>
                 ) : (
-                  <div className="report-list" style={{ maxHeight: '320px', overflowY: 'auto' }}>
+                  <div className="report-list">
                     {paginatedDetails.map((detail: ConversionResult, idx: number) => (
                       <div key={`${detail.filename}-${detail.status}-${idx}`} className="report-item">
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: 1 }}>
@@ -354,7 +329,7 @@ export function ConversionReportDrawer({
                         <span
                           className={`report-status-text ${detail.status === 'error' ? 'is-error' : 'is-warning'}`}
                         >
-                          {detail.status === 'skipped' ? 'SKIP' : detail.status === 'converted' ? 'WARN' : 'ERR'}
+                          {detail.status === 'skipped' ? t.statusSkipped : detail.status === 'converted' ? t.statusWarning : t.statusError}
                         </span>
                       </div>
                     ))}
@@ -369,7 +344,7 @@ export function ConversionReportDrawer({
                       disabled={currentPage <= 1}
                       onClick={() => setPage((p) => Math.max(1, p - 1))}
                     >
-                      <ChevronLeft size={14} aria-hidden="true" /> {t.reportPrev}
+                      {t.reportPrev}
                     </button>
                     <span>
                       {currentPage} / {totalPages}
@@ -380,7 +355,7 @@ export function ConversionReportDrawer({
                       disabled={currentPage >= totalPages}
                       onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                     >
-                      {t.reportNext} <ChevronRight size={14} aria-hidden="true" />
+                      {t.reportNext}
                     </button>
                   </div>
                 )}

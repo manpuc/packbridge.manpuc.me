@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, AlertCircle } from 'lucide-react';
+import { X, AlertCircle } from '@/components/ui/Icons';
 
 const PACK_FALLBACK_COLORS = [
   '#5b9a3d', '#4f8c34', '#68ab45', '#529136',
@@ -8,6 +8,8 @@ const PACK_FALLBACK_COLORS = [
   '#8f603a', '#7b502e', '#9a6941', '#744b2b',
   '#6b4426', '#895b36', '#724929', '#633e22',
 ];
+
+const PACK_FALLBACK_SVG_HTML = `<svg width="100%" height="100%" viewBox="0 0 4 4" shape-rendering="crispEdges" aria-hidden="true">${PACK_FALLBACK_COLORS.map((color, i) => `<rect x="${i % 4}" y="${Math.floor(i / 4)}" width="1" height="1" fill="${color}"/>`).join('')}</svg>`;
 
 export function PackFallbackIcon({ className }: { className?: string }) {
   return (
@@ -122,14 +124,17 @@ export function DropZone({
   const [isDragOver, setIsDragOver] = useState(false);
   const [landingSeq, setLandingSeq] = useState<number | null>(null);
   const [iconError, setIconError] = useState(false);
+  const [iconLoaded, setIconLoaded] = useState(false);
   const [cardHeight, setCardHeight] = useState<number | 'auto'>('auto');
   const [enableHeightAnim, setEnableHeightAnim] = useState(false);
   const inAppBrowser = useInAppBrowser();
   const isComplete = Boolean(completeCard);
   const holdUploadForLanding = landingSeq !== null && landingSeq === dropOrigin?.seq && Boolean(file) && !error && !isProcessing && !isComplete;
+  const showRealIcon = Boolean(iconUrl && !iconError && !holdUploadForLanding && iconLoaded);
 
   useEffect(() => {
     setIconError(false);
+    setIconLoaded(false);
   }, [iconUrl]);
 
   useEffect(() => {
@@ -171,7 +176,7 @@ export function DropZone({
     const tx = slotRect.left + slotRect.width / 2;
     const ty = slotRect.top + slotRect.height / 2;
 
-    const size = 44;
+    const size = 52;
     const half = size / 2;
     const sx = dropOrigin.x - half;
     const sy = dropOrigin.y - half;
@@ -179,78 +184,58 @@ export function DropZone({
     const ey = ty - half;
 
     const dist = Math.hypot(ex - sx, ey - sy);
-    const cx = sx + (ex - sx) * 0.48;
-    const cy = Math.max(24, Math.min(sy, ey) - Math.min(144, Math.max(96, dist * 0.58)));
-    const evalB = (u: number) => {
-      const inv = 1 - u;
-      const x = inv * inv * sx + 2 * inv * u * cx + u * u * ex;
-      const y = inv * inv * sy + 2 * inv * u * cy + u * u * ey;
-      const dxdt = 2 * inv * (cx - sx) + 2 * u * (ex - cx);
-      const dydt = 2 * inv * (cy - sy) + 2 * u * (ey - cy);
-      return { x, y, angle: Math.atan2(dydt, dxdt) * (180 / Math.PI) };
-    };
+    const cx = sx + (ex - sx) * 0.42;
+    const cy = Math.min(sy, ey) - Math.min(36, dist * 0.18);
 
     const tile = document.createElement('div');
     tile.setAttribute('aria-hidden', 'true');
-    tile.style.cssText = 'position:fixed;left:0;top:0;width:44px;height:44px;border-radius:13px;background:var(--color-surface);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1.5px solid rgba(0,122,255,0.45);color:#007aff;box-shadow:0 8px 20px rgba(0,122,255,0.18);display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:9999;';
-    tile.innerHTML = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><circle cx="10" cy="14" r="1.5"/></svg>';
+    tile.style.cssText = 'position:fixed;left:0;top:0;width:52px;height:52px;border-radius:13px;overflow:hidden;box-shadow:0 12px 28px rgba(0,0,0,0.22);pointer-events:none;z-index:9999;';
+    tile.innerHTML = PACK_FALLBACK_SVG_HTML;
     document.body.appendChild(tile);
 
-    const launch = evalB(0);
-    const dirSign = tx >= dropOrigin.x ? 1 : -1;
-    const windEnd = 0.16;
-    const frames: Keyframe[] = [
-      { transform: `translate(${sx}px, ${sy}px) rotate(${launch.angle}deg) scale(1, 1)`, opacity: 1, offset: 0 },
-      { transform: `translate(${sx - dirSign * 9}px, ${sy + 5}px) rotate(${launch.angle}deg) scale(0.88, 1.14)`, opacity: 1, offset: windEnd },
-    ];
-    const steps = 16;
-    const flySpan = 0.82 - windEnd;
-    for (let i = 1; i <= steps; i++) {
+    const dirSign = ex >= sx ? -1 : 1;
+    const steps = 24;
+    const frames: Keyframe[] = [];
+    for (let i = 0; i <= steps; i++) {
       const u = i / steps;
-      const easeU = u * u * (0.4 + 0.6 * u);
-      const pt = evalB(easeU);
-      const stretch = 1 + Math.sin(u * Math.PI) * 0.22;
-      const squash = 1 / Math.sqrt(stretch);
-      const shrink = 1 - u * (1 - 0.42);
+      const e = 1 - Math.pow(1 - u, 4.2);
+      const inv = 1 - e;
+      const x = inv * inv * sx + 2 * inv * e * cx + e * e * ex;
+      const y = inv * inv * sy + 2 * inv * e * cy + e * e * ey;
+      const rot = (1 - e) * (dirSign * 7);
+      const sc = 0.86 + e * 0.14;
       frames.push({
-        transform: `translate(${pt.x}px, ${pt.y}px) rotate(${pt.angle}deg) scale(${(stretch * shrink).toFixed(3)}, ${(squash * shrink).toFixed(3)})`,
-        opacity: u > 0.85 ? 1 - (u - 0.85) / 0.15 : 1,
-        offset: windEnd + u * flySpan,
+        transform: `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${rot.toFixed(2)}deg) scale(${sc.toFixed(3)})`,
+        offset: u,
       });
     }
-    frames.push({ transform: `translate(${ex}px, ${ey}px) scale(0.32)`, opacity: 0, offset: 1 });
 
     const anims: Animation[] = [];
-    const fly = tile.animate(frames, { duration: 440, easing: 'linear', fill: 'forwards' });
-    fly.onfinish = () => tile.remove();
+    const fly = tile.animate(frames, { duration: 420, easing: 'linear', fill: 'forwards' });
+    fly.onfinish = () => {
+      tile.remove();
+      setLandingSeq(null);
+    };
     anims.push(fly);
 
     anims.push(cardEl.animate([
-      { transform: 'translate(0, 0) rotate(0deg) scale(1)' },
-      { transform: `translate(${-dirSign * 3}px, 0) rotate(${-dirSign * 1.3}deg) scale(1)`, offset: 0.24 },
-      { transform: `translate(${dirSign * 1.8}px, 2.5px) rotate(${dirSign * 0.7}deg) scale(1)`, offset: 0.84 },
-      { transform: 'translate(0, 0) rotate(0deg) scale(1)', offset: 1 },
-    ], { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }));
-
-    anims.push(slotEl.animate([
-      { transform: 'scale(1) translateY(0)', offset: 0 },
-      { transform: 'scale(1) translateY(0)', offset: 0.54 },
-      { transform: 'scale(0.90, 0.88) translateY(2.5px)', offset: 0.64 },
-      { transform: 'scale(1.06, 1.04) translateY(-1px)', offset: 0.82 },
-      { transform: 'scale(1) translateY(0)', offset: 1 },
-    ], { duration: 580, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }));
+      { transform: 'translateY(0)' },
+      { transform: 'translateY(2.5px)', offset: 0.68 },
+      { transform: 'translateY(0)' },
+    ], { duration: 460, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }));
 
     if (portalRingRef.current) {
       anims.push(portalRingRef.current.animate([
-        { transform: 'scale(0.92)', opacity: 0, offset: 0.62 },
-        { transform: 'scale(1.12)', opacity: 0.5, offset: 0.75 },
+        { transform: 'scale(0.96)', opacity: 0, offset: 0 },
+        { transform: 'scale(1)', opacity: 0, offset: 0.62 },
+        { transform: 'scale(1.02)', opacity: 0.85, offset: 0.7 },
         { transform: 'scale(1.42)', opacity: 0, offset: 1 },
-      ], { duration: 580, easing: 'ease-out' }));
+      ], { duration: 680, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }));
     }
 
     const swapTimer = window.setTimeout(() => {
       setLandingSeq(null);
-    }, 310);
+    }, 460);
 
     return () => {
       window.clearTimeout(swapTimer);
@@ -406,7 +391,7 @@ export function DropZone({
                     exit={{ scale: 0.85, opacity: 0, transition: { duration: 0.14, ease: "easeIn" } }}
                     transition={{ type: "spring", stiffness: 450, damping: 20 }}
                     className="dropzone-icon-container"
-                    style={{ background: 'rgba(255, 59, 48, 0.12)', color: 'var(--color-danger)' }}
+                    style={{ color: 'var(--color-danger)' }}
                   >
                     <AlertCircle className="dropzone-icon" style={{ color: 'var(--color-danger)' }} aria-hidden="true" />
                   </motion.div>
@@ -520,32 +505,34 @@ export function DropZone({
               className="dropzone-slot-wrap converter-pack-icon-wrap"
             >
               <div ref={portalRingRef} className="dropzone-portal-ring" aria-hidden="true" />
-              <AnimatePresence mode="wait">
-                {!holdUploadForLanding && iconUrl && !iconError ? (
+              <div style={{ position: 'relative', width: '100%', height: '100%', opacity: holdUploadForLanding ? 0 : 1 }}>
+                <motion.div
+                  className="converter-pack-icon-fallback"
+                  initial={false}
+                  animate={{ opacity: showRealIcon ? 0 : 1 }}
+                  transition={{ duration: 0.28, ease: "easeOut" }}
+                >
+                  <PackFallbackIcon />
+                </motion.div>
+                {iconUrl && !iconError && (
                   <motion.img
-                    key="pack-icon"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, transition: { duration: 0.14, ease: "easeIn" } }}
-                    transition={glideTransition}
+                    key={iconUrl}
+                    ref={(img) => {
+                      if (img && img.complete && img.naturalWidth > 0) {
+                        setIconLoaded(true);
+                      }
+                    }}
                     src={iconUrl}
                     alt="Pack Icon"
-                    className="converter-pack-icon-img"
+                    className="converter-pack-icon-img converter-pack-icon-overlay"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: showRealIcon ? 1 : 0 }}
+                    transition={{ duration: 0.28, ease: "easeOut" }}
+                    onLoad={() => setIconLoaded(true)}
                     onError={() => setIconError(true)}
                   />
-                ) : (
-                  <motion.div
-                    key="file-icon"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0, transition: { duration: 0.14, ease: "easeIn" } }}
-                    transition={glideTransition}
-                    className="converter-pack-icon-fallback"
-                  >
-                    <PackFallbackIcon />
-                  </motion.div>
                 )}
-              </AnimatePresence>
+              </div>
             </motion.div>
 
             <div className="converter-pack-meta">
