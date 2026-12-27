@@ -1193,3 +1193,104 @@ it('preserves block model particle images with a warning across unsampled Bedroc
     expect(report.details.some(d => d.warning && d.filename === path)).toBe(true);
   }
 });
+
+const mangroveSign = 'textures/entity/mangrove_sign', mangroveWood = blocks + 'mangrove_planks';
+const standing = 'mangrove_standing_sign', wall = 'mangrove_wall_sign';
+const signMaterial = {
+  [mangroveSign + '.png']: image(64, 32, 76), [mangroveWood + '.png']: second,
+  [icons + 'mangrove_sign.png']: first, [mangroveSign + '_normal.png']: image(64, 32, 101),
+  [mangroveWood + '_normal.png']: first,
+};
+
+it.each(['1.20.0', '1.20.80', '1.21.0', '1.21.50', '1.26.70'])(
+  'keeps the two 1.19 mangrove sign terrain roles separate from the hanging sign in %s', async version => {
+    for (const reverse of [true, false]) {
+      const { out } = await run('BE:1.19.0', 'BE:' + version, signMaterial, { enablePbrConversion: true }, reverse);
+      expect(out['blocks.json']).toBeDefined();
+      const table = read(out[terrain]).texture_data, faces = read(out['blocks.json']);
+      expect(faces.format_version).toEqual(['1.21.50', '1.26.70'].includes(version) ? '1.21.40' : [1, 1, 0]);
+      for (const id of [standing, wall]) {
+        expect(faces[id].sound).toBe('wood');
+        expect(table[faces[id].textures].textures).toBe(mangroveSign);
+      }
+      expect(table.mangrove_sign).toBeUndefined();
+      expect(faces.mangrove_hanging_sign).toBeUndefined();
+      const down = await run('BE:' + version, 'BE:1.19.0', signMaterial, {}, reverse);
+      expect(read(down.out[terrain]).texture_data.mangrove_sign.textures).toBe(mangroveWood);
+      expect(down.out['blocks.json']).toBeUndefined();
+      for (const [path, bytes] of Object.entries(signMaterial)) {
+        expect(out[path]).toEqual(bytes);
+        expect(down.out[path]).toEqual(bytes);
+      }
+    }
+  },
+);
+
+it('preserves explicit mangrove sign keys and changes only the remaining vanilla terrain role', async () => {
+  const extra = { sound: 'wood', textures: 'mine' };
+  const files = { ...signMaterial, 'blocks.json': json({ format_version: [1, 1, 0], [wall]: extra, [standing]: {
+    textures: 'mangrove_sign', sound: 'wood', isotropic: true,
+  }}), [terrain]: data({ mine: { textures: blocks + 'stone' } }), [blocks + 'stone.png']: second };
+  const { out } = await run('BE:1.19.0', 'BE:1.26.70', files);
+  const updated = read(out['blocks.json']), slots = read(out[terrain]).texture_data;
+  expect(updated[wall]).toEqual(extra);
+  expect(updated[standing].isotropic).toBe(true);
+  expect(slots.mine.textures).toBe(blocks + 'stone');
+  expect(slots[updated[standing].textures]?.textures).toBe(mangroveSign);
+  for (const [from, to] of [['1.19.0', '1.20.0'], ['1.20.0', '1.19.0']]) {
+    const explicit = data({ mangrove_sign: { textures: 'textures/blocks/local' } });
+    const held = await run('BE:' + from, 'BE:' + to, { ...signMaterial, [terrain]: explicit, [blocks + 'local.png']: first });
+    expect(held.out[terrain]).toEqual(explicit);
+    expect(held.out['blocks.json']).toBeUndefined();
+  }
+});
+
+it('does not rebind mangrove sign textures when the color is missing or layout is unverified', async () => {
+  for (const [from, to, input] of [
+    ['1.19.0', '1.20.0', mangroveWood], ['1.26.70', '1.19.0', mangroveSign],
+    ['1.19.0', '1.26.71', mangroveSign], ['1.19.40', '1.20.0', mangroveSign],
+  ]) {
+    const { out, report } = await run('BE:' + from, 'BE:' + to, { [input + '.png']: first });
+    expect(out[input + '.png']).toEqual(first);
+    expect(out[terrain]).toBeUndefined();
+    expect(out['blocks.json']).toBeUndefined();
+    expect(report.details.some(d => d.warning && d.reason?.includes('mangrove'))).toBe(true);
+  }
+  for (const [from, to] of [['1.19.0', '1.19.0'], ['1.20.0', '1.26.70'], ['1.26.70', '1.20.0']]) {
+    const { out, report } = await run('BE:' + from, 'BE:' + to, signMaterial);
+    expect(out[terrain]).toBeUndefined();
+    expect(out['blocks.json']).toBeUndefined();
+    expect(report.details.some(d => d.warning && d.reason?.includes('mangrove'))).toBe(false);
+  }
+});
+
+it('protects existing mangrove sign definitions on atlas and block collisions', async () => {
+  const key = 'packbridge_mangrove_sign';
+  const conflicts: Files[] = [
+    { [terrain]: data({ [key]: { textures: blocks + 'stone' } }) },
+    { 'blocks.json': json({ stone: { textures: key } }) },
+    { 'blocks.json': json({ ['minecraft:' + standing]: { textures: key } }) },
+    { 'blocks.json': json({ [wall]: null }) },
+    { 'textures/flipbook_textures.json': json([{ atlas_tile: key, flipbook_texture: blocks + 'stone' }]) },
+  ];
+  for (const extra of conflicts) {
+    const { out, report } = await run('BE:1.19.0', 'BE:1.26.70', { ...signMaterial, ...extra });
+    for (const [file, bytes] of Object.entries(extra)) expect(out[file]).toEqual(bytes);
+    expect(report.details.some(x => x.warning && x.reason?.includes('mangrove'))).toBe(true);
+  }
+});
+
+it('keeps incomplete mangrove sign metadata intact instead of activating the other material', async () => {
+  for (const texture of [json({ texture_data: 'unsupported' }), data({ mangrove_sign: { textures: blocks + 'absent' } })]) {
+    const { out, report } = await run('BE:1.26.70', 'BE:1.19.0', { ...signMaterial, [terrain]: texture });
+    expect(out[terrain]).toEqual(texture);
+    expect(report.details.some(d => d.warning && d.reason?.includes('mangrove'))).toBe(true);
+  }
+  const custom = json({ 'minecraft:texture_set': { color: 'absent_color' } });
+  const { out, report } = await run('BE:1.19.0', 'BE:1.20.0', {
+    [mangroveSign + '.texture_set.json']: custom, [blocks + 'stone.png']: first,
+  }, { enablePbrConversion: true });
+  expect(out[terrain]).toBeUndefined();
+  expect(out[mangroveSign + '.texture_set.json']).toEqual(custom);
+  expect(report.details.some(d => d.warning && d.reason?.includes('mangrove'))).toBe(true);
+});

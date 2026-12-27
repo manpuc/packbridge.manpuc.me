@@ -109,12 +109,14 @@ function sampledLayout(id?: string) {
   switch (id) {
     case '1.12.0': case '1.14.0': case '1.16.0':
       return { eggs: 'trader-only', stairs: 'bottom' };
-    case '1.18.0': case '1.19.0': case '1.20.0': case '1.20.50': case '1.20.80':
-      return { eggs: 'flat', stairs: 'top' };
-    case '1.21.0': return { eggs: 'flat', stairs: 'top', slab: 'bottom' };
-    case '1.21.50': return { eggs: 'flat', stairs: 'top', slab: 'top' };
+    case '1.18.0': return { eggs: 'flat', stairs: 'top' };
+    case '1.19.0': return { eggs: 'flat', stairs: 'top', sign: 'entity' };
+    case '1.20.0': case '1.20.50': case '1.20.80':
+      return { eggs: 'flat', stairs: 'top', sign: 'plank' };
+    case '1.21.0': return { eggs: 'flat', stairs: 'top', slab: 'bottom', sign: 'plank' };
+    case '1.21.50': return { eggs: 'flat', stairs: 'top', slab: 'top', sign: 'plank', modernBlocks: true };
     case '1.26.50': case '1.26.60': case '1.26.70':
-      return { eggs: 'separate', stairs: 'top', slab: 'top' };
+      return { eggs: 'separate', stairs: 'top', slab: 'top', sign: 'plank', modernBlocks: true };
   }
 }
 
@@ -150,11 +152,15 @@ export function planBedrockAtlas(
       try {
         const doc = parseJsonc(strFromU8(bytes));
         if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error();
+        // Do not spread invalid texture_data into a new atlas with numeric keys.
+        if (targetId && lower !== 'blocks.json' && 'texture_data' in doc && doc.texture_data &&
+            (typeof doc.texture_data !== 'object' || Array.isArray(doc.texture_data))) throw new Error();
         docs.set(lower, doc);
       } catch {
         warnings.set(lower, 'Invalid Bedrock atlas metadata. No aliases resolved');
       }
-    } else if (/^textures\/(?:items|blocks|particle)\//.test(lower)) {
+    } else if (/^textures\/(?:items|blocks|particle)\//.test(lower) ||
+        targetId && lower.startsWith('textures/entity/mangrove_sign.')) {
       present.add(fileKey(lower));
       if (targetId && lower.endsWith('.texture_set.json')) sets.set(lower, bytes);
     }
@@ -349,14 +355,62 @@ export function planBedrockAtlas(
   const quartz = 'textures/blocks/quartz_block_';
   const material = (stem: string) => present.has(stem + '.png') ? stem + '.png'
     : present.has(stem + '.texture_set.json') ? stem + '.texture_set.json' : undefined;
+  const blocks = docs.get('blocks.json');
+  const table = output.get(terrain);
+  const add = (key: string, stem: string) => {
+    if (table) table[key] = { textures: stem };
+    else newTerrain[key] = stem;
+  };
+  const animated = (key: string) => [...docs.values()].some(book =>
+    Array.isArray(book) && book.some(frame => frame?.atlas_tile === key));
+  function tileUsed(key: string) {
+    return (table && Object.hasOwn(table, key)) || Object.values(blocks ?? {}).some(entry => {
+      const refs = entry?.textures;
+      return refs === key || (refs && typeof refs === 'object' && Object.values(refs).includes(key));
+    }) || animated(key);
+  }
+  // 1.19 takes its terrain material from the entity sheet. Later samples
+  // use planks and share the key with the newly introduced hanging sign.
+  const sign = 'textures/entity/mangrove_sign', plank = 'textures/blocks/mangrove_planks';
+  const signInput = material(sign) ?? material(plank);
+  if (targetId && signInput && (!src?.sign || !dst?.sign || src.sign !== dst.sign)) {
+    const key = 'mangrove_sign';
+    const names = ['mangrove_standing_sign', 'mangrove_wall_sign'];
+    const split = src?.sign === 'entity';
+    const stem = split ? sign : plank;
+    const role = split ? 'packbridge_mangrove_sign' : key;
+    const active = names.filter(id => !blocks?.[id] || blocks[id].textures === key);
+    if (!src?.sign || !dst?.sign) {
+      warnings.set(signInput, 'Unverified mangrove sign terrain layout. Kept the original materials');
+    } else if (warnings.has('blocks.json') || warnings.has(terrain) ||
+        (docs.has(terrain) && (!table || Array.isArray(docs.get(terrain)?.texture_data))) ||
+        (blocks && names.some(id => Object.hasOwn(blocks, 'minecraft:' + id) ||
+          (Object.hasOwn(blocks, id) && typeof blocks[id]?.textures !== 'string')))) {
+      warnings.set(signInput, 'Unverified mangrove sign definition. No substitute chosen');
+    } else if (table && Object.hasOwn(table, key)) {
+      const texture = table[key]?.textures;
+      const explicit = texture === sign ? sign : readPath(texture)?.slice(0, -4);
+      if (!explicit || !hasColor(explicit)) warnings.set(terrain, 'Unverified explicit mangrove sign color. Kept the supplied definition');
+      else if (split) warnings.set(terrain, 'Explicit mangrove sign tile also applies to the target hanging sign');
+    } else if (active.length) {
+      if (!hasColor(stem)) {
+        warnings.set(signInput, 'Missing mangrove sign terrain color. Target may use a different material');
+      } else if (split && (tileUsed(role) || animated(key))) {
+        warnings.set(signInput, 'Custom mangrove sign tile conflict. Original definitions retained');
+      } else {
+        add(role, stem);
+        if (split) {
+          const doc: Record<string, any> = blocks ?? { format_version: dst.modernBlocks ? '1.21.40' : [1, 1, 0] };
+          for (const name of active) doc[name] = { sound: 'wood', ...doc[name], textures: role };
+          const bytes = strToU8(JSON.stringify(doc, null, 2));
+          if (blocks) changed.set('blocks.json', bytes);
+          else newBlocks = bytes;
+        }
+      }
+    }
+  }
   const quartzInput = material(quartz + 'top') || material(quartz + 'bottom');
   if (targetId && quartzInput) {
-    const blocks = docs.get('blocks.json');
-    const table = output.get(terrain);
-    const add = (key: string, stem: string) => {
-      if (table) table[key] = { textures: stem };
-      else newTerrain[key] = stem;
-    };
     if (!src || !dst) {
       warnings.set(quartzInput, 'Unverified quartz face layout. Kept the original materials');
     } else if (docs.has(terrain) && (!table || Array.isArray(docs.get(terrain)?.texture_data))) {
@@ -389,11 +443,7 @@ export function planBedrockAtlas(
         }
         // Redirect the single slab only. The existing key still serves the double slab.
         const separate = 'packbridge_quartz_slab_bottom';
-        const used = Object.values(blocks ?? {}).some(entry => {
-          const refs = entry?.textures;
-          return refs === separate || (refs && typeof refs === 'object' && Object.values(refs).includes(separate));
-        }) || [...docs.values()].some(book => Array.isArray(book) && book.some(frame => frame?.atlas_tile === separate));
-        if (used || (table && Object.hasOwn(table, separate))) {
+        if (tileUsed(separate)) {
           warnings.set(file, 'Custom quartz tile conflict. Original definitions retained');
           continue;
         }
@@ -412,8 +462,7 @@ export function planBedrockAtlas(
   // The same input block can select multiple indices. Retarget the block
   // only after resolving every slot against the original definition.
   if (blockChanges.size) {
-    const blocks = docs.get('blocks.json')!;
-    for (const [id, key] of blockChanges) blocks[id].textures = key;
+    for (const [id, key] of blockChanges) blocks![id].textures = key;
     changed.set('blocks.json', strToU8(JSON.stringify(blocks, null, 2)));
   }
   for (const [file, table] of output) {
