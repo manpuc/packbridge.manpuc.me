@@ -2955,6 +2955,7 @@ export async function convertBuffer(
         if (water || claimedBedrockPbrFiles.get(relativePath.toLowerCase())?.sharedColor) recordTrackedConverted(detail);
         else report.details.push(detail);
         targetFileDetails.set(targetPath, detail);
+        if (mob?.archive) heldMobs.push([relativePath.slice('assets/minecraft/textures/entity/'.length), content, detail]);
         const extra = sound?.extraDefinition ?? javaReference?.extraDefinition;
         if (extra && !targetFiles[extra.path]) {
           targetFiles[extra.path] = [extra.bytes, { level: getFileCompressionLevel(extra.path) }];
@@ -4535,7 +4536,7 @@ export async function convertBuffer(
     for (const [name, bytes, detail] of heldMobs) {
       const path = folder + '/' + name;
       targetFiles[path] = [bytes, { level: getFileCompressionLevel(path) }];
-      detail.outputPath = path;
+      if (detail.status === 'skipped') detail.outputPath = path;
       detail.reason += ' Original stored outside assets at ' + path;
     }
   }

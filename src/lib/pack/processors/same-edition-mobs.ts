@@ -6,6 +6,7 @@ import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaTo
 import { bedrockMobReleases, copyDragonUnderside } from './mob-sheets';
 import type { planJavaEquipment } from './java-equipment';
 import { getBedrockModelBindings, getJavaCemBindings } from './model-texture-scope';
+import { projectLegacyHorse } from './legacy-horse';
 import { extractBedrockGeometriesFromJson, isBedrockModelPath } from './models';
 import { parseTextureSetJson } from './pbr';
 import { bedrockMobSlots, javaMobSlots } from './same-edition-mob-paths';
@@ -291,18 +292,27 @@ function incompleteReference(id: string, name: string) {
 
 // The 1.12.2 renderer opens these same paths for *different* faces or
 // complete skins. No resizing or arbitrary choice of a village outfit.
-function incompatibleLegacySkin(name: string) {
+function incompatibleLegacySkin(name: string, enabled: boolean) {
   if (name === 'illager/vex' || name === 'illager/vex_charging') {
     return { id: 'vex', reason: 'vex has different torso and wing UVs' };
   }
   if (name === 'villager/villager' || name === 'zombie_villager/zombie_villager') {
     return { id: name.split('/')[0], reason: 'villager needs a complete coat. Biome and profession layers cannot be selected automatically' };
   }
-  if (!/^horse\/(?:donkey|mule|horse_(?:skeleton|zombie|black|brown|chestnut|creamy|darkbrown|gray|white|markings_(?:blackdots|white|whitedots|whitefield)))$/.test(name)) return;
-  const role = name.slice('horse/'.length);
+  if (enabled) {
+    const tack = /^equipment\/(horse|donkey|mule|skeleton_horse|zombie_horse)_saddle\/saddle$/.exec(name);
+    if (tack) return { id: tack[1], reason: 'horse saddle is part of the old skin, not a separate equipment layer' };
+    if (/^equipment\/horse_body\/(?:iron|gold|diamond|leather|leather_overlay|copper|netherite)$/.test(name)) {
+      return { id: 'horse', reason: 'horse armor needs its own legacy shape or has no corresponding material' };
+    }
+  }
+  const adult = enabled ? name.replace(/_baby$/, '') : name;
+  if (!/^horse\/(?:donkey|mule|horse_(?:skeleton|zombie|black|brown|chestnut|creamy|darkbrown|gray|white|markings_(?:blackdots|white|whitedots|whitefield)))$/.test(adult)) return;
+  const role = adult.slice('horse/'.length);
   const id = role === 'horse_zombie' ? 'zombie_horse' : role === 'horse_skeleton' ? 'skeleton_horse'
     : role === 'donkey' || role === 'mule' ? role : 'horse';
-  return { id, reason: 'horse uses separate jaws and leg parts' };
+  if (name !== adult) return { id, reason: 'horse foals share the adult texture in the old renderer' };
+  return { id, reason: enabled ? 'horse sheet or metadata is not a verified static adult layout' : 'horse projection requires model Beta', equine: enabled };
 }
 
 /** Resolve the source slot while all color, model and material files still exist. */
@@ -325,7 +335,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const unverified = 'Exact Bedrock model reference unavailable; verify the target slot in game';
   const families = new Map<string, Family>();
   const legacyTarget = java && source === '26.4.0' && target === '1.12.2';
-  const incompatible = new Map<string, { skin: string; id: string; reason: string }>();
+  const incompatible = new Map<string, { skin: string; id: string; reason: string; equine?: boolean; bytes: Uint8Array }>();
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
   const shared = new Set(equipment?.blocked);
@@ -414,9 +424,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     }
     const [, root, dir, file, suffix] = m;
     const name = dir === 'entity/' ? file : dir + file;
-    const legacy = legacyTarget && incompatibleLegacySkin(name);
+    const legacy = legacyTarget && incompatibleLegacySkin(name, enableModelConversion);
     if (legacy) {
-      incompatible.set(path, { skin: stem(root, name), ...legacy });
+      incompatible.set(path, { skin: stem(root, name), bytes, ...legacy });
       continue;
     }
     const stages = slots.get(name);
@@ -469,12 +479,30 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
 
   const bindings = java ? getJavaCemBindings(models)
     : getBedrockModelBindings(models.map(([path, bytes]) => [path.replace(subpack, ''), bytes]));
-  for (const [path, { skin, id, reason }] of incompatible) {
+  for (const [path, { skin, id, reason, equine, bytes }] of incompatible) {
     const bound = bindings.textures.has(skin) || shared.has(skin) ||
       [...bindings.identifiers].some(name => name.replace(/\d+$/, '') === id);
-    plan.set(path, bound ? { target: path, warning: custom } : {
+    if (bound) {
+      plan.set(path, { target: path, warning: custom });
+      continue;
+    }
+    const color = skin + '.png', meta = color + '.mcmeta';
+    if (equine && path === color) {
+      const settings = incompatible.get(meta);
+      const projected = (!settings || isStaticMobMetadata(settings.bytes)) &&
+        projectLegacyHorse(bytes, id === 'donkey' || id === 'mule', skin.includes('/horse_markings_'));
+      if (projected) {
+        const warning = 'Partial Java 1.12.2 horse projection. Jaw, leg and tail joints reuse adjacent skin edges. Original joint patterns, saddle and bags are not available from this projection.';
+        plan.set(color, { target: color, bytes: projected, warning, archive: true });
+        if (settings) plan.set(meta, { target: meta });
+        continue;
+      }
+    }
+    if (!plan.has(path)) plan.set(path, {
       target: path, archive: true,
-      skip: 'Java 1.12.2 ' + reason + '. Cannot bind the modern sheet. The underlying pack supplies this skin.',
+      skip: 'Java 1.12.2 ' + reason + (equine && /_[ns]\.png/.test(path)
+        ? '. Horse material needs its own orientation and layer conversion.'
+        : '. Cannot bind the modern sheet. The underlying pack supplies this skin.'),
     });
   }
   let override = magmaBoundary
