@@ -46,6 +46,15 @@
 - Bedrock では [公式の地形定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json#L5729-L5737)を照合した。独自の単一参照を優先し、旧変換結果の `textures/blocks` もその参照があれば読む。同名の別フォルダーは採用根拠にならない。複数候補や欠損、異なる色画像に結び付いた法線は警告対象。フレーム指定は採用した画像とタイル、先頭スロットが一致するものだけを使う。
 - 上記の版以外や独自のブロック描画は未照合。警告付きでの保留と同版コピーは実機検証に数えない。実機では頭・足および両成長段階で、ブロックそのものと壊した瞬間の粒子を別々に見る。
 
+### マングローブの立て看板・壁掛け看板
+
+地形に使われる画像を BE の `blocks.json` → `terrain_texture.json` で照合した。看板本体の UV、インベントリ用の絵、編集画面は別の役割なので、画像の改名や上書きはしない。
+
+- [1.19.0 のブロック](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/44213405854e5651c574bda5d945291da2422481/blocks.json#L2035) と [地形定義](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/44213405854e5651c574bda5d945291da2422481/textures/terrain_texture.json#L1667) は補助資料。2種の看板が `mangrove_sign` → `textures/entity/mangrove_sign` を使う。
+- [1.20.0.1](https://github.com/Mojang/bedrock-samples/blob/60083d4b1d4a62bc88f71636a23992b750d659d1/resource_pack/textures/terrain_texture.json#L1667)、1.20.50、1.20.80、1.21.0、1.21.50、1.26.50、1.26.60、[1.26.70.3](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json#L3465) の公式サンプルでは [吊り看板と共用](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/blocks.json#L3960)し、`textures/blocks/mangrove_planks` を使う。
+- 1.19.0 からは元の2種だけ専用の地形キーへ接続し、追加された吊り看板の既定を残す。逆向きでは元の板材を地形に指定する。独自のキーと明示参照が優先。既存の共通キーの指定が吊り看板にも効く場合や、画像欠損、競合、未照合版は警告を確認する。
+- 1.19.x 途中の切替時期は未確定。出力 ZIP の参照を通した合成画像を比較している。実機でのパーティクル・文字編集・光源・下位パック併用は別に確認する。
+
 ### 照合範囲の更新方法
 
 [固定リビジョン一覧](same-edition-mobs.md#検査に使った版の固定先)と同じ版で、JE は `assets/minecraft`、BE はリソースパックのルートを起点にする。JE 32枠は補助資料。BE は公式試料8枠、旧版の補助資料5枠。BE 1.17.0 と 1.26.71 は厳密な資料がないため、近接版を登録の根拠から外す。選択枠ごとの比較であり、間のパッチ版すべてを検査したわけではない。
