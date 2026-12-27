@@ -7,7 +7,7 @@ import { resolveJavaOverlays } from './processors/java-overlays';
 import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
 import { alignBedSheet, isBedSheet, javaBedPath, planBedSheets, unverifiedBedrockBed, usesBedSheet } from './processors/bed';
 import { javaTextureForFormat } from './java-texture-aliases';
-import { legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
+import { javaOceanAppearance, legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
   formatLocaleCode,
@@ -220,6 +220,7 @@ export async function convertBuffer(
     sourceFiles = normalizedFiles;
   }
   const targetFiles: Zippable = Object.create(null);
+  const heldMobs: [string, Uint8Array, ConversionResult][] = [];
 
   const report: PackReport = {
     totalFiles: 0,
@@ -234,6 +235,7 @@ export async function convertBuffer(
     report.skippedCount++;
     report.details.push(detail);
     zeroConversionEvidence.set(detail, evidence);
+    return detail;
   };
   // Scoped accounting ledger for saddle, drowned, and shared PBR source paths:
   // deduplicates skip accounting per source path and ensures conversion success
@@ -506,6 +508,9 @@ export async function convertBuffer(
       if (!excluded?.has(relative)) yield [relative, sourceFiles[path]];
     }
   };
+  const javaOcean = changingJavaVersion && targetJavaVersion.id === '1.12.2' && sourceJavaVersion &&
+    (selectedJava || (detectedSourceMinPackFormat ?? 0) >= 6)
+    ? javaOceanAppearance(sourceJavaVersion.id, activeFiles()) : undefined;
   const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
   const changingBedrockVersion = direction === 'bedrock-to-bedrock' && !!sourceBedrockId && sourceBedrockId !== targetBedrockVersion.id;
   const explicitUiTgas = changingBedrockVersion && options.enableGuiConversion &&
@@ -574,7 +579,7 @@ export async function convertBuffer(
     ? planJavaEquipment(activeFiles(), sourcePackFormat,
         options.enableModelConversion && aliasLayout ? path => sourceFiles[packRoot + path] : undefined) : undefined;
   const sameEditionMobs = crossEdition ? undefined : direction === 'java-to-java'
-    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true, equipment)
+    ? planSameEditionMobs('java', sourceJavaVersion?.id, targetJavaVersion.id, activeFiles, options.enableModelConversion === true, equipment, javaReferences?.referenced)
     : planSameEditionMobs('bedrock', bedrockSource, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
   // These adult nets are shared across the sampled renderers. Keep unrelated gates narrow.
   const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
@@ -1176,7 +1181,8 @@ export async function convertBuffer(
     // maps. The file index remains available after earlier bytes are released.
     const mob = sameEditionMobs?.get(relativePath);
     if (mob?.skip) {
-      recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
+      const detail = recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
+      if (mob.archive) heldMobs.push([relativePath.slice('assets/minecraft/textures/entity/'.length), content, detail]);
       continue;
     }
     const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -1215,8 +1221,8 @@ export async function convertBuffer(
           relativePath = dest.slice(0, -4) + relativePath.slice(color.length - 4);
         }
       }
-      const waterSource = /^assets\/minecraft\/textures\/(blocks?)\/(water_(?:flow|still))(?:_[ns])?\.png(?:\.mcmeta)?$/.exec(relativePath);
-      if (waterSource) {
+      const waterSource = /^assets\/minecraft\/textures\/(blocks?)\/(water_(?:flow|still|overlay))(?:_[ns])?\.png(?:\.mcmeta)?$/.exec(relativePath);
+      if (waterSource && (waterSource[2] !== 'water_overlay' || javaOcean)) {
         const versionFolder = sourcePackFormat <= 3 ? 'blocks' : 'block';
         const preferred = `${packRoot}assets/minecraft/textures/${versionFolder}/${waterSource[2]}.png`;
         const color = relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -2814,9 +2820,13 @@ export async function convertBuffer(
             isWarning = true;
           }
           if (dims) javaOutputPngDims.set(targetPath, dims);
-        } else if (/^assets\/minecraft\/textures\/blocks?\/water_(still|flow)\.png$/.test(relativePath) &&
+        } else if ((/^assets\/minecraft\/textures\/blocks?\/water_(still|flow)\.png$/.test(relativePath) ||
+          (direction === 'java-to-java' && targetJavaVersion.id === '1.12.2' && relativePath === 'assets/minecraft/textures/block/water_overlay.png')) &&
             ((toBedrock && sourcePackFormat <= 3) || (direction === 'java-to-java' && (sourcePackFormat <= 3) !== (targetJavaVersion.packFormat <= 3)))) {
-          note = 'Water tint changed in Java 1.13. Original water colors and alpha preserved, target biome appearance unverified';
+          const tinted = javaOcean && relativePath.startsWith('assets/minecraft/textures/block/')
+            ? legacyWater(finalBytes, javaOcean) : undefined;
+          if (tinted) finalBytes = tinted.bytes;
+          note = tinted?.reason ?? 'Water tint changed in Java 1.13. Original water colors and alpha preserved, target biome appearance unverified';
           isWarning = true;
         }
 
@@ -4513,6 +4523,20 @@ export async function convertBuffer(
     for (let i = layerSkips; i < report.details.length; i++) {
       const detail = report.details[i];
       detail.filename = overlaySources.get(detail.filename) ?? detail.filename;
+    }
+  }
+
+  // Never let an incompatible original override the renderer or count as
+  // a conversion. Only add the backup to an otherwise usable output.
+  if (report.convertedCount && heldMobs.length) {
+    const used = new Set(Object.keys(targetFiles).map(key => key.split('/', 1)[0].toLowerCase()));
+    let folder = 'packbridge-originals';
+    for (let i = 2; used.has(folder); i++) folder = 'packbridge-originals-' + i;
+    for (const [name, bytes, detail] of heldMobs) {
+      const path = folder + '/' + name;
+      targetFiles[path] = [bytes, { level: getFileCompressionLevel(path) }];
+      detail.outputPath = path;
+      detail.reason += ' Original stored outside assets at ' + path;
     }
   }
 

@@ -864,3 +864,151 @@ it('keeps a referenced, nonstandard model in its original namespace even if its 
   const { out } = await run('be', '1.21.50', '1.26.70', files, true);
   for (const [name, data] of Object.entries(files)) expect(out[name]).toEqual(data);
 });
+
+const legacyMobs = ['donkey', 'mule', 'horse_skeleton', 'horse_zombie',
+  ...'black brown chestnut creamy darkbrown gray white'.split(' ').map(name => 'horse_' + name),
+  ...'blackdots white whitedots whitefield'.split(' ').map(name => 'horse_markings_' + name)];
+const active = je + 'entity/';
+const horseSheet = active + 'horse/donkey.png';
+const original = (path: string) => 'packbridge-originals/' + path.slice(active.length);
+const activeStone = { [je + 'block/stone.png']: png };
+
+it.each([true, false, null])('keeps incompatible 26.4 horse sheets out of the 1.12.2 renderer, model=%s', async enabled => {
+  const sheet = encodeRgbaToPngSync(128, 128, new Uint8Array(128 * 128 * 4).fill(107));
+  const files: Record<string, Uint8Array> = Object.fromEntries(
+    legacyMobs.map(name => [active + 'horse/' + name + '.png', sheet]));
+  files[active + 'horse/donkey_n.png'] = alt;
+  files[active + 'horse/horse_zombie_s.png'] = png;
+  files[horseSheet + '.mcmeta'] = json({ texture: { blur: false } });
+  for (const reversed of [false, true]) {
+    const { out, report } = await run('je', '26.4.0', '1.12.2', { ...files, ...activeStone }, enabled, reversed, reversed);
+    expect(report.convertedCount).toBe(2);
+    expect(report.skippedCount).toBe(Object.keys(files).length);
+    expect(out[je + 'blocks/stone.png']).toEqual(png);
+    for (const [key, bytes] of Object.entries(files)) {
+      expect(out[key]).toBeUndefined();
+      expect(out[original(key)]).toEqual(bytes);
+      const rows = report.details.filter(d => d.filename === key);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ warning: true, status: 'skipped', outputPath: original(key) });
+      expect(rows[0].reason).toMatch(/1\.12\.2.*horse/i);
+    }
+  }
+});
+
+it('does not advertise an archived-only pack as converted or overwrite a prior archive', async () => {
+  const alone = await run('je', '26.4.0', '1.12.2', { [horseSheet]: png }, true);
+  expect(alone.report).toMatchObject({ convertedCount: 0, zeroConversionReason: 'UNSUPPORTED_TARGET' });
+  expect(Object.keys(alone.out)).toHaveLength(0);
+  for (const reverse of [true, false]) {
+    const { out, report } = await run('je', '26.4.0', '1.12.2', {
+      ...activeStone, [horseSheet]: png, [original(horseSheet)]: alt,
+    }, true, false, reverse);
+    const stored = report.details.find(d => d.filename === horseSheet)!.outputPath!;
+    expect(out[original(horseSheet)]).toEqual(alt);
+    expect(stored).not.toBe(original(horseSheet));
+    expect(out[stored]).toEqual(png);
+  }
+});
+
+it('only emits representable Java magma families into the legacy slot and distinguishes overlapping colour', async () => {
+  const full = new Uint8Array(64 * 64 * 4).fill(255);
+  const base = encodeRgbaToPngSync(64, 64, full);
+  full[(9 * 64 + 8) * 4] = 0;
+  const conflict = encodeRgbaToPngSync(64, 64, full);
+  const key = javaCube + '.png', normal = javaCube + '_n.png';
+  for (const model of [true, false, null]) for (const reverse of [true, false]) {
+    for (const [colour, map] of [[base, base], [conflict, base], [base, conflict]]) {
+      const { out, report } = await run('je', '26.4.0', '1.12.2', {
+        ...activeStone, [key]: colour, [normal]: map,
+      }, model, true, reverse);
+      if (model && colour === base && map === base) {
+        expect(decodePngToRgbaSync(out[key])?.height).toBe(32);
+        expect(decodePngToRgbaSync(out[normal])?.height).toBe(32);
+        expect(out[original(key)]).toBeUndefined();
+        continue;
+      }
+      expect(out[key]).toBeUndefined();
+      expect(out[normal]).toBeUndefined();
+      expect(out[original(key)]).toEqual(colour);
+      expect(out[original(normal)]).toEqual(map);
+      const d = report.details.find(d => d.filename === key)!;
+      expect(d).toMatchObject({ warning: true, status: 'skipped' });
+      expect(d.reason).toMatch(model ? /shared.*texel/i : /model Beta/i);
+    }
+  }
+});
+
+it('keeps CEM texture users, nonstandard names and matching UV generations untouched', async () => {
+  const texture = encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(222));
+  const custom = {
+    [horseSheet]: texture, [javaCube + '.png']: texture,
+    'assets/minecraft/optifine/cem/donkey.jem': json({ textureSize: [64, 64] }),
+    'assets/minecraft/optifine/cem/other.jem': json({ texture: 'minecraft:entity/slime/magmacube.png' }),
+  };
+  for (const enabled of [false, true]) {
+    const { out, report } = await run('je', '26.4.0', '1.12.2', custom, enabled);
+    for (const key of [horseSheet, javaCube + '.png']) {
+      expect(out[key]).toEqual(texture);
+      expect(report.details.find(d => d.filename === key)?.warning).toBe(true);
+    }
+  }
+  for (const [source, target] of [['1.12.2', '1.12.2'], ['26.4.0', '26.4.0'], ['26.4.0', '1.21.4']]) {
+    const { out } = await run('je', source, target, { [horseSheet]: texture, [javaCube + '.png']: texture }, true);
+    expect(out[horseSheet]).toEqual(texture);
+    expect(out[javaCube + '.png']).toEqual(texture);
+  }
+  const extra = active + 'horse/other.png';
+  const { out } = await run('je', '26.4.0', '1.12.2', { [extra]: alt, ...activeStone }, true);
+  expect(out[extra]).toEqual(alt);
+});
+
+it('protects a named sheet used as a custom item or block texture before legacy fallback', async () => {
+  const key = javaCube + '.png';
+  const files = {
+    [horseSheet]: alt, [key]: png,
+    'assets/minecraft/models/block/stone.json': json({ textures: { all: 'minecraft:entity/horse/donkey' } }),
+    'assets/custom/models/item/frame.json': json({ textures: { layer0: 'entity/slime/magmacube' } }),
+    ...activeStone,
+  };
+  for (const reversed of [false, true]) {
+    const { out, report } = await run('je', '26.4.0', '1.12.2', files, true, false, reversed);
+    for (const path of [horseSheet, key]) {
+      expect(out[path]).toEqual(files[path]);
+      expect(out[original(path)]).toBeUndefined();
+      expect(report.details.find(d => d.filename === path)).toMatchObject({ warning: true, reason: expect.stringMatching(/custom/i) });
+    }
+  }
+});
+
+it.each([
+  ['illager/vex', 'vex', 32, 10, 10, 4, 6],
+  ['illager/vex_charging', 'vex', 32, 10, 10, 4, 6],
+  ['villager/villager', 'villager', 64, 6, 44, 8, 18],
+  ['zombie_villager/zombie_villager', 'zombie_villager', 64, 6, 44, 8, 18],
+] as const)('does not mount a bare %s over a complete legacy skin', async (name, id, size, x, y, w, h) => {
+  // Vex torso: 8x12 at 20,20 on the old 64 grid. Both coats: 8x18 at 6,44.
+  const mask = new Uint8Array(size * size * 4).fill(255);
+  for (let i = y; i < y + h; i++) for (let j = x; j < x + w; j++) mask[(i * size + j) * 4 + 3] = 0;
+  const sheet = encodeRgbaToPngSync(size, size, mask);
+  const skin = active + name + '.png';
+  const companion = active + name + '_s.png';
+  const oldSkin = active + 'villager/farmer.png';
+  const maps = { [skin]: sheet, [companion]: alt, [oldSkin]: png, ...activeStone };
+  for (const order of [true, false]) {
+    const { out, report } = await run('je', '26.4.0', '1.12.2', maps, order, true, order);
+    expect(out[skin]).toBeUndefined();
+    expect(out[companion]).toBeUndefined();
+    expect(out[original(skin)]).toEqual(sheet);
+    expect(out[original(companion)]).toEqual(alt);
+    expect(out[oldSkin]).toEqual(png);
+    expect(report.details.find(d => d.filename === skin)).toMatchObject({
+      status: 'skipped', warning: true, reason: expect.stringMatching(id === 'vex' ? /vex.*torso/i : /villager.*coat/i),
+    });
+    const customFiles = { ...maps, ['assets/minecraft/optifine/cem/' + id + '.jem']: json({ textureSize: [size, size] }) };
+    const customResult = await run('je', '26.4.0', '1.12.2', customFiles, true, true, order);
+    expect(customResult.out[skin]).toEqual(sheet);
+    expect(customResult.out[companion]).toEqual(alt);
+    expect(customResult.out[original(skin)]).toBeUndefined();
+  }
+});

@@ -10,7 +10,7 @@ import { extractBedrockGeometriesFromJson, isBedrockModelPath } from './models';
 import { parseTextureSetJson } from './pbr';
 import { bedrockMobSlots, javaMobSlots } from './same-edition-mob-paths';
 
-type Change = { target: string; bytes?: Uint8Array; warning?: string; skip?: string };
+type Change = { target: string; bytes?: Uint8Array; warning?: string; skip?: string; archive?: boolean };
 type Entry = { path: string; stem: string; suffix: string; bytes: Uint8Array };
 type Family = { from: string; to: string; files: Entry[]; transform?: 'magma' | 'wolf' | 'dragon' };
 
@@ -160,7 +160,7 @@ function magmaCube(file: Entry, upgrade: boolean, width: number) {
         const modernIndex = (y * scale + row) * image.width + x * scale + col;
         const index = upgrade ? modernIndex : oldIndex;
         const pixel = src[upgrade ? oldIndex : modernIndex];
-        if (written?.[index] && out[index] !== pixel) return null;
+        if (written?.[index] && out[index] !== pixel) return 'shared';
         if (written) written[index] = 1;
         out[index] = pixel;
       }
@@ -289,9 +289,26 @@ function incompleteReference(id: string, name: string) {
   }
 }
 
+// The 1.12.2 renderer opens these same paths for *different* faces or
+// complete skins. No resizing or arbitrary choice of a village outfit.
+function incompatibleLegacySkin(name: string) {
+  if (name === 'illager/vex' || name === 'illager/vex_charging') {
+    return { id: 'vex', reason: 'vex has different torso and wing UVs' };
+  }
+  if (name === 'villager/villager' || name === 'zombie_villager/zombie_villager') {
+    return { id: name.split('/')[0], reason: 'villager needs a complete coat. Biome and profession layers cannot be selected automatically' };
+  }
+  if (!/^horse\/(?:donkey|mule|horse_(?:skeleton|zombie|black|brown|chestnut|creamy|darkbrown|gray|white|markings_(?:blackdots|white|whitedots|whitefield)))$/.test(name)) return;
+  const role = name.slice('horse/'.length);
+  const id = role === 'horse_zombie' ? 'zombie_horse' : role === 'horse_skeleton' ? 'skeleton_horse'
+    : role === 'donkey' || role === 'mule' ? role : 'horse';
+  return { id, reason: 'horse uses separate jaws and leg parts' };
+}
+
 /** Resolve the source slot while all color, model and material files still exist. */
 export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string | BedrockSource | undefined, target: string,
-  entries: () => Iterable<[string, Uint8Array]>, enableModelConversion = false, equipment?: ReturnType<typeof planJavaEquipment>) {
+  entries: () => Iterable<[string, Uint8Array]>, enableModelConversion = false, equipment?: ReturnType<typeof planJavaEquipment>,
+  spriteReferences?: ReadonlySet<string>) {
   const plan = new Map<string, Change>();
   const source = typeof input === 'string' ? input : input?.schemaId;
   const unlisted = typeof input === 'object' && input.unlisted;
@@ -307,9 +324,14 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const nearby = !java && [source, target].some(id => id === '1.17.0' || id === '1.26.71');
   const unverified = 'Exact Bedrock model reference unavailable; verify the target slot in game';
   const families = new Map<string, Family>();
+  const legacyTarget = java && source === '26.4.0' && target === '1.12.2';
+  const incompatible = new Map<string, { skin: string; id: string; reason: string }>();
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
   const shared = new Set(equipment?.blocked);
+  if (legacyTarget && spriteReferences) for (const path of spriteReferences) {
+    if (path.startsWith('assets/minecraft/textures/entity/')) shared.add(path.replace(/(?:_[ns])?\.png$/, ''));
+  }
   if (equipment) for (const path of equipment.aliases.values()) shared.delete(path.slice(0, -4));
   const invalidSets = new Set<string>();
   const wolfBoundary = !java && crosses('1.20.80');
@@ -392,6 +414,11 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     }
     const [, root, dir, file, suffix] = m;
     const name = dir === 'entity/' ? file : dir + file;
+    const legacy = legacyTarget && incompatibleLegacySkin(name);
+    if (legacy) {
+      incompatible.set(path, { skin: stem(root, name), ...legacy });
+      continue;
+    }
     const stages = slots.get(name);
     const from = stages?.findLast(([id]) => src <= rank.get(id)!)?.[1];
     const to = stages?.findLast(([id]) => dst <= rank.get(id)!)?.[1];
@@ -438,10 +465,18 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     families.set(key, group);
   }
   const magmaBoundary = !java && (crosses('1.21.50') || crosses('1.26.50'));
-  if (!families.size && !(magmaBoundary && models.length)) return plan;
+  if (!families.size && !incompatible.size && !(magmaBoundary && models.length)) return plan;
 
   const bindings = java ? getJavaCemBindings(models)
     : getBedrockModelBindings(models.map(([path, bytes]) => [path.replace(subpack, ''), bytes]));
+  for (const [path, { skin, id, reason }] of incompatible) {
+    const bound = bindings.textures.has(skin) || shared.has(skin) ||
+      [...bindings.identifiers].some(name => name.replace(/\d+$/, '') === id);
+    plan.set(path, bound ? { target: path, warning: custom } : {
+      target: path, archive: true,
+      skip: 'Java 1.12.2 ' + reason + '. Cannot bind the modern sheet. The underlying pack supplies this skin.',
+    });
+  }
   let override = magmaBoundary
     ? magmaOverride(models, src > dst, enableModelConversion && !nearby && !crosses('1.21.50')) : undefined;
   if (bindings.identifiers.has('minecraft:magma_cube') ||
@@ -496,8 +531,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const magma = magmaBoundary && /\/slime\/magmacube(?:_v2)?$/.test(from);
     if (magma && override === null) warning = custom;
     if (java && magmaUV) {
-      if (!enableModelConversion) warning = 'Magma cube UV conversion requires model Beta; original files kept';
-      else if ([...bindings.identifiers].some(id => /^(?:magma_?cube|lava_?slime)\d*$/.test(id))) warning = custom;
+      const customCube = protectedRef || [...bindings.identifiers].some(id => /^(?:magma_?cube|lava_?slime)\d*$/.test(id));
+      if (customCube && (enableModelConversion || legacyTarget)) warning = custom;
+      else if (!enableModelConversion) warning = 'Magma cube UV conversion requires model Beta; original files kept';
       else if (!hasColor) warning = 'Source magma cube color missing; original files kept';
     }
     let width = 0;
@@ -514,7 +550,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
             continue;
           }
           const image = magmaCube(file, src > dst, width);
-          if (!image) warning = layout;
+          if (image === 'shared') warning = legacyTarget
+            ? 'Java 1.12.2 magma cube faces require different values for a shared texel' : layout;
+          else if (!image) warning = layout;
           else {
             width = image.width;
             changes.set(file.path, image.bytes);
@@ -529,7 +567,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const suffixes = new Set(primary.map(f => f.suffix));
     for (const { path, stem, suffix } of files) {
       if (warning) {
-        plan.set(path, { target: path, warning });
+        if (legacyTarget && magmaUV && warning !== custom) {
+          plan.set(path, { target: path, archive: true, skip: warning + '. The underlying pack supplies the 1.12.2 magma cube.' });
+        } else plan.set(path, { target: path, warning });
         continue;
       }
       if (stem !== from) {
