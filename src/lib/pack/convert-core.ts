@@ -536,6 +536,30 @@ export async function convertBuffer(
   const targetSlots = direction === 'java-to-bedrock' || changingBedrockVersion ? bedrockSlots(targetBedrockVersion.id) : undefined;
   const bedrockAtlas = direction === 'bedrock-to-java' || changingBedrockVersion
     ? planBedrockAtlas(activeFiles(), bedrockSource, targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined) : undefined;
+  // One strip can animate unrelated blocks introduced in different versions.
+  // Resolve its owner before PBR and animation lookup, not after writing files.
+  if (direction === 'bedrock-to-java' && bedrockAtlas) {
+    for (const [path, slot] of bedrockAtlas.bound) {
+      if (!slot.face || (!slot.peers?.length && !bedrockAtlas.warnings.has(path))) continue;
+      const missing: string[] = [];
+      const [first, ...peers] = [slot, ...(slot.peers ?? [])].filter(face => {
+        const sprite = getTargetContext(face.canonical, direction);
+        if (sprite && !unavailableSprite(formatTargetJavaPath(sprite), targetJavaVersion.id)) return true;
+        missing.push(face.tile);
+        return false;
+      });
+      if (!first) {
+        bedrockAtlas.bound.delete(path);
+        bedrockAtlas.hidden.add(path);
+        bedrockAtlas.held.set(path, 'No matching Java block face in this version: ' + missing.join(', '));
+      } else if (missing.length) {
+        slot.canonical = first.canonical;
+        slot.tile = first.tile;
+        slot.peers = peers;
+        bedrockAtlas.warnings.set(path, 'Shared material preserved for available faces only. Missing target: ' + missing.join(', '));
+      }
+    }
+  }
   const javaReferences = changingJavaVersion
     ? planJavaPackReferences(activeFiles(), sourcePackFormat, targetJavaVersion, formatTargetJavaPath, sourceJavaVersion?.id)
     : undefined;
@@ -961,7 +985,7 @@ export async function convertBuffer(
     }
   }
   const javaOutputPngDims = new Map<string, { width: number; height: number }>();
-  const pendingJavaFlipbooks: Array<{ sourcePath: string; javaPngPath: string; entry: FlipbookEntry }> = [];
+  const pendingJavaFlipbooks: Array<{ sourcePath: string; javaPngPath: string; entry: FlipbookEntry; warning?: string }> = [];
   const writtenJavaMcmetas = new Map<string, string>();
   const pendingBedrockHotbarParts = new Map<string, GuiImage>();
   const pendingJavaSkyFiles = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
@@ -1464,8 +1488,9 @@ export async function convertBuffer(
         continue;
       }
 
+      const isFlipbook = /^(?:textures\/)?flipbook_textures\.json$/i.test(relativePath);
       let vanillaTextureWarning = fontAsset ? 'Font asset copied without glyph or layout conversion (Beta)' : bedrockAtlas?.warnings.get(atlasPath);
-      if (direction === 'bedrock-to-java' && vanillaTextureWarning && atlasPath.endsWith('.json') && !bedrockWater?.missing) {
+      if (direction === 'bedrock-to-java' && vanillaTextureWarning && atlasPath.endsWith('.json') && !isFlipbook && !bedrockWater?.missing) {
         recordClassifiedSkip(path, vanillaTextureWarning, 'UNSUPPORTED_TARGET', true);
         continue;
       }
@@ -2418,7 +2443,7 @@ export async function convertBuffer(
         } else if (direction === 'bedrock-to-java') {
           if (/^texts\/[^/]+\.lang$/i.test(relativePath)) {
             needsProcessing = true;
-          } else if (/^(?:textures\/)?flipbook_textures\.json$/i.test(relativePath)) {
+          } else if (isFlipbook) {
             needsProcessing = true;
           } else if (relativePath === 'splashes.json' || relativePath === 'texts/splashes.json') {
             needsProcessing = true;
@@ -2592,7 +2617,7 @@ export async function convertBuffer(
                 const style = targetJavaVersion.packFormat <= 2 ? 'll_CC' : 'll_cc';
                 targetPath = `assets/minecraft/lang/${formatLocaleCode(rawCode, style)}.lang`;
               }
-            } else if (/^(?:textures\/)?flipbook_textures\.json$/i.test(relativePath)) {
+            } else if (isFlipbook) {
               let mappedCount = 0;
               try {
                 const flipbooks = bedrockWater?.bookPath === relativePath.toLowerCase()
@@ -2619,7 +2644,7 @@ export async function convertBuffer(
                   for (const face of faces) {
                     const jPath = binding?.target ?? getTargetContext(face, 'bedrock-to-java');
                     if (!jPath) continue;
-                    pendingJavaFlipbooks.push({ sourcePath: path, javaPngPath: formatTargetJavaPath(jPath), entry });
+                    pendingJavaFlipbooks.push({ sourcePath: path, javaPngPath: formatTargetJavaPath(jPath), entry, warning: vanillaTextureWarning });
                     mappedCount++;
                   }
                 }
@@ -2629,8 +2654,9 @@ export async function convertBuffer(
                 continue;
               }
               if (mappedCount === 0) {
-                if (bedrockWater?.missing) {
-                  recordClassifiedSkip(path, 'Missing or ambiguous water source for animation', 'UNSUPPORTED_TARGET', true);
+                const conflict = bedrockWater?.missing ? 'Missing or ambiguous water source for animation' : vanillaTextureWarning;
+                if (conflict) {
+                  recordClassifiedSkip(path, conflict, 'UNSUPPORTED_TARGET', true);
                   continue;
                 }
                 report.skippedCount++;
@@ -3953,7 +3979,7 @@ export async function convertBuffer(
     pendingTrackedSkips.clear();
   }
 
-  // Expand an explicitly shared piston material only after the primary
+  // Expand an explicitly shared face material only after the primary
   // output has a winner. Each tile retains its own animation binding.
   if (direction === 'bedrock-to-java' && bedrockAtlas) {
     for (const face of bedrockAtlas.bound.values()) {
@@ -4396,7 +4422,7 @@ export async function convertBuffer(
       if (direction === 'bedrock-to-java') {
         const allFlipbookSources = new Set<string>();
         const emittedFlipbookSources = new Set<string>();
-        for (const { sourcePath, javaPngPath, entry } of pendingJavaFlipbooks) {
+        for (const { sourcePath, javaPngPath, entry, warning } of pendingJavaFlipbooks) {
           allFlipbookSources.add(sourcePath);
           const dims = javaOutputPngDims.get(javaPngPath);
           if (!dims) continue;
@@ -4417,7 +4443,8 @@ export async function convertBuffer(
           writtenJavaMcmetas.set(mcmetaPath, mcmetaContent);
           emittedFlipbookSources.add(sourcePath);
           report.convertedCount++;
-          report.details.push({ filename: sourcePath, status: 'converted', outputPath: mcmetaPath });
+          report.details.push({ filename: sourcePath, status: 'converted', outputPath: mcmetaPath,
+            ...(warning && { warning: true, reason: warning }) });
         }
         for (const sourcePath of allFlipbookSources) {
           if (!emittedFlipbookSources.has(sourcePath)) {
