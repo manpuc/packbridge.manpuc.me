@@ -34,3 +34,4 @@ pnpm exec astro check
 pnpm build
 git diff --check
 ```
+- 水は [1.12.2 の着色](../../../../docs/java-ocean.md) を参照。旧名と同じ画素が出ても表示色は保証されない。バイオーム乗算の世代、透明部、着色済み、PBR、アニメーションを分ける。

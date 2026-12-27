@@ -364,3 +364,61 @@ it('does not choose between conflicting durations for one tile by array order', 
     expect(report.details.some(d => d.warning && /ambiguous water animation/i.test(d.reason ?? ''))).toBe(true);
   }
 });
+
+const modernJava = { pack: { description: 'Markers', min_format: [104, 0], max_format: [104, 0] } };
+const down = { direction: 'java-to-java', sourceJavaVersionId: '26.4.0', javaVersionId: '1.12.2' } as const;
+
+it.each(['still', 'flow', 'overlay'])('bakes only the Java ocean colour for grey %s water entering 1.12.2', async role => {
+  const src = java + 'block/water_' + role, dst = java + 'blocks/water_' + role;
+  const size = role === 'flow' ? 96 : 48, height = role === 'overlay' ? size : 2 * size;
+  const pixels = new Uint8Array(size * height * 4);
+  const expected = new Uint8Array(pixels.length);
+  for (let i = 0; i < pixels.length; i += 4) {
+    const v = (i / 4) % 256, a = (i / 4 + 1) % 256;
+    pixels.set(a ? [v, v, v, a] : [247, 85, 201, 0], i);
+    expected.set(a ? [Math.round(v * 63 / 255), Math.round(v * 118 / 255), Math.round(v * 228 / 255), a]
+      : [247, 85, 201, 0], i);
+  }
+  const bytes = encodeRgbaToPngSync(size, height, pixels);
+  const input = {
+    'pack.mcmeta': json(modernJava), [src + '.png']: bytes, [dst + '.png']: blueImage,
+    [src + '_n.png']: bytes, [src + '_s.png']: bytes,
+    ...role !== 'overlay' ? { [src + '.png.mcmeta']: json({ animation: { frametime: 3, frames: [1, 0] } }) } : {},
+  };
+  for (const reverse of [true, false]) {
+    const { out, report } = await convert(input, { ...down, enablePbrConversion: reverse }, reverse);
+    const img = decodePngToRgbaSync(out[dst + '.png'])!;
+    expect([img.width, img.height]).toEqual([size, height]);
+    expect(img.rgba.every((v, i) => v === expected[i])).toBe(true);
+    expect(out[dst + '_n.png']).toEqual(bytes);
+    expect(out[dst + '_s.png']).toEqual(bytes);
+    if (role !== 'overlay') expect(parse(out[dst + '.png.mcmeta']).animation).toEqual({ frametime: 3, frames: [1, 0] });
+    const info = report.details.find(d => d.filename === src + '.png');
+    expect(info).toMatchObject({ outputPath: dst + '.png', warning: true, status: 'converted' });
+    expect(info?.reason).toMatch(/Java ocean #3f76e4/i);
+    expect(report.details.find(d => d.filename === dst + '.png')?.status).toBe('skipped');
+  }
+});
+
+it('respects the pinned Java tint interval and keeps custom water, coloured images and unknown layouts', async () => {
+  const old = oldStill + '.png', src = still + '.png';
+  for (const [sourceJavaVersionId, pack_format] of [['1.16.0', 5], ['1.16.2', 6]] as const) {
+    const { out, report } = await convert({ 'pack.mcmeta': json({ pack: { pack_format } }), [src]: greyImage },
+      { ...down, sourceJavaVersionId });
+    expect(first(out[old])).toEqual(pack_format === 6 ? [43, 81, 156, 240] : [175, 175, 175, 240]);
+    expect(report.details.find(d => d.filename === src)?.warning).toBe(true);
+  }
+  for (const [bytes, extra] of [
+    [blueImage, {}], [image(16, 29, [230, 230, 230, 111]), {}],
+    [greyImage, { 'assets/minecraft/optifine/colormap/water.png': blueImage }],
+    [greyImage, { 'data/minecraft/worldgen/biome/ocean.json': json({ effects: { water_color: '#ffaabb' } }) }],
+  ] as const) {
+    const { out, report } = await convert({ 'pack.mcmeta': json(modernJava), [src]: bytes, ...extra }, down);
+    expect(out[old]).toEqual(bytes);
+    expect(report.details.find(d => d.filename === src)?.warning).toBe(true);
+  }
+  for (const javaVersionId of ['26.4.0', '1.13.0', '1.11.0']) {
+    const { out } = await convert({ 'pack.mcmeta': json(modernJava), [src]: greyImage }, { ...down, javaVersionId });
+    expect(out[javaVersionId === '1.11.0' ? old : src]).toEqual(greyImage);
+  }
+});

@@ -145,13 +145,31 @@ export function oceanAppearance(files: Files, version?: string) {
   const opacity = water?.surface_opacity;
   if (typeof color !== 'string' || !/^#[a-f0-9]{6}$/i.test(color)) return;
   if (opacity !== undefined && (typeof opacity !== 'number' || opacity < 0 || opacity > 1)) return;
-  return { color, opacity: opacity as number | undefined, source: configured === undefined ? 'vanilla' : path };
+  return { color, opacity: opacity as number | undefined, source: configured === undefined ? 'vanilla' : path, edition: 'Bedrock' };
+}
+
+// Verified worldgen/biome/ocean.json sources in docs/java-ocean.md.
+// A single old sheet cannot represent all source biome colours.
+const javaOceanVersions = new Set([
+  '1.16.2', '1.17.0', '1.18.0', '1.18.2', '1.19.0', '1.19.3', '1.19.4',
+  '1.20.0', '1.20.2', '1.20.3', '1.20.5', '1.21.0', '1.21.2', '1.21.4',
+  '1.21.5', '1.21.6', '1.21.7', '1.21.9', '1.21.11', '26.1.0', '26.2.0', '26.3.0', '26.4.0',
+]);
+
+export function javaOceanAppearance(version: string, files: Iterable<[string, Uint8Array]>) {
+  if (!javaOceanVersions.has(version)) return;
+  for (const [path] of files) {
+    if (/^(?:data\/minecraft\/worldgen\/biome\/|assets\/minecraft\/(?:(?:optifine|mcpatcher)\/(?:color\.properties|colormap\/water)|textures\/colormap\/water|atlases\/blocks\.json))/i.test(path)) return;
+  }
+  return { color: '#3f76e4', opacity: undefined, source: 'vanilla ' + version, edition: 'Java' };
 }
 
 export function legacyWater(bytes: Uint8Array, appearance: ReturnType<typeof oceanAppearance>) {
+  if (appearance?.edition === 'Java' && bytes[24] > 8) return;
   const image = decodePngToRgbaSync(bytes);
   if (!image) return;
   const { width, height, rgba } = image;
+  if (appearance?.edition === 'Java' && height % width !== 0) return;
   for (let i = 0; i < rgba.length; i += 4) {
     if (rgba[i + 3] && (rgba[i] !== rgba[i + 1] || rgba[i] !== rgba[i + 2])) {
       return { bytes, reason: 'Colored water preserved without a second tint. Legacy biome appearance is approximate' };
@@ -168,6 +186,6 @@ export function legacyWater(bytes: Uint8Array, appearance: ReturnType<typeof oce
   const alpha = opacity === undefined ? 'original alpha preserved' : `alpha multiplied by ${opacity}`;
   return {
     bytes: encodeRgbaToPngSync(width, height, rgba),
-    reason: `Legacy Java water approximated from Bedrock ocean ${color} (${source}), ${alpha}. Biome differences cannot be retained`,
+    reason: `Legacy Java water approximated from ${appearance.edition} ocean ${color} (${source}), ${alpha}. Biome differences cannot be retained`,
   };
 }

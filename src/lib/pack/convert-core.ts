@@ -7,7 +7,7 @@ import { resolveJavaOverlays } from './processors/java-overlays';
 import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
 import { alignBedSheet, isBedSheet, javaBedPath, planBedSheets, unverifiedBedrockBed, usesBedSheet } from './processors/bed';
 import { javaTextureForFormat } from './java-texture-aliases';
-import { legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
+import { javaOceanAppearance, legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
   formatLocaleCode,
@@ -506,6 +506,9 @@ export async function convertBuffer(
       if (!excluded?.has(relative)) yield [relative, sourceFiles[path]];
     }
   };
+  const javaOcean = changingJavaVersion && targetJavaVersion.id === '1.12.2' && sourceJavaVersion &&
+    (selectedJava || (detectedSourceMinPackFormat ?? 0) >= 6)
+    ? javaOceanAppearance(sourceJavaVersion.id, activeFiles()) : undefined;
   const crossEdition = direction === 'java-to-bedrock' || direction === 'bedrock-to-java';
   const changingBedrockVersion = direction === 'bedrock-to-bedrock' && !!sourceBedrockId && sourceBedrockId !== targetBedrockVersion.id;
   const explicitUiTgas = changingBedrockVersion && options.enableGuiConversion &&
@@ -1215,8 +1218,8 @@ export async function convertBuffer(
           relativePath = dest.slice(0, -4) + relativePath.slice(color.length - 4);
         }
       }
-      const waterSource = /^assets\/minecraft\/textures\/(blocks?)\/(water_(?:flow|still))(?:_[ns])?\.png(?:\.mcmeta)?$/.exec(relativePath);
-      if (waterSource) {
+      const waterSource = /^assets\/minecraft\/textures\/(blocks?)\/(water_(?:flow|still|overlay))(?:_[ns])?\.png(?:\.mcmeta)?$/.exec(relativePath);
+      if (waterSource && (waterSource[2] !== 'water_overlay' || javaOcean)) {
         const versionFolder = sourcePackFormat <= 3 ? 'blocks' : 'block';
         const preferred = `${packRoot}assets/minecraft/textures/${versionFolder}/${waterSource[2]}.png`;
         const color = relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -2814,9 +2817,13 @@ export async function convertBuffer(
             isWarning = true;
           }
           if (dims) javaOutputPngDims.set(targetPath, dims);
-        } else if (/^assets\/minecraft\/textures\/blocks?\/water_(still|flow)\.png$/.test(relativePath) &&
+        } else if ((/^assets\/minecraft\/textures\/blocks?\/water_(still|flow)\.png$/.test(relativePath) ||
+          (direction === 'java-to-java' && targetJavaVersion.id === '1.12.2' && relativePath === 'assets/minecraft/textures/block/water_overlay.png')) &&
             ((toBedrock && sourcePackFormat <= 3) || (direction === 'java-to-java' && (sourcePackFormat <= 3) !== (targetJavaVersion.packFormat <= 3)))) {
-          note = 'Water tint changed in Java 1.13. Original water colors and alpha preserved, target biome appearance unverified';
+          const tinted = javaOcean && relativePath.startsWith('assets/minecraft/textures/block/')
+            ? legacyWater(finalBytes, javaOcean) : undefined;
+          if (tinted) finalBytes = tinted.bytes;
+          note = tinted?.reason ?? 'Water tint changed in Java 1.13. Original water colors and alpha preserved, target biome appearance unverified';
           isWarning = true;
         }
 
