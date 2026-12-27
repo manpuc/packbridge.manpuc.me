@@ -1665,7 +1665,10 @@ for (const camel of [false, true]) {
   }, 30000);
 }
 
-it.each(['1.18.0', '1.19.0'])('routes only the verified horse tack nets for Bedrock %s', async bedrock => {
+const v2Tack = ['1.12.0', '1.14.0', '1.16.0'];
+const oldTack = [...v2Tack, '1.18.0', '1.19.0'];
+
+it.each(oldTack)('routes only the verified horse tack nets for Bedrock %s', async bedrock => {
   const { body, saddle, full } = mountFixture(1, false);
   const equipment = je + 'equipment/horse_saddle/saddle.png';
   const separate: Files = { [equipment]: saddle }, combined: Files = {};
@@ -1680,7 +1683,11 @@ it.each(['1.18.0', '1.19.0'])('routes only the verified horse tack nets for Bedr
       expect(out[be + 'saddle.png']).toBeUndefined();
       expect(report).toMatchObject({ convertedCount: 9, skippedCount: 0 });
       expect(report.details.filter(d => d.filename === equipment || d.outputPath === equipment)).toHaveLength(1);
-      expect(report.details.some(d => d.warning)).toBe(false);
+      const warnings = report.details.filter(d => d.warning);
+      if (v2Tack.includes(bedrock)) {
+        expect(warnings).toHaveLength(7);
+        for (const d of warnings) expect(d.reason).toMatch(/horse_v2.*visibility/i);
+      } else expect(warnings).toHaveLength(0);
     }
   }
   const j = je + 'horse/horse_black.png', b = be + 'horse2/horse_black.png';
@@ -1692,6 +1699,30 @@ it.each(['1.18.0', '1.19.0'])('routes only the verified horse tack nets for Bedr
   const legacy = await convert(false, { [b]: full }, { java: '1.21.4', bedrock });
   same(legacy.out, j, full);
   expect(legacy.out[equipment]).toBeUndefined();
+});
+
+it.each(v2Tack)('keeps the horse_v2 coat separate from the inactive 128px predecessor and custom controllers for %s', async bedrock => {
+  const { body, full, saddle } = mountFixture(1, false);
+  const current = be + 'horse2/horse_black.png', old = be + 'horse/horse_black.png';
+  const skin = je + 'horse/horse_black.png', layer = je + 'equipment/horse_saddle/saddle.png';
+  for (const order of orders({ [current]: full, [old]: sheet(128, 128, 87) })) {
+    const { out, report } = await convert(false, order, { bedrock });
+    same(out, skin, body);
+    same(out, layer, saddle);
+    expect(report.details.find(d => d.filename === old)?.reason).toMatch(/inactive/i);
+  }
+  const pack = { [current]: full, 'textures/blocks/stone.png': sheet(16, 16, 53) };
+  const custom = await convert(false, { ...pack, 'render_controllers/horse.render_controllers.json': json({
+    render_controllers: { 'controller.render.horse': { textures: ['Texture.custom'] } },
+  }) }, { bedrock });
+  same(custom.out, skin, full);
+  expect(custom.out[layer]).toBeUndefined();
+  for (const beta of [false, null]) {
+    const { out } = await convert(false, pack, { bedrock, beta });
+    expect(out[skin]).toBeUndefined();
+    expect(out[layer]).toBeUndefined();
+    expect(out['assets/minecraft/textures/block/stone.png']).toBeDefined();
+  }
 });
 
 it('does not infer the horse tack renderer from an unlisted Bedrock minimum, custom binding or disabled model option', async () => {
@@ -1747,7 +1778,7 @@ it('resolves riding layers per species and a single shared horse saddle in eithe
   }
 });
 
-it.each(['1.18.0', '1.19.0', '1.26.70'])('never resolves conflicting riding faces by ZIP order, or uses a stale PNG over the selected TGA in %s', async bedrock => {
+it.each([...oldTack, '1.26.70'])('never resolves conflicting riding faces by ZIP order, or uses a stale PNG over the selected TGA in %s', async bedrock => {
   const { body, full } = mountFixture(1, false);
   const other = mountFixture(1, false, 77).full;
   const image = decodeImageToRgbaSync(full)!;
@@ -1803,7 +1834,7 @@ it('compares shared riding colors by visible pixels and selects hidden RGB consi
 });
 
 for (const camel of [false, true]) {
-  it.each(camel ? ['1.26.70'] : ['1.18.0', '1.19.0', '1.26.70'])('uses the same riding faces for PBR maps and color in both orders for %s, camel=' + camel, async version => {
+  it.each(camel ? ['1.26.70'] : [...oldTack, '1.26.70'])('uses the same riding faces for PBR maps and color in both orders for %s, camel=' + camel, async version => {
     const { body, saddle, full } = mountFixture(3, camel);
     const j = je + (camel ? 'camel/camel' : 'horse/horse_gray');
     const b = be + (camel ? 'camel/camel' : 'horse2/horse_gray');

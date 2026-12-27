@@ -1519,6 +1519,9 @@ export async function convertBuffer(
         const layered = reference?.companion && !reference.blocked && (!toBedrock || relativePath.endsWith('.png'))
           ? convertMobLayer(content, reference, reference.companion, toBedrock, reference.baseSkin ?? (toBedrock && !reference.legacyTrim ? readPeer(reference.companion) : undefined))
           : undefined;
+        if (sheetPair?.horseV2 && reference?.material === 'tack' && layered && !layered.warning) {
+          layered.warning = 'Mapped horse_v2 saddle faces. Legacy saddle material and rider visibility are unverified';
+        }
         const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && !reference?.blocked && options.enableModelConversion &&
           reference?.model !== 'pig' && reference?.model !== 'nautilus' && !reference?.companion ? convertVanillaEntityTexture(
           relativePath, content, toBedrock, readPeer,
