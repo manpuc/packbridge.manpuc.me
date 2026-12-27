@@ -1,7 +1,5 @@
 ---
 import Layout from "@/layouts/Layout.astro";
-import ThemeToggle from "@/components/ThemeToggle";
-import LangToggle from "@/components/LangToggle";
 import Footer from "@/components/Footer.astro";
 import { getTranslation, type Language } from "@/lib/i18n";
 import {
@@ -34,11 +32,6 @@ const hubHref = getConvertHubHref(lang);
 	lang={lang}
 	breadcrumbs={[{ name: hubCopy.breadcrumbConvert, path: hubHref }]}
 >
-	<div class="top-controls">
-		<LangToggle initialLang={lang} client:idle />
-		<ThemeToggle client:idle />
-	</div>
-
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={homeHref} data-astro-prefetch="tap">{hubCopy.breadcrumbHome}</a>
@@ -47,7 +40,10 @@ const hubHref = getConvertHubHref(lang);
 		</nav>
 
 		<header>
-			<div class="brand-name">{t.heading}</div>
+			<div class="brand-signature">
+				<img src="/favicon.svg" alt="" width="20" height="20" class="brand-signature-icon" />
+				<span>{t.heading}</span>
+			</div>
 			<h1>{hubCopy.h1}</h1>
 			<p class="description">{hubCopy.lead}</p>
 		</header>
@@ -153,12 +149,17 @@ const hubHref = getConvertHubHref(lang);
 
 	.breadcrumb-nav a {
 		color: var(--color-text-muted);
-		text-decoration: none;
-		transition: color 0.15s ease;
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
+		transition: color 0.18s ease, text-decoration-color 0.2s ease;
 	}
 
-	.breadcrumb-nav a:hover {
+	.breadcrumb-nav a:hover,
+	.breadcrumb-nav a:focus-visible {
 		color: var(--color-text);
+		text-decoration-color: currentColor;
 	}
 
 	.breadcrumb-nav .sep {
@@ -239,6 +240,16 @@ const hubHref = getConvertHubHref(lang);
 		font-size: 14.5px;
 		font-weight: 600;
 		color: var(--color-text);
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
+		transition: text-decoration-color 0.2s ease;
+	}
+
+	.pair-item:hover .pair-badge,
+	.pair-item:focus-visible .pair-badge {
+		text-decoration-color: currentColor;
 	}
 
 	.pair-arrow {
@@ -267,12 +278,17 @@ const hubHref = getConvertHubHref(lang);
 		font-size: 13.5px;
 		font-weight: 600;
 		color: var(--color-text-muted);
-		text-decoration: none;
-		transition: color 0.15s ease, background-color 0.15s ease;
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
+		transition: color 0.18s ease, background-color 0.15s ease, text-decoration-color 0.2s ease;
 	}
 
-	.flat-inline-link:hover {
+	.flat-inline-link:hover,
+	.flat-inline-link:focus-visible {
 		color: var(--color-text);
 		background-color: var(--color-surface);
+		text-decoration-color: currentColor;
 	}
 </style>

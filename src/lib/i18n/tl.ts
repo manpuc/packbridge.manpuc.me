@@ -27,6 +27,7 @@ const tl: Translation = {
 	dropzoneTitle: "I-drop ang iyong pack dito o i-click para mag-browse",
 	dropzoneTitleMobile: "I-tap para pumili ng pack",
 	dropzoneSubtitle: "Sinusuportahan ang mga .zip o .mcpack na file",
+	btnSelectFile: "Pumili ng File",
 	dropzoneProcessing: "Pinoproseso...",
 	sourceVersion: "Source Version",
 	targetVersion: "Target na Bersyon",

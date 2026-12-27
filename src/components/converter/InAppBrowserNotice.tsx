@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, TriangleAlert, X } from 'lucide-react';
+import { ExternalLink, TriangleAlert, X } from '@/components/ui/Icons';
 import type { Translation } from '@/lib/i18n';
 import { buildExternalBrowserUrl, useInAppBrowser } from '@/lib/inAppBrowser';
 import { trackEvent } from '@/lib/analytics';
@@ -85,7 +85,7 @@ export function InAppBrowserNotice({ t }: { t: Translation }) {
           background: var(--color-surface);
           backdrop-filter: blur(24px) saturate(180%);
           -webkit-backdrop-filter: blur(24px) saturate(180%);
-          border: 1px solid var(--color-border);
+          border: none;
           border-radius: var(--radius-md);
           box-shadow: var(--shadow-md);
           color: var(--color-text);

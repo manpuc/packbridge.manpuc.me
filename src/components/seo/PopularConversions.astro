@@ -122,7 +122,7 @@ const hubHref = getConvertHubHref(lang);
 	}
 
 	.popular-desc {
-		font-size: 13.5px;
+		font-size: 13px;
 		color: var(--color-text-muted);
 		line-height: 1.6;
 		font-weight: 500;
@@ -172,14 +172,28 @@ const hubHref = getConvertHubHref(lang);
 		background: transparent;
 		color: var(--color-text-muted);
 		text-decoration: none;
-		font-size: 13.5px;
+		font-size: 13px;
 		font-weight: 500;
 		transition: background-color 0.15s ease, color 0.15s ease;
 	}
 
-	.version-pill:hover {
+	.version-pill .pill-main {
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
+		transition: text-decoration-color 0.2s ease;
+	}
+
+	.version-pill:hover,
+	.version-pill:focus-visible {
 		background-color: var(--color-surface);
 		color: var(--color-text);
+	}
+
+	.version-pill:hover .pill-main,
+	.version-pill:focus-visible .pill-main {
+		text-decoration-color: currentColor;
 	}
 
 
@@ -197,12 +211,17 @@ const hubHref = getConvertHubHref(lang);
 		font-size: 13px;
 		font-weight: 600;
 		color: var(--color-text-muted);
-		text-decoration: none;
-		transition: color 0.15s ease, background-color 0.15s ease;
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
+		transition: color 0.18s ease, background-color 0.15s ease, text-decoration-color 0.2s ease;
 	}
 
-	.hub-link:hover {
+	.hub-link:hover,
+	.hub-link:focus-visible {
 		color: var(--color-text);
 		background-color: var(--color-surface);
+		text-decoration-color: currentColor;
 	}
 </style>

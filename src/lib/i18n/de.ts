@@ -27,6 +27,7 @@ const de: Translation = {
 	dropzoneTitle: "Datei hier ablegen oder zum Durchsuchen klicken",
 	dropzoneTitleMobile: "Tippen, um Datei auszuwählen",
 	dropzoneSubtitle: "Unterstützt .zip oder .mcpack Dateien",
+	btnSelectFile: "Datei auswählen",
 	dropzoneProcessing: "Wird bearbeitet...",
 	sourceVersion: "Quellversion",
 	targetVersion: "Zielversion",

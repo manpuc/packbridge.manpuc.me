@@ -1,7 +1,5 @@
 ---
 import Layout from "@/layouts/Layout.astro";
-import ThemeToggle from "@/components/ThemeToggle";
-import LangToggle from "@/components/LangToggle";
 import Converter from "@/components/Converter";
 import Footer from "@/components/Footer.astro";
 import { getTranslation, type Language } from "@/lib/i18n";
@@ -39,11 +37,6 @@ const currentHref = getVersionPageHref(lang, spec);
 		{ name: copy.breadcrumbCurrent, path: currentHref },
 	]}
 >
-	<div class="top-controls">
-		<LangToggle initialLang={lang} client:idle />
-		<ThemeToggle client:idle />
-	</div>
-
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
 			<a href={homeHref} data-astro-prefetch="tap">
@@ -58,7 +51,10 @@ const currentHref = getVersionPageHref(lang, spec);
 		</nav>
 
 		<header>
-			<div class="brand-name">{t.heading}</div>
+			<div class="brand-signature">
+				<img src="/favicon.svg" alt="" width="20" height="20" class="brand-signature-icon" />
+				<span>{t.heading}</span>
+			</div>
 			<h1>{copy.h1}</h1>
 			<p class="description">{copy.lead}</p>
 		</header>
@@ -159,12 +155,17 @@ const currentHref = getVersionPageHref(lang, spec);
 
 	.breadcrumb-nav a {
 		color: var(--color-text-muted);
-		text-decoration: none;
-		transition: color 0.15s ease;
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
+		transition: color 0.18s ease, text-decoration-color 0.2s ease;
 	}
 
-	.breadcrumb-nav a:hover {
+	.breadcrumb-nav a:hover,
+	.breadcrumb-nav a:focus-visible {
 		color: var(--color-text);
+		text-decoration-color: currentColor;
 	}
 
 	.breadcrumb-nav .sep {
@@ -267,9 +268,23 @@ const currentHref = getVersionPageHref(lang, spec);
 			color 0.15s ease;
 	}
 
-	.flat-link-row:hover {
+	.flat-link-row > span:first-child {
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
+		transition: text-decoration-color 0.2s ease;
+	}
+
+	.flat-link-row:hover,
+	.flat-link-row:focus-visible {
 		background-color: var(--color-surface);
 		color: var(--color-text);
+	}
+
+	.flat-link-row:hover > span:first-child,
+	.flat-link-row:focus-visible > span:first-child {
+		text-decoration-color: currentColor;
 	}
 
 	.reverse-row {
@@ -291,14 +306,20 @@ const currentHref = getVersionPageHref(lang, spec);
 		font-size: 13px;
 		font-weight: 600;
 		color: var(--color-text-muted);
-		text-decoration: none;
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: var(--color-link-underline);
 		transition:
-			color 0.15s ease,
-			background-color 0.15s ease;
+			color 0.18s ease,
+			background-color 0.15s ease,
+			text-decoration-color 0.2s ease;
 	}
 
-	.flat-inline-link:hover {
+	.flat-inline-link:hover,
+	.flat-inline-link:focus-visible {
 		color: var(--color-text);
 		background-color: var(--color-surface);
+		text-decoration-color: currentColor;
 	}
 </style>
