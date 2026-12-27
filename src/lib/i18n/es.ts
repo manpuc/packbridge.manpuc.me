@@ -89,8 +89,6 @@ const es: Translation = {
 	sourceChoices: "Varias versiones son compatibles. Puedes elegir la de origen.",
 	sourceUnknown: "Versión desconocida (opcional)",
 	engineMinimum: "Versión mínima compatible",
-	noticeAutoSwitchedToBedrockToJava: "Se detectó un pack de Bedrock; la dirección cambió automáticamente a Bedrock → Java.",
-	noticeAutoSwitchedToJavaToBedrock: "Se detectó un pack de Java; la dirección cambió automáticamente a Java → Bedrock.",
 
 	footer: "PackBridge | Convertidor de paquetes de recursos y texturas de Minecraft",
 	terms: "Términos de servicio",

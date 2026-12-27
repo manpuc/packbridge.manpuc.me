@@ -64,7 +64,6 @@ interface DropZoneProps {
   iconUrl: string | null;
   error: string | null;
   warning: string | null;
-  notice?: string | null;
   isProcessing: boolean;
   progress?: { processed: number; total: number } | null;
   dropOrigin?: { x: number; y: number; seq: number } | null;
@@ -92,7 +91,6 @@ export function DropZone({
   iconUrl,
   error,
   warning,
-  notice,
   isProcessing,
   progress,
   dropOrigin,
@@ -563,9 +561,6 @@ export function DropZone({
             )}
             {warning && (
               <p role="status" className="converter-message is-warning">{warning}</p>
-            )}
-            {notice && (
-              <p role="status" className="converter-message is-notice">{notice}</p>
             )}
             {inAppBrowser.isInApp && (
               <p role="alert" className="converter-message is-warning">

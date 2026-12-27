@@ -1665,6 +1665,57 @@ for (const camel of [false, true]) {
   }, 30000);
 }
 
+it.each(['1.18.0', '1.19.0'])('routes only the verified horse tack nets for Bedrock %s', async bedrock => {
+  const { body, saddle, full } = mountFixture(1, false);
+  const equipment = je + 'equipment/horse_saddle/saddle.png';
+  const separate: Files = { [equipment]: saddle }, combined: Files = {};
+  for (const coat of ['black', 'white', 'creamy', 'chestnut', 'brown', 'gray', 'darkbrown']) {
+    separate[je + 'horse/horse_' + coat + '.png'] = body;
+    combined[be + 'horse2/horse_' + coat + '.png'] = full;
+  }
+  for (const toBE of [true, false]) {
+    for (const order of orders(toBE ? separate : combined)) {
+      const { out, report } = await convert(toBE, order, { java: '1.21.5', bedrock, auto: true });
+      for (const [path, png] of Object.entries(toBE ? combined : separate)) same(out, path, png);
+      expect(out[be + 'saddle.png']).toBeUndefined();
+      expect(report).toMatchObject({ convertedCount: 9, skippedCount: 0 });
+      expect(report.details.filter(d => d.filename === equipment || d.outputPath === equipment)).toHaveLength(1);
+      expect(report.details.some(d => d.warning)).toBe(false);
+    }
+  }
+  const j = je + 'horse/horse_black.png', b = be + 'horse2/horse_black.png';
+  const cow = je + 'cow/temperate_cow.png';
+  const missing = await convert(true, { [j]: body, [cow]: sheet(64, 64, 9) }, { bedrock });
+  same(missing.out, b, body);
+  expect(missing.report.details.find(d => d.filename === j)?.reason).toMatch(/missing/i);
+  expect(missing.report.details.find(d => d.filename === cow)?.reason).toMatch(/unverified/i);
+  const legacy = await convert(false, { [b]: full }, { java: '1.21.4', bedrock });
+  same(legacy.out, j, full);
+  expect(legacy.out[equipment]).toBeUndefined();
+});
+
+it('does not infer the horse tack renderer from an unlisted Bedrock minimum, custom binding or disabled model option', async () => {
+  const { full } = mountFixture(1, false);
+  const b = be + 'horse2/horse_black.png', j = je + 'horse/horse_black.png';
+  const input = { [b]: full, 'textures/blocks/stone.png': sheet(16, 16, 15) };
+  const equipment = je + 'equipment/horse_saddle/saddle.png';
+  const unknown = await convert(false, input, { bedrock: '1.18.30', auto: true });
+  same(unknown.out, j, full);
+  expect(unknown.out[equipment]).toBeUndefined();
+  expect(unknown.report.details.find(d => d.filename === b)?.reason).toMatch(/unverified/i);
+  const custom = await convert(false, { ...input, 'entity/horse.entity.json': json({
+    'minecraft:client_entity': { description: { identifier: 'minecraft:horse', textures: { default: b.slice(0, -4) } } },
+  }) }, { bedrock: '1.19.0' });
+  same(custom.out, j, full);
+  expect(custom.out[equipment]).toBeUndefined();
+  for (const beta of [false, null]) {
+    const { out, report } = await convert(false, input, { bedrock: '1.18.0', beta });
+    expect(out[j]).toBeUndefined();
+    expect(out[equipment]).toBeUndefined();
+    expect(report.skippedCount).toBe(1);
+  }
+});
+
 it('resolves riding layers per species and a single shared horse saddle in either input order', async () => {
   const inputs: Files = {}, expected: Files = {};
   const horse = mountFixture(2, false);
@@ -1696,7 +1747,7 @@ it('resolves riding layers per species and a single shared horse saddle in eithe
   }
 });
 
-it('never resolves conflicting riding faces by ZIP order, or uses a stale PNG over the selected TGA', async () => {
+it.each(['1.18.0', '1.19.0', '1.26.70'])('never resolves conflicting riding faces by ZIP order, or uses a stale PNG over the selected TGA in %s', async bedrock => {
   const { body, full } = mountFixture(1, false);
   const other = mountFixture(1, false, 77).full;
   const image = decodeImageToRgbaSync(full)!;
@@ -1706,7 +1757,7 @@ it('never resolves conflicting riding faces by ZIP order, or uses a stale PNG ov
     [name + '.png']: other,
     [be + 'horse2/horse_white.png']: other,
   })) {
-    const { out, report } = await convert(false, order);
+    const { out, report } = await convert(false, order, { bedrock });
     for (const c of ['black', 'white']) same(out, je + 'horse/horse_' + c + '.png', body);
     expect(out[je + 'equipment/horse_saddle/saddle.png']).toBeUndefined();
     expect(report.details.filter(d => d.warning && d.reason?.includes('Conflicting'))).toHaveLength(2);
@@ -1752,7 +1803,7 @@ it('compares shared riding colors by visible pixels and selects hidden RGB consi
 });
 
 for (const camel of [false, true]) {
-  it('uses the same riding faces for PBR maps and color in both orders, camel=' + camel, async () => {
+  it.each(camel ? ['1.26.70'] : ['1.18.0', '1.19.0', '1.26.70'])('uses the same riding faces for PBR maps and color in both orders for %s, camel=' + camel, async version => {
     const { body, saddle, full } = mountFixture(3, camel);
     const j = je + (camel ? 'camel/camel' : 'horse/horse_gray');
     const b = be + (camel ? 'camel/camel' : 'horse2/horse_gray');
@@ -1765,7 +1816,7 @@ for (const camel of [false, true]) {
       [equipment + '.png']: saddle, [equipment + '_n.png']: sheet(w, w, 61), [equipment + '_s.png']: sheet(w, w, 76),
     };
     for (const order of orders(input)) {
-      const { out, report } = await convert(true, order);
+      const { out, report } = await convert(true, order, { bedrock: version });
       same(out, b + '.png', full);
       expect(channel(out[b + '_normal.png'], offset)).toBe(camel ? 62 : 61);
       expect(channel(out[b + '_normal.png'], 0)).toBe(48);
@@ -1777,7 +1828,7 @@ for (const camel of [false, true]) {
       }
       const bedrock = Object.fromEntries(Object.entries(out).filter(([path]) => path.startsWith(b)));
       for (const reversed of orders(bedrock)) {
-        const back = await convert(false, reversed);
+        const back = await convert(false, reversed, { bedrock: version });
         expect(channel(back.out[equipment + '_n.png'], offset)).toBe(camel ? 62 : 61);
         expect(channel(back.out[equipment + '_s.png'], offset)).toBe(camel ? 77 : 76);
         expect(channel(back.out[j + '_n.png'], 0)).toBe(48);
@@ -1785,7 +1836,7 @@ for (const camel of [false, true]) {
         expect(back.report.details.filter(d => d.outputPath === equipment + '_n.png')).toHaveLength(1);
       }
     }
-    const off = await convert(true, input, { pbr: false });
+    const off = await convert(true, input, { bedrock: version, pbr: false });
     same(off.out, b + '.png', full);
     expect(Object.keys(off.out).filter(k => /_(?:normal|mer|heightmap)\.png$/.test(k))).toHaveLength(0);
   }, 30000);

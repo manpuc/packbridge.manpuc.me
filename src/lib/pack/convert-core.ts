@@ -586,8 +586,9 @@ export async function convertBuffer(
   const displaySupported = (required: number) =>
     (toBedrock ? sourceJavaVersion?.packFormat ?? detectedSourcePackFormat ?? 0 : targetJavaVersion.packFormat) >= required &&
     ['1.26.50', '1.26.60', '1.26.70'].includes(toBedrock ? targetBedrockVersion.id : sourceBedrockId ?? '');
-  const mobPair = crossEdition && options.enableModelConversion
+  const sheetPair = crossEdition && options.enableModelConversion
     ? mobVersions(toBedrock ? sourceJavaVersion : targetJavaVersion, referenceEngine) : undefined;
+  const mobPair = sheetPair?.horseOnly ? undefined : sheetPair;
   const aliasLayout = toBedrock ? !!mobPair : targetJavaVersion.packFormat >= 4;
   const equipment = sourceJavaVersion && sourcePackFormat >= 42 &&
       (toBedrock ? options.enableModelConversion : changingJavaVersion && targetJavaVersion.packFormat < 42)
@@ -600,11 +601,12 @@ export async function convertBuffer(
   const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
   const bundled = !toBedrock && mobPair?.babies
     ? await bundledMobDefinitions(activeFiles(), mobPair.bedrock) : undefined;
-  const modelBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair || mobPair) && options.enableModelConversion
+  const sheetBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair || sheetPair) && options.enableModelConversion
     ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles(bundled)))
     : undefined;
-  const referenceFor = (referencePair || mobPair) && modelBindings
-    ? createVanillaReferences(toBedrock, activeFiles(bundled), modelBindings, referencePair, mobPair)
+  const modelBindings = sheetPair?.horseOnly ? undefined : sheetBindings;
+  const referenceFor = (referencePair || sheetPair) && sheetBindings
+    ? createVanillaReferences(toBedrock, activeFiles(bundled), sheetBindings, referencePair, sheetPair)
     : undefined;
   const foxPairs = crossEdition && options.enableModelConversion
     ? [...activeFiles()].filter(([path]) => isFoxTexturePath(path, toBedrock))

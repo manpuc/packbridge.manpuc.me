@@ -90,8 +90,6 @@ const ja: Translation = {
 	sourceChoices: "複数の版が適合します。変換元の版を選べます。",
 	sourceUnknown: "版不明（任意で指定）",
 	engineMinimum: "最低互換版",
-	noticeAutoSwitchedToBedrockToJava: "統合版（Bedrock）パックを検出したため、変換方向を「Bedrock → Java」に自動で切り替えました。",
-	noticeAutoSwitchedToJavaToBedrock: "Java版パックを検出したため、変換方向を「Java → Bedrock」に自動で切り替えました。",
 
 	footer: "PackBridge | Minecraft Resource Pack & Texture Pack Converter",
 	terms: "利用規約",

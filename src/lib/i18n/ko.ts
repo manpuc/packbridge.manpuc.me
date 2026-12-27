@@ -89,8 +89,6 @@ const ko: Translation = {
 	sourceChoices: "호환되는 버전이 여러 개입니다. 원본 버전을 선택할 수 있습니다.",
 	sourceUnknown: "버전 알 수 없음 (선택 사항)",
 	engineMinimum: "최소 호환 버전",
-	noticeAutoSwitchedToBedrockToJava: "베드락 팩이 감지되어 변환 방향을 'Bedrock → Java'로 자동 전환했습니다.",
-	noticeAutoSwitchedToJavaToBedrock: "자바 팩이 감지되어 변환 방향을 'Java → Bedrock'으로 자동 전환했습니다.",
 
 	footer: "PackBridge | Minecraft Resource Pack & Texture Pack Converter",
 	terms: "이용약관",

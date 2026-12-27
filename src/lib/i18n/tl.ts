@@ -89,8 +89,6 @@ const tl: Translation = {
 	sourceChoices: "Maraming tugmang bersyon. Maaari mong piliin ang pinagmulang bersyon.",
 	sourceUnknown: "Hindi alam ang bersyon (opsyonal)",
 	engineMinimum: "Pinakamababang katugmang bersyon",
-	noticeAutoSwitchedToBedrockToJava: "May natuklasang Bedrock pack — awtomatikong inilipat ang direksyon sa Bedrock → Java.",
-	noticeAutoSwitchedToJavaToBedrock: "May natuklasang Java pack — awtomatikong inilipat ang direksyon sa Java → Bedrock.",
 
 	footer: "PackBridge | Minecraft Resource Pack & Texture Pack Converter",
 	terms: "Kasunduan sa Serbisyo",
