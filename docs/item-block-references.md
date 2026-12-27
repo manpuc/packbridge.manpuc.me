@@ -105,3 +105,8 @@ pnpm exec vitest run src/lib/pack/pack-references.test.ts --maxWorkers=1
 - 3Dモデル変換ON、Java 1.9以降の31版または上記Bedrock 13版からの変換で、使える通常面がある場合に限り、北向き固定の立方体を生成する。正面は北、背面は南と破壊粒子。側面は上0度、下180度、東90度、西270度。画像自体は回さない。欠けた面は1.8の通常画像への参照を残し、代用箇所があることを通知する。
 - 既存の1.8用単一画像や独自のモデル定義を優先する。色と同じ出所の材質、アニメーション、選択中のサブパックを確認する。上書きできない素材の原本はほかに有効な出力がある場合に限り退避できる。
 - 1.8には後代の向きの切替、条件付き、チェーン、反復の状態がない。これら専用の画像を通常面として流用しない。固定した向きは表示の近似で、素材の透過・明るさや設置時の見え方は実機で再確認する。
+
+### 共有する画像とアニメーション
+
+- Bedrock の [terrain_texture.json](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json) と [flipbook_textures.json](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/flipbook_textures.json) で役割ごとに参照する。静止用のコマンドブロック、ピストン、石切台の刃以外には、別の面での再生や縦長の形状だけを理由に再生設定を補わない。
+- 明示された再生設定は同じタイルの出力先で色・法線・反射に引き継ぐ。別名の色画像だけが採用された場合も、共有元の制限と出力できない役割を明細に残す。縦長の静止画の表示や PBR の質感は実ゲーム・利用するシェーダーで再確認する。
