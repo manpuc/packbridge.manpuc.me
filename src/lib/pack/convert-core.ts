@@ -5,6 +5,7 @@ import { unavailableSprite, unverifiedFallback } from './processors/texture-vers
 import { planJavaPackReferences, planJavaSpriteAliases } from './processors/java-pack-references';
 import { resolveJavaOverlays } from './processors/java-overlays';
 import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
+import { alignBedSheet, isBedSheet, javaBedPath, planBedSheets, unverifiedBedrockBed, usesBedSheet } from './processors/bed';
 import { javaTextureForFormat } from './java-texture-aliases';
 import { legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
@@ -412,6 +413,9 @@ export async function convertBuffer(
     if (direction === 'java-to-java' && !changingJavaVersion && /^assets\/minecraft\/textures\/(?:blocks?|items?)\//.test(jPath)) return jPath;
     if (direction === 'bedrock-to-java' || changingJavaVersion) {
       jPath = javaTextureForFormat(jPath, targetJavaVersion.packFormat, targetJavaVersion.id);
+      if (jPath.startsWith('assets/minecraft/textures/entity/bed/') && (!fromJava || usesBedSheet(sourceJavaVersion))) {
+        jPath = javaBedPath(jPath, targetJavaVersion);
+      }
     }
     const formatted = targetJavaVersion.packFormat <= 3
       ? downgradeLegacyPath(jPath, targetJavaVersion.packFormat)
@@ -478,6 +482,7 @@ export async function convertBuffer(
     baseBedrockTexturePath: string;
     textureSetSourcePath?: string;
     parsedTs?: ParsedTextureSet;
+    conflictingBedColor?: boolean;
     colorAliasFile?: { sourcePath: string; relPath: string; bytes: Uint8Array };
     colorAliasOwned?: boolean;
     colorUniform?: [number, number, number, number];
@@ -547,6 +552,11 @@ export async function convertBuffer(
   const referenceEngine = toBedrock ? options.bedrockVersionId ?? DEFAULT_BEDROCK_VERSION_ID
     : sourceBedrockId;
   const referenceBedrock = referenceEngine === '1.26.60' || referenceEngine === '1.26.70';
+  const beds = (crossEdition || changingJavaVersion && usesBedSheet(targetJavaVersion)) &&
+    filePaths.some(p => p.includes('textures/entity/bed/'))
+    ? planBedSheets(activeFiles(), sourceJavaVersion, targetJavaVersion, referenceEngine, fromJava, crossEdition) : undefined;
+  const bedWarning = beds?.warning;
+  const alignedBeds = new Set<string>();
   const conduitPair = toBedrock && referenceBedrock && !!sourceJavaVersion && sourcePackFormat >= 63 && sourcePackFormat <= 104;
   const referencePair = crossEdition && (toBedrock ? sourceJavaVersion?.id : options.javaVersionId) === '26.4.0' && referenceBedrock;
   // Java 26.3 and 26.4 share the four leather item models, layers and tint bindings.
@@ -690,6 +700,7 @@ export async function convertBuffer(
       if (options.enableFontConversion !== true && isFontAsset?.(rel)) continue;
       bedrockReadableFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
       if (skipModelAsset?.(rel) || isFoxTexturePath(rel, false) || INVALID_BE_SHIELD.test(rel)) continue;
+      if (beds?.shadowed(rel)) continue;
       bedrockActiveFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
     }
 
@@ -795,6 +806,9 @@ export async function convertBuffer(
           const baseStem = baseBedrockTexturePath.replace(/\.png$/i, '').toLowerCase();
           const hasDirectColor = bedrockActiveFiles.has(`${baseStem}.png`) || bedrockActiveFiles.has(`${baseStem}.tga`);
           const colorHit = resolveBedrockTextureRef(tsDir, parsedTs.color);
+          if (isBedSheet(groupKey) && hasDirectColor && colorHit?.relPath.toLowerCase().replace(/\.tga$/, '.png') !== groupKey) {
+            group.conflictingBedColor = true;
+          }
           if (colorHit && !hasDirectColor && colorHit.relPath.replace(/\.(png|tga)$/i, '').toLowerCase() !== baseStem) {
             group.colorAliasFile = { sourcePath: colorHit.sourcePath, relPath: colorHit.relPath, bytes: colorHit.bytes };
             if (isOwnedBedrockColorAlias(colorHit.relPath)) {
@@ -1261,6 +1275,10 @@ export async function convertBuffer(
       }
     }
 
+    if (beds?.shadowed(relativePath)) {
+      recordTrackedSkip(path, 'Bed color collision. Kept the name referenced by the source edition and its material maps', 'UNSUPPORTED_TARGET', true);
+      continue;
+    }
     const sound = soundChanges.get(relativePath);
     if (sound?.skip) {
       recordClassifiedSkip(path, sound.skip, 'UNSUPPORTED_TARGET', true);
@@ -1682,11 +1700,13 @@ export async function convertBuffer(
           let mergedMap: string | undefined;
           const conduitSource = conduitPair && JAVA_CONDUIT.test(labPbrInfo.baseJavaTexturePath)
             ? packRoot + labPbrInfo.baseJavaTexturePath : undefined;
+          const bedSource = isBedSheet(labPbrInfo.baseJavaTexturePath) ? packRoot + labPbrInfo.baseJavaTexturePath : undefined;
           // Direct mappings need a real color winner too, even without a UV rule.
-          if (spriteRole || conduitSource || reference || baseBedrock === 'textures/entity/shield.png' || displayTextureFormat(baseBedrock) ||
+          if (spriteRole || conduitSource || bedSource || reference || baseBedrock === 'textures/entity/shield.png' || displayTextureFormat(baseBedrock) ||
               /^textures\/blocks\/water_(still|flow)(?:_grey)?\.png$/.test(baseBedrock) ||
               (options.enableModelConversion && isVanillaEntityTexture(labPbrInfo.baseJavaTexturePath.toLowerCase()))) {
-            const color = conduitSource && targetFileWinners.get(baseBedrock) !== conduitSource
+            const requiredSource = conduitSource ?? bedSource;
+            const color = requiredSource && targetFileWinners.get(baseBedrock) !== requiredSource
               ? null : writtenColorLayout(baseBedrock, reference?.changeHeight);
             const original = conduitSource ? originalConduitSizes.get(conduitSource) : undefined;
             const dims = getPngDimensions(content);
@@ -1694,7 +1714,14 @@ export async function convertBuffer(
               recordTrackedSkip(path, color ? PBR_SIZE_WARNING : 'No converted color texture for this PBR map', 'UNSUPPORTED_TARGET', true);
               continue;
             }
-            if (conduitSource && original) {
+            if (bedSource && alignedBeds.has(bedSource)) {
+              const aligned = alignBedSheet(content, true, labPbrInfo.type);
+              if (!aligned) {
+                recordTrackedSkip(path, 'Could not align bed material with its color sheet', 'UNSUPPORTED_TARGET', true);
+                continue;
+              }
+              labContent = aligned;
+            } else if (conduitSource && original) {
               // Alpha is material data here. Use the color winner's layout, never its opacity as a mask.
               const img = decodePngToRgbaSync(content);
               const aligned = img && alignJavaConduit(img, conduitSource.endsWith('/base.png'), true);
@@ -2339,6 +2366,14 @@ export async function convertBuffer(
         if (direction === 'bedrock-to-java' && targetPath === 'assets/minecraft/textures/gui/sprites/hud/hotbar_selection.png') {
           note = 'Bedrock selection retained without cropping. Check the 24x24 to 24x23 highlight in Java';
         }
+        if (changingBedrockVersion && isBedSheet(relativePath)) {
+          note ??= unverifiedBedrockBed(sourceBedrockId) ?? unverifiedBedrockBed(targetBedrockVersion.id);
+        }
+        if (changingJavaVersion && isBedSheet(relativePath) && (!usesBedSheet(sourceJavaVersion) || !usesBedSheet(targetJavaVersion)) ||
+            fromJava && (toBedrock || changingJavaVersion && usesBedSheet(targetJavaVersion)) &&
+            /^assets\/minecraft\/textures\/blocks?\/(?:bed_(?:head|feet|down)|[a-z_]+_bed_(?:head|foot))(?:_[a-z]+)?\.png$/.test(relativePath)) {
+          note = 'Bed block faces and entity sheets require different layouts. Kept without assembling a new model';
+        }
         let isWarning = Boolean(note);
         let extractedFromFsb = false;
 
@@ -2658,6 +2693,19 @@ export async function convertBuffer(
               report.details.push({ filename: path, status: 'skipped', reason: 'TGA conversion failed' });
               continue;
             }
+          }
+        }
+
+        if (crossEdition && isBedSheet(relativePath)) {
+          const warning = bedWarning ?? (beds?.inactive(relativePath) ? 'Non-standard bed color name. Layout preserved'
+            : javaSourcePaths?.has(path + '.mcmeta') ? 'Bed sheet with custom metadata preserved' : undefined);
+          const bed = !warning && alignBedSheet(finalBytes, toBedrock);
+          if (bed) {
+            finalBytes = bed;
+            alignedBeds.add(path);
+          } else {
+            note = warning ?? 'Bed sheet preserved. Expected a 64x64 multiple without visible Bedrock-only rails';
+            isWarning = true;
           }
         }
 
@@ -3508,7 +3556,9 @@ export async function convertBuffer(
         const role = atlasSlot?.canonical ?? group.baseBedrockTexturePath;
         const display = displayTextureFormat(role);
         const sourceSprite = /^textures\/(?:items|blocks)\//.test(role) && getTargetContext(role, 'bedrock-to-java');
-        const unsupported = !atlasSlot && bedrockAtlas?.hidden.has(material) ? 'Bedrock atlas selects a different material'
+        const unsupported = group.conflictingBedColor || isBedSheet(material) && group.colorUniform
+          ? 'Bed material needs a matching color image. Uniform or conflicting color reference'
+          : !atlasSlot && bedrockAtlas?.hidden.has(material) ? 'Bedrock atlas selects a different material'
           : sourceSprite && unavailableSprite(formatTargetJavaPath(sourceSprite), targetJavaVersion.id) ? displayVersionWarning
           : display && !displaySupported(display) ? displayVersionWarning
           : vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(group.baseBedrockTexturePath, false)
@@ -3559,7 +3609,8 @@ export async function convertBuffer(
         const flatCow = mobPair?.babies && mobPair.java.packFormat < 55 && !reference?.custom &&
           (reference?.model === 'cow' || reference?.model === 'mooshroom');
         const entity = options.enableModelConversion && isVanillaEntityTexture(group.baseBedrockTexturePath.toLowerCase());
-        const checkLayout = !!atlasSlot || !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
+        const bed = isBedSheet(role);
+        const checkLayout = bed || !!atlasSlot || !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
 
         // An explicit color alias must pass the same sheet checks as a direct
@@ -3570,7 +3621,8 @@ export async function convertBuffer(
           if (group.colorAliasFile) {
             const rawColor = convertTgaToPng(group.colorAliasFile.bytes);
             const png = rawColor && getPngDimensions(rawColor) ? prepareJavaAtlasImage(formattedBase, rawColor) : null;
-            const colorPng = png && reference ? alignVanillaSheet(png, reference) : png;
+            const aliasBed = bed && png && !bedWarning && alignBedSheet(png, false);
+            const colorPng = aliasBed || (png && reference ? alignVanillaSheet(png, reference) : png);
             if (colorPng) {
               targetFiles[formattedBase] = [colorPng, { level: getFileCompressionLevel(formattedBase) }];
               allTargetTextures.add(formattedBase);
@@ -3578,13 +3630,15 @@ export async function convertBuffer(
               if (dims) javaOutputPngDims.set(formattedBase, dims);
               report.convertedCount++;
               recordTrackedConverted({ filename: group.colorAliasFile.sourcePath, status: 'converted', outputPath: formattedBase,
+                ...(bed && !aliasBed && { warning: true, reason: bedWarning ?? 'Bed color alias preserved without UV alignment' }),
                 ...(reference?.material === 'muzzle' && { warning: true, reason: MUZZLE_WARNING }) });
+              if (aliasBed) alignedBeds.add(group.colorAliasFile.sourcePath);
               producedAny = true;
             } else if (group.colorAliasOwned) {
               if (modelAlias) deferTrackedSkip(group.colorAliasFile.sourcePath, 'Unsupported model color alias layout or alpha', 'UNSUPPORTED_TARGET', true);
               else deferTrackedSkip(group.colorAliasFile.sourcePath, 'Failed to decode Bedrock PBR color texture');
             }
-          } else if (group.colorUniform && !entity && !display) {
+          } else if (group.colorUniform && !entity && !display && !bed) {
             const colorPng = synthesizeUniformColorPng(16, 16, group.colorUniform);
             if (colorPng) {
               targetFiles[formattedBase] = [colorPng, { level: getFileCompressionLevel(formattedBase) }];
@@ -3632,6 +3686,9 @@ export async function convertBuffer(
           }
         }
         const alignEntityPbr = (png: Uint8Array | null, type: 'normal' | 'specular'): Uint8Array | null => {
+          if (bed && png && alignedBeds.has(targetFileWinners.get(formattedBase) ?? group.colorAliasFile?.sourcePath ?? '')) {
+            return alignBedSheet(png, false, type);
+          }
           if (png && (reference?.shift || reference?.swapSaddle || reference?.changeHeight || reference?.model === 'dolphin')) {
             return alignVanillaSheet(png, reference, type);
           }
