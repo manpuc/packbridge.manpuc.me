@@ -157,11 +157,11 @@ const terrain = 'textures/terrain_texture.json', items = 'textures/item_texture.
 const atlasFile = (path: string) => path.startsWith('textures/items/') ? items : terrain;
 const fileKey = (path: string) => path.toLowerCase().replace(/\.tga$/, '.png');
 
-function readPath(value: unknown, particle = false): string | undefined {
+function readPath(value: unknown, extra?: 'particle' | 'entity'): string | undefined {
   if (value && typeof value === 'object' && 'path' in value) value = value.path;
   if (typeof value !== 'string') return;
   const path = value.toLowerCase().replace(/\\/g, '/').replace(/\.(png|tga)$/, '') + '.png';
-  if ((/^textures\/(?:items|blocks)\/.+/.test(path) || particle && /^textures\/particle\/.+/.test(path)) &&
+  if ((/^textures\/(?:items|blocks)\/.+/.test(path) || extra && path.startsWith('textures/' + extra + '/')) &&
       isSafePath(path) && !classifyBedrockPbrPath(path)) return path;
 }
 
@@ -207,6 +207,7 @@ export function planBedrockAtlas(
     peers?: { canonical: string; tile: string }[];
   }>();
   const hidden = new Set<string>();
+  const held = new Map<string, string>();
   const custom = new Set<string>();
   const dropped = new Set<string>();
   const removedTiles = new Set<string>();
@@ -233,7 +234,7 @@ export function planBedrockAtlas(
         warnings.set(lower, 'Invalid Bedrock atlas metadata. No aliases resolved');
       }
     } else if (/^textures\/(?:items|blocks|particle)\//.test(lower) ||
-        targetId && lower.startsWith('textures/entity/mangrove_sign.')) {
+        targetId && lower.startsWith('textures/entity/')) {
       present.add(fileKey(lower));
       if (targetId && lower.endsWith('.texture_set.json')) sets.set(lower, bytes);
     }
@@ -304,7 +305,7 @@ export function planBedrockAtlas(
       }
       const raw = Array.isArray(list) ? list[idx] : idx === 0 ? list : undefined;
       if (raw === undefined) continue;
-      const sourcePath = readPath(raw, particle), canonical = stem + '.png';
+      const sourcePath = readPath(raw, particle ? 'particle' : undefined), canonical = stem + '.png';
       if (!sourcePath || atlasFile(sourcePath) !== file) {
         if (particle && !targetId) hidden.add(canonical);
         warnings.set(file, 'Unsupported texture alias or atlas entry. No substitute chosen');
@@ -371,21 +372,27 @@ export function planBedrockAtlas(
   const dst = sampledLayout(targetId);
   const sourceEggs = src?.eggs, targetEggs = dst?.eggs;
   function hasColor(stem: string) {
-    if (present.has(stem + '.png')) return true;
     const bytes = sets.get(stem + '.texture_set.json');
-    if (!bytes) return false;
+    if (!bytes) return present.has(stem + '.png');
     const set = parseTextureSetJson(strFromU8(bytes));
     const ref = set?.color;
-    const color = ref && readPath(ref.startsWith('textures/') ? ref : stem.slice(0, stem.lastIndexOf('/') + 1) + ref);
+    const color = ref && readPath(ref.startsWith('textures/') ? ref : stem.slice(0, stem.lastIndexOf('/') + 1) + ref,
+      stem.startsWith('textures/entity/') ? 'entity' : undefined);
     return set?.colorUniform || (color && present.has(color));
   }
-  if (!docs.has(items) ? !warnings.has(items) : itemData && typeof itemData === 'object' && !Array.isArray(itemData)) {
+  const validItems = !docs.has(items) ? !warnings.has(items) : itemData && typeof itemData === 'object' && !Array.isArray(itemData);
+  if (validItems || !targetId) {
     for (const id of ['bee', 'wandering_trader']) {
-      if (id === 'bee' && (sourceEggs === 'trader-only' || targetEggs === 'trader-only')) continue;
       const key = 'spawn_egg_' + id;
       const legacy = 'textures/items/egg_' + id.replace('_', '');
       const modern = 'textures/items/spawn_eggs/' + key;
-      if (!sourceEggs || (targetId && !targetEggs)) {
+      const unverifiedBee = id === 'bee' && (sourceEggs === 'trader-only' || targetEggs === 'trader-only');
+      if (!validItems || !sourceEggs || unverifiedBee || (targetId && !targetEggs)) {
+        // Both filenames match ordinary path rules, but neither proves an active tile.
+        if (!targetId) {
+          for (const stem of [legacy, modern]) held.set(stem + '.png', 'Unverified Bedrock spawn egg binding: ' + key);
+        }
+        if (unverifiedBee) continue;
         if (targetId && !itemData?.[key]) {
           for (const stem of [legacy, modern]) {
             if (present.has(stem + '.png')) warnings.set(stem + '.png', 'Unverified spawn egg layout. Original path preserved');
@@ -432,7 +439,6 @@ export function planBedrockAtlas(
   const blocks = docs.get('blocks.json');
   // Bedrock's stonecutter (legacy cube) and stonecutter_block (workstation)
   // coexist. Only the latter drives Java's stonecutter. Resolve before PBR.
-  const held = new Map<string, string>();
   if (!targetId) {
     const atlas = docs.get(terrain)?.texture_data;
     const workstation = blocks?.stonecutter_block ?? blocks?.['minecraft:stonecutter_block'];
@@ -637,7 +643,7 @@ export function planBedrockAtlas(
       warnings.set(signInput, 'Unverified mangrove sign definition. No substitute chosen');
     } else if (table && Object.hasOwn(table, key)) {
       const texture = table[key]?.textures;
-      const explicit = texture === sign ? sign : readPath(texture)?.slice(0, -4);
+      const explicit = readPath(texture, 'entity')?.slice(0, -4);
       if (!explicit || !hasColor(explicit)) warnings.set(terrain, 'Unverified explicit mangrove sign color. Kept the supplied definition');
       else if (split) warnings.set(terrain, 'Explicit mangrove sign tile also applies to the target hanging sign');
     } else if (active.length) {
@@ -669,11 +675,20 @@ export function planBedrockAtlas(
         const key = role === 'stairs' ? 'stair_quartz_block_bottom' : 'quartz_slab_bottom';
         const name = 'quartz_' + role;
         const block = blocks?.[name];
-        if (blocks && (Object.hasOwn(blocks, 'minecraft:' + name) || (Object.hasOwn(blocks, name) && !block))) {
+        if (blocks && (Object.hasOwn(blocks, 'minecraft:' + name) ||
+            (Object.hasOwn(blocks, name) && (!block || typeof block !== 'object' || Array.isArray(block))))) {
           warnings.set('blocks.json', 'Unverified quartz block definition. No substitute chosen');
           continue;
         }
-        if (block && block.textures?.down !== key) continue;
+        const textures = block?.textures;
+        const down = faceKey(textures, 'down', key);
+        const faces = ['up', 'down', 'north', 'south', 'east', 'west'];
+        if (!faces.some(face => faceKey(textures, face, face === 'down' ? key : '') === key)) {
+          if (typeof down !== 'string' || !table || !Object.hasOwn(table, down)) {
+            warn('blocks.json', 'Unverified quartz ' + role + ' underside. Kept the supplied definition');
+          }
+          continue;
+        }
         const split = role === 'slab' && dst.slab === 'top';
         if (table && Object.hasOwn(table, key)) {
           if (split) warnings.set(terrain, 'Explicit quartz slab underside also applies to the target double slab. Check its appearance');
@@ -696,8 +711,16 @@ export function planBedrockAtlas(
           continue;
         }
         add(separate, stem);
-        const single = block ?? { sound: 'stone', textures: { up: 'quartz_slab_top', side: 'quartz_slab_side' } };
-        single.textures.down = separate;
+        // A sound-only override still uses the standard faces. Preserve an
+        // all-face key as all-face, including explicitly shared side bindings.
+        const single = { sound: 'stone', ...block };
+        if (typeof textures === 'string') single.textures = separate;
+        else {
+          const defaults = { up: 'quartz_slab_top', side: 'quartz_slab_side', down: key };
+          const refs = { ...(textures && Object.hasOwn(textures, '*') ? {} : defaults), ...textures };
+          for (const face of [...faces, 'side', '*']) if (refs[face] === key) refs[face] = separate;
+          single.textures = refs;
+        }
         if (blocks) {
           blocks.quartz_slab = single;
           changed.set('blocks.json', strToU8(JSON.stringify(blocks, null, 2)));

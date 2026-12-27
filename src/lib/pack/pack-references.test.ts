@@ -2258,3 +2258,118 @@ it.each([false, true])('does not discard a stonecutter and piston sharing one at
     }
   }
 });
+
+it.each(['1.16.0', '1.17.0', '1.21.40', '1.26.71'])('holds unverified egg inputs from %s instead of selecting a name', async src => {
+  const [, old, modern] = eggRoles[0];
+  for (const reverse of [false, true]) {
+    const paths = [old + '.png', modern + '.png', modern + '_normal.png'];
+    const { out, report } = await run('BE:' + src, '26.4.0', {
+      [paths[0]]: first, [paths[1]]: second, [paths[2]]: first, [icons + 'stick.png']: first,
+    }, { enablePbrConversion: true }, reverse);
+    expect(out[tex + 'item/stick.png']).toEqual(first);
+    expect(Object.keys(out).filter(p => p.startsWith(tex) && /egg/.test(p))).toEqual([]);
+    for (const path of paths) {
+      expect(report.details.filter(d => d.filename === path)).toMatchObject([
+        { status: 'skipped', warning: true, reason: expect.stringMatching(/spawn egg/) },
+      ]);
+      expect(out['packbridge-originals/' + path]).toBeDefined();
+    }
+  }
+});
+
+it('requires a known egg source or an explicit supported selection and never hides a known trader', async () => {
+  const files = { [icons + 'egg_bee.png']: first, [icons + 'egg_wanderingtrader.png']: second, [blocks + 'stone.png']: second };
+  const bee = tex + 'item/bee_spawn_egg.png', trader = tex + 'item/wandering_trader_spawn_egg.png';
+  const unknown = await run('BE:1.21.40', '1.21.5', files, { sourceBedrockVersionId: undefined });
+  expect(unknown.out[bee]).toBeUndefined();
+  expect(unknown.out[trader]).toBeUndefined();
+  const named = await run('BE:1.21.40', '1.21.5', files, { sourceBedrockVersionId: '1.21.50' });
+  expect(named.out[bee]).toEqual(first);
+  expect(named.out[trader]).toEqual(second);
+  const older = await run('BE:1.16.0', '1.21.5', files);
+  expect(older.out[bee]).toBeUndefined();
+  expect(older.out[trader]).toEqual(second);
+  const broken = await run('BE:1.21.50', '1.21.5', { ...files, [catalog]: json({ texture_data: [] }) });
+  expect(broken.out[bee]).toBeUndefined();
+  expect(broken.out[trader]).toBeUndefined();
+});
+
+it.each([
+  { sound: 'glass' }, { textures: slabDown }, { textures: { side: 'marble' } },
+  { textures: { '*': slabDown, up: 'top' } },
+])('splits the quartz slab after a partial or all-face override %j', async attrs => {
+  const privateTile = 'packbridge_quartz_slab_bottom';
+  const { out } = await run('BE:1.21.0', 'BE:1.21.50', {
+    'blocks.json': json({ quartz_slab: attrs, quartz_double_slab: { textures: slabDown } }),
+    [quartzBottom + '.png']: first, [quartzTop + '.png']: second,
+  });
+  const table = read(out[terrain]).texture_data, defs = read(out['blocks.json']);
+  expect(table[privateTile].textures).toBe(quartzBottom);
+  expect(table[slabDown]).toBeUndefined();
+  expect(defs.quartz_double_slab.textures).toBe(slabDown);
+  const single = defs.quartz_slab;
+  if (attrs.sound) expect(single.sound).toBe('glass');
+  if (attrs.textures === slabDown) expect(single.textures).toBe(privateTile);
+  else if (attrs.textures && typeof attrs.textures === 'object' && '*' in attrs.textures) expect(single.textures).toEqual({ '*': privateTile, up: 'top' });
+  else {
+    const side = typeof attrs.textures === 'object' && 'side' in attrs.textures ? attrs.textures.side : 'quartz_slab_side';
+    expect(single.textures).toMatchObject({ up: 'quartz_slab_top', side, down: privateTile });
+  }
+});
+
+it('does not guess quartz faces for a malformed block or an unresolved custom tile', async () => {
+  for (const textures of [null, ['multiple'], 'mine', { down: 'missing' }]) {
+    const file = json({ quartz_slab: { textures } });
+    const { out, report } = await run('BE:1.21.0', 'BE:1.21.50', { 'blocks.json': file, [quartzBottom + '.png']: first });
+    expect(out['blocks.json']).toEqual(file);
+    expect(out[terrain]).toBeUndefined();
+    expect(report.details.some(d => d.filename === 'blocks.json' && d.warning && /quartz/.test(d.reason ?? ''))).toBe(true);
+  }
+});
+
+it('binds a mangrove terrain alias through a local texture set without publishing the alias as the sign', async () => {
+  const stem = 'textures/entity/sign_paint';
+  const files = {
+    [mangroveSign + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'sign_paint.png', normal: 'mangrove_sign_normal' } }),
+    [stem + '.png']: image(64, 32, 43), [mangroveSign + '_normal.png']: image(64, 32, 94),
+    [mangroveWood + '.png']: second,
+  };
+  for (const reverse of [false, true]) {
+    const { out, report } = await run('BE:1.19.0', 'BE:1.20.0', files, { enablePbrConversion: true }, reverse);
+    for (const [path, bytes] of Object.entries(files)) expect(out[path]).toEqual(bytes);
+    const id = read(out['blocks.json'])[wall].textures;
+    expect(read(out[terrain]).texture_data[id].textures).toBe(mangroveSign);
+    expect(report.details.some(d => /Missing mangrove/.test(d.reason ?? ''))).toBe(false);
+  }
+});
+
+it.each([{ path: mangroveSign }, mangroveSign + '.png'])('validates explicit mangrove paths %j without a false color warning', async ref => {
+  const original = data({ mangrove_sign: { textures: ref } });
+  const { out, report } = await run('BE:1.19.0', 'BE:1.20.0', { ...signMaterial, [terrain]: original });
+  expect(out[terrain]).toEqual(original);
+  const warning = report.details.find(d => d.filename === terrain && d.warning)?.reason;
+  expect(warning).toMatch(/hanging sign/);
+  expect(warning).not.toMatch(/Unverified/);
+});
+
+it('warns instead of publishing a mangrove material whose explicit color is missing', async () => {
+  const { out, report } = await run('BE:1.19.0', 'BE:1.20.0', {
+    ...signMaterial,
+    [mangroveSign + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'missing' } }),
+  });
+  expect(out[terrain]).toBeUndefined();
+  expect(out[mangroveSign + '.png']).toEqual(signMaterial[mangroveSign + '.png']);
+  expect(report.details.some(d => d.warning && /Missing mangrove/.test(d.reason ?? ''))).toBe(true);
+});
+
+it('changes only the slab faces that actually use the old underside key', async () => {
+  const override = { down: 'alternate', up: slabDown, side: 'marble' };
+  const { out } = await run('BE:1.21.0', 'BE:1.21.50', {
+    'blocks.json': json({ quartz_slab: { textures: override } }),
+    [terrain]: data({ alternate: { textures: quartzTop } }),
+    [quartzTop + '.png']: second, [quartzBottom + '.png']: first,
+  });
+  const block = read(out['blocks.json']).quartz_slab;
+  expect(block.textures).toEqual({ ...override, up: 'packbridge_quartz_slab_bottom' });
+  expect(read(out[terrain]).texture_data[block.textures.up]?.textures).toBe(quartzBottom);
+});
