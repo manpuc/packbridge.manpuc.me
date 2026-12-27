@@ -168,6 +168,10 @@ const MEDIA_EXTENSIONS = new Set(['.png', '.ogg', '.mp3', '.fsb', '.jpg', '.jpeg
 const PLAIN_SHIELD = 'assets/minecraft/textures/entity/shield/shield_base_nopattern';
 const FLAT_SHIELD = 'assets/minecraft/textures/entity/shield_base_nopattern';
 const INVALID_BE_SHIELD = /^textures\/entity\/(?:shield\/)?shield_base(?:_nopattern)?(?:_(?:normal|mers?|heightmap)(?:_weak)?|\.texture_set)?\.(?:png|tga|json(?:\.json)?)$/i;
+// One Bedrock sheet serves multiple kinds of precipitation. The old
+// rain.png mapping is not a UV conversion, in either direction.
+const WEATHER = /^(?:assets\/minecraft\/)?textures\/environment\/(?:weather|rain|snow)(?:(?:_(?:[ns]|normal|mers?|heightmap)(?:_weak)?)?\.(?:png|tga)(?:\.mcmeta)?|\.texture_set\.json(?:\.json)?)$/i;
+const WEATHER_WARNING = 'Bedrock weather sheet and separate Java rain and snow use different layouts. Splitting or assembling precipitation is not verified. The underlying pack supplies the weather.';
 const BE_ZOMBIE_VILLAGER = /^textures\/entity\/(?:zombie_villager\/zombie_villager|zombie_villager2\/zombie-villager)\.png$/i;
 const BE_ZOMBIE = /^textures\/entity\/zombie\/(?:zombie|husk)\.png$/i;
 const PBR_SIZE_WARNING = 'PBR map must match the source size of the converted color texture';
@@ -220,7 +224,7 @@ export async function convertBuffer(
     sourceFiles = normalizedFiles;
   }
   const targetFiles: Zippable = Object.create(null);
-  const heldMobs: [string, Uint8Array, ConversionResult][] = [];
+  const heldOriginals: [string, Uint8Array, ConversionResult][] = [];
 
   const report: PackReport = {
     totalFiles: 0,
@@ -269,6 +273,11 @@ export async function convertBuffer(
     report.details.push(detail);
     if (evidence) zeroConversionEvidence.set(detail, evidence);
     trackedSkipDetails.set(filename, detail);
+  };
+  const holdWeather = (path: string, relativePath: string, content: Uint8Array) => {
+    recordTrackedSkip(path, WEATHER_WARNING, 'UNSUPPORTED_TARGET', true);
+    const detail = trackedSkipDetails.get(path);
+    if (detail) heldOriginals.push([relativePath, content, detail]);
   };
   const deferTrackedSkip = (
     filename: string,
@@ -771,13 +780,14 @@ export async function convertBuffer(
       // An unsupported material can still share images with an active one.
       // Exclude only its dedicated aliases from standalone output.
       const sheet = referenceFor?.(baseBedrockTexturePath, true);
-      const ignoreAliases = !!sheet?.model && !sheet.custom && (!!sheet.blocked || !options.enablePbrConversion);
-      const materialWarning = sheet?.blocked ? sheet.blocked
+      const weather = WEATHER.test(groupKey);
+      const ignoreAliases = weather || !!sheet?.model && !sheet.custom && (!!sheet.blocked || !options.enablePbrConversion);
+      const materialWarning = weather ? WEATHER_WARNING : sheet?.blocked ? sheet.blocked
         : ignoreAliases ? 'Model texture_set alias requires PBR conversion (Beta)'
         : referencePair && groupKey === PAINTING_ATLAS ? PAINTING_MAP_WARNING
         : /^textures\/(?:ui|gui)\//.test(lowerRel) ? 'No LabPBR target for Bedrock UI materials' : undefined;
       if (materialWarning) {
-        if (options.enablePbrConversion) {
+        if (options.enablePbrConversion && !weather) {
           recordClassifiedSkip(entry.sourcePath, materialWarning, 'UNSUPPORTED_TARGET', true);
         }
         for (const ref of [ignoreAliases && parsedTs?.color, parsedTs?.mer, parsedTs?.normal, parsedTs?.heightmap]) {
@@ -1182,7 +1192,7 @@ export async function convertBuffer(
     const mob = sameEditionMobs?.get(relativePath);
     if (mob?.skip) {
       const detail = recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
-      if (mob.archive) heldMobs.push([relativePath.slice('assets/minecraft/textures/entity/'.length), content, detail]);
+      if (mob.archive) heldOriginals.push([relativePath.slice('assets/minecraft/textures/entity/'.length), content, detail]);
       continue;
     }
     const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -1281,6 +1291,11 @@ export async function convertBuffer(
       }
     }
 
+    // Resolve subpacks before holding either the image or its companions.
+    if (crossEdition && WEATHER.test(relativePath)) {
+      holdWeather(path, relativePath, content);
+      continue;
+    }
     if (beds?.shadowed(relativePath)) {
       recordTrackedSkip(path, 'Bed color collision. Kept the name referenced by the source edition and its material maps', 'UNSUPPORTED_TARGET', true);
       continue;
@@ -1586,7 +1601,8 @@ export async function convertBuffer(
         }
         const materialWarning = unsupportedMaterialMaps.get(lowerRel);
         if (!pbrClaim && !colorClaim && materialWarning) {
-          recordTrackedSkip(path, materialWarning, 'UNSUPPORTED_TARGET', true);
+          if (materialWarning === WEATHER_WARNING) holdWeather(path, relativePath, content);
+          else recordTrackedSkip(path, materialWarning, 'UNSUPPORTED_TARGET', true);
           continue;
         }
         const pbrInfo = classifyBedrockPbrPath(relativePath);
@@ -4528,11 +4544,11 @@ export async function convertBuffer(
 
   // Never let an incompatible original override the renderer or count as
   // a conversion. Only add the backup to an otherwise usable output.
-  if (report.convertedCount && heldMobs.length) {
+  if (report.convertedCount && heldOriginals.length) {
     const used = new Set(Object.keys(targetFiles).map(key => key.split('/', 1)[0].toLowerCase()));
     let folder = 'packbridge-originals';
     for (let i = 2; used.has(folder); i++) folder = 'packbridge-originals-' + i;
-    for (const [name, bytes, detail] of heldMobs) {
+    for (const [name, bytes, detail] of heldOriginals) {
       const path = folder + '/' + name;
       targetFiles[path] = [bytes, { level: getFileCompressionLevel(path) }];
       detail.outputPath = path;

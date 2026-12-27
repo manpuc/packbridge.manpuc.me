@@ -422,3 +422,87 @@ it('respects the pinned Java tint interval and keeps custom water, coloured imag
     expect(out[javaVersionId === '1.11.0' ? old : src]).toEqual(greyImage);
   }
 });
+
+const weather = 'textures/environment/weather';
+const rain = java + 'environment/rain';
+const snow = java + 'environment/snow';
+const sharedSheet = image(64, 64, [220, 7, 13, 255]);
+const falling = image(64, 256, [181, 186, 248, 47]);
+
+it.each([true, false, undefined])('never binds a shared weather sheet to falling rain, PBR %s', async pbr => {
+  const originals = {
+    [weather + '.png']: sharedSheet, [weather + '.tga']: encodeRgbaToTgaSync(64, 64, decodePngToRgbaSync(sharedSheet)!.rgba),
+    [weather + '_normal.png']: sharedSheet, [weather + '_mers.tga']: encodeRgbaToTgaSync(64, 64, new Uint8Array(64 * 64 * 4)),
+    [weather + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'weather', normal: 'weather_normal',
+      metalness_emissive_roughness: 'extra_material' } }),
+    'textures/environment/extra_material.png': sharedSheet,
+  };
+  for (const rev of [false, true]) {
+    const { out, report } = await convert({ ...source, ...originals, [be + 'snow.png']: dust },
+      { ...legacy, enablePbrConversion: pbr, enableModelConversion: pbr }, rev);
+    expect(out[java + 'blocks/snow.png']).toEqual(dust);
+    expect(Object.keys(out).filter(k => k.startsWith(java + 'environment/') && !k.endsWith('/'))).toEqual([]);
+    expect(report).toMatchObject({ convertedCount: 2, skippedCount: Object.keys(originals).length, errorCount: 0 });
+    for (const [file, bytes] of Object.entries(originals)) {
+      const rows = report.details.filter(d => d.filename === file);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: 'skipped', warning: true, reason: expect.stringMatching(/weather.*rain.*snow/i) });
+      expect(out['packbridge-originals/' + file]).toEqual(bytes);
+    }
+  }
+});
+
+it('keeps separate Java rain and snow out of Bedrock precipitation and protects unrelated snow blocks', async () => {
+  const files = {
+    [rain + '.png']: falling, [snow + '.png']: falling, [rain + '.png.mcmeta']: json({ texture: { blur: true } }),
+    [rain + '_n.png']: falling, [snow + '_s.png']: falling,
+  };
+  for (const enabled of [true, false]) {
+    const { out, report } = await convert({ 'pack.mcmeta': meta, ...files, [java + 'block/snow.png']: dust },
+      { enablePbrConversion: enabled }, enabled);
+    expect(out[be + 'snow.png']).toEqual(dust);
+    expect(parse(out['textures/textures_list.json'])).toEqual([be + 'snow.png']);
+    expect(report.skippedCount).toBe(Object.keys(files).length);
+    for (const [path, bytes] of Object.entries(files)) expect(out['packbridge-originals/' + path]).toEqual(bytes);
+  }
+  for (const probe of [
+    await convert({ 'pack.mcmeta': meta, [snow + '.png']: falling }),
+    await convert({ ...source, [weather + '.png']: sharedSheet }, toJava),
+  ]) {
+    expect(probe.report).toMatchObject({ convertedCount: 0, zeroConversionReason: 'UNSUPPORTED_TARGET' });
+    expect(Object.keys(probe.out)).toHaveLength(0);
+  }
+});
+
+it('does not treat a same-edition weather image as an atlas conversion', async () => {
+  const files = { [rain + '.png']: falling, [snow + '.png']: sharedSheet };
+  const je = await convert({ 'pack.mcmeta': meta, ...files }, down);
+  const bedrock = await convert({ ...source, [weather + '.png']: sharedSheet }, {
+    direction: 'bedrock-to-bedrock', sourceBedrockVersionId: '1.26.70', bedrockVersionId: '1.20.80',
+  });
+  for (const [path, bytes] of Object.entries(files)) expect(je.out[path]).toEqual(bytes);
+  expect(bedrock.out[weather + '.png']).toEqual(sharedSheet);
+});
+
+it('keeps the active subpack and a shared PBR map through another material without installing weather aliases', async () => {
+  const map = 'textures/environment/detail';
+  const actual = encodeRgbaToTgaSync(64, 64, new Uint8Array(64 * 64 * 4).fill(187));
+  const files = {
+    'manifest.json': json({ header: { name: 'Sub', min_engine_version: [1, 26, 70] },
+      subpacks: [{ folder_name: 'dense', name: 'Dense', memory_tier: 1 }] }),
+    [weather + '.png']: sharedSheet, [weather + '.texture_set.json']: json({
+      'minecraft:texture_set': { color: 'weather', normal: 'detail' },
+    }),
+    ['subpacks/dense/' + weather + '.png']: falling,
+    [map + '.tga']: actual,
+    [be + 'stone.png']: sharedSheet,
+    [be + 'stone.texture_set.json']: json({ 'minecraft:texture_set': { color: 'stone', normal: map } }),
+  };
+  for (const reverse of [false, true]) {
+    const { out, report } = await convert(files, { ...legacy, enablePbrConversion: true }, reverse);
+    expect(out[java + 'blocks/stone_n.png']).toBeDefined();
+    expect(out[java + 'environment/rain.png']).toBeUndefined();
+    expect(out['packbridge-originals/' + weather + '.png']).toEqual(falling);
+    expect(report.details.filter(d => d.filename === map + '.tga').some(d => d.status === 'skipped')).toBe(false);
+  }
+});
