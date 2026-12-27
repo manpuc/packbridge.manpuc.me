@@ -980,3 +980,35 @@ it('protects a named sheet used as a custom item or block texture before legacy 
     }
   }
 });
+
+it.each([
+  ['illager/vex', 'vex', 32, 10, 10, 4, 6],
+  ['illager/vex_charging', 'vex', 32, 10, 10, 4, 6],
+  ['villager/villager', 'villager', 64, 6, 44, 8, 18],
+  ['zombie_villager/zombie_villager', 'zombie_villager', 64, 6, 44, 8, 18],
+] as const)('does not mount a bare %s over a complete legacy skin', async (name, id, size, x, y, w, h) => {
+  // Vex torso: 8x12 at 20,20 on the old 64 grid. Both coats: 8x18 at 6,44.
+  const mask = new Uint8Array(size * size * 4).fill(255);
+  for (let i = y; i < y + h; i++) for (let j = x; j < x + w; j++) mask[(i * size + j) * 4 + 3] = 0;
+  const sheet = encodeRgbaToPngSync(size, size, mask);
+  const skin = active + name + '.png';
+  const companion = active + name + '_s.png';
+  const oldSkin = active + 'villager/farmer.png';
+  const maps = { [skin]: sheet, [companion]: alt, [oldSkin]: png, ...activeStone };
+  for (const order of [true, false]) {
+    const { out, report } = await run('je', '26.4.0', '1.12.2', maps, order, true, order);
+    expect(out[skin]).toBeUndefined();
+    expect(out[companion]).toBeUndefined();
+    expect(out[original(skin)]).toEqual(sheet);
+    expect(out[original(companion)]).toEqual(alt);
+    expect(out[oldSkin]).toEqual(png);
+    expect(report.details.find(d => d.filename === skin)).toMatchObject({
+      status: 'skipped', warning: true, reason: expect.stringMatching(id === 'vex' ? /vex.*torso/i : /villager.*coat/i),
+    });
+    const customFiles = { ...maps, ['assets/minecraft/optifine/cem/' + id + '.jem']: json({ textureSize: [size, size] }) };
+    const customResult = await run('je', '26.4.0', '1.12.2', customFiles, true, true, order);
+    expect(customResult.out[skin]).toEqual(sheet);
+    expect(customResult.out[companion]).toEqual(alt);
+    expect(customResult.out[original(skin)]).toBeUndefined();
+  }
+});

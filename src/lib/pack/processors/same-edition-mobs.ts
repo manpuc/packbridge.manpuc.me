@@ -289,6 +289,22 @@ function incompleteReference(id: string, name: string) {
   }
 }
 
+// The 1.12.2 renderer opens these same paths for *different* faces or
+// complete skins. No resizing or arbitrary choice of a village outfit.
+function incompatibleLegacySkin(name: string) {
+  if (name === 'illager/vex' || name === 'illager/vex_charging') {
+    return { id: 'vex', reason: 'vex has different torso and wing UVs' };
+  }
+  if (name === 'villager/villager' || name === 'zombie_villager/zombie_villager') {
+    return { id: name.split('/')[0], reason: 'villager needs a complete coat. Biome and profession layers cannot be selected automatically' };
+  }
+  if (!/^horse\/(?:donkey|mule|horse_(?:skeleton|zombie|black|brown|chestnut|creamy|darkbrown|gray|white|markings_(?:blackdots|white|whitedots|whitefield)))$/.test(name)) return;
+  const role = name.slice('horse/'.length);
+  const id = role === 'horse_zombie' ? 'zombie_horse' : role === 'horse_skeleton' ? 'skeleton_horse'
+    : role === 'donkey' || role === 'mule' ? role : 'horse';
+  return { id, reason: 'horse uses separate jaws and leg parts' };
+}
+
 /** Resolve the source slot while all color, model and material files still exist. */
 export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string | BedrockSource | undefined, target: string,
   entries: () => Iterable<[string, Uint8Array]>, enableModelConversion = false, equipment?: ReturnType<typeof planJavaEquipment>,
@@ -309,7 +325,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const unverified = 'Exact Bedrock model reference unavailable; verify the target slot in game';
   const families = new Map<string, Family>();
   const legacyTarget = java && source === '26.4.0' && target === '1.12.2';
-  const horses = new Map<string, string>();
+  const incompatible = new Map<string, { skin: string; id: string; reason: string }>();
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
   const shared = new Set(equipment?.blocked);
@@ -398,10 +414,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     }
     const [, root, dir, file, suffix] = m;
     const name = dir === 'entity/' ? file : dir + file;
-    // Both packs bind these exact names, but 1.12.2 has separate jaws,
-    // upper/lower legs and hooves, including on the markings layer.
-    if (legacyTarget && /^horse\/(?:donkey|mule|horse_(?:skeleton|zombie|black|brown|chestnut|creamy|darkbrown|gray|white|markings_(?:blackdots|white|whitedots|whitefield)))$/.test(name)) {
-      horses.set(path, stem(root, name));
+    const legacy = legacyTarget && incompatibleLegacySkin(name);
+    if (legacy) {
+      incompatible.set(path, { skin: stem(root, name), ...legacy });
       continue;
     }
     const stages = slots.get(name);
@@ -450,19 +465,16 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     families.set(key, group);
   }
   const magmaBoundary = !java && (crosses('1.21.50') || crosses('1.26.50'));
-  if (!families.size && !horses.size && !(magmaBoundary && models.length)) return plan;
+  if (!families.size && !incompatible.size && !(magmaBoundary && models.length)) return plan;
 
   const bindings = java ? getJavaCemBindings(models)
     : getBedrockModelBindings(models.map(([path, bytes]) => [path.replace(subpack, ''), bytes]));
-  for (const [path, skin] of horses) {
-    const role = skin.split('/').pop()!;
-    const id = role === 'horse_zombie' ? 'zombie_horse' : role === 'horse_skeleton' ? 'skeleton_horse'
-      : role === 'donkey' || role === 'mule' ? role : 'horse';
+  for (const [path, { skin, id, reason }] of incompatible) {
     const bound = bindings.textures.has(skin) || shared.has(skin) ||
       [...bindings.identifiers].some(name => name.replace(/\d+$/, '') === id);
     plan.set(path, bound ? { target: path, warning: custom } : {
       target: path, archive: true,
-      skip: 'Java 1.12.2 horse uses separate jaws and leg parts. Cannot bind the modern sheet; the underlying pack supplies this skin.',
+      skip: 'Java 1.12.2 ' + reason + '. Cannot bind the modern sheet. The underlying pack supplies this skin.',
     });
   }
   let override = magmaBoundary
