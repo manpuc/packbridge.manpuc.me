@@ -1,6 +1,7 @@
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS } from './image';
+import { boxFaces, type Point, type Face } from './box-faces';
 import type { MobVersions } from './mob-sheets';
 import type { TextureConversion } from './vanilla-entity-textures';
 
@@ -33,18 +34,7 @@ export function hasBedrockFoxModel(entries: Iterable<[string, Uint8Array]>): boo
   return false;
 }
 
-type Point = readonly [number, number];
-type Face = readonly [number, number, number, number];
 type Image = NonNullable<ReturnType<typeof decodePngToRgbaSync>>;
-
-// Standard unmirrored box net, in top/bottom/side/front/side/back order.
-function boxFaces([u, v]: Point, w: number, h: number, d: number): Face[] {
-  return [
-    [u + d, v, w, d], [u + d + w, v, w, d],
-    [u, v + d, d, h], [u + d, v + d, w, h],
-    [u + d + w, v + d, d, h], [u + 2 * d + w, v + d, w, h],
-  ];
-}
 
 function part(je: Point, be: Point, w: number, h: number, d: number) {
   const target = boxFaces(be, w, h, d);

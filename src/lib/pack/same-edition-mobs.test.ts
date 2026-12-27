@@ -1012,3 +1012,113 @@ it.each([
     expect(customResult.out[original(skin)]).toBeUndefined();
   }
 });
+
+// Coordinates are independent landmarks from the two horse nets. Use RGBA,
+// including colour under zero alpha, to catch wrong faces and interpolation.
+function horseMarker(n: number) {
+  const w = n * 64;
+  const pixels = new Uint8Array(w * w * 4);
+  for (const [x, y, width, height] of [
+    [0, 20, 26, 5], [7, 13, 12, 7], [0, 13, 6, 7], [1, 12, 4, 1],
+    [19, 17, 6, 3], [20, 16, 4, 1], [0, 30, 18, 5], [5, 25, 8, 5],
+    [0, 42, 22, 12], [7, 35, 8, 7], [0, 54, 64, 10], [22, 32, 20, 22],
+    [48, 25, 16, 11], [52, 21, 8, 4], [42, 40, 14, 14], [46, 36, 6, 4],
+    [56, 38, 8, 16], [58, 36, 4, 2],
+  ]) {
+    for (let j = n * y; j < (y + height) * n; j++) for (let i = n * x; i < (x + width) * n; i++) {
+      pixels.set([i, j, (i + j) % 251, (i + j) % 4 * 85], (j * w + i) * 4);
+    }
+  }
+  return encodeRgbaToPngSync(w, w, pixels);
+}
+
+it('projects the Java horse exterior and samples each exposed joint from the adjacent skin', async () => {
+  const image = horseMarker(1);
+  const { out, report } = await run('je', '26.4.0', '1.12.2', { [horseSheet]: image }, true);
+  expect(report).toMatchObject({ convertedCount: 2, skippedCount: 0 });
+  expect(report.details.find(d => d.filename === horseSheet)).toMatchObject({
+    status: 'converted', outputPath: horseSheet, warning: true, reason: expect.stringMatching(/partial.*horse.*joint.*original/i),
+  });
+  expect(out[original(horseSheet)]).toEqual(image);
+  const projected = decodePngToRgbaSync(out[horseSheet])!;
+  expect([projected.width, projected.height]).toEqual([128, 128]);
+  const pixel = (x: number, y: number) => [...projected.rgba.slice(4 * (128 * y + x), 4 * (128 * y + x + 1))];
+  for (const [x, y, u, v] of [
+    [7, 7, 7, 20], [11, 11, 12, 24], [0, 13, 0, 13], // face, long ear
+    [30, 26, 5, 32], [29, 32, 5, 33], [32, 33, 8, 34], // upper and lower muzzle
+    [24, 58, 22, 54], [33, 67, 31, 63], [0, 58, 0, 54], [23, 58, 21, 54],
+    [8, 20, 7, 42], [62, 4, 58, 38], // neck, mane
+    [64, 33, 52, 25], [48, 33, 55, 25], [44, 33, 59, 25], // right vs mirrored left
+    [99, 46, 52, 31], [100, 57, 52, 35], [82, 57, 55, 35], [83, 29, 55, 21],
+    [38, 14, 42, 48], [48, 14, 52, 43], [45, 7, 55, 48], [48, 7, 46, 48], // turned tail
+    [47, 3, 46, 37], [41, 10, 51, 36],
+    [34, 18, 17, 32], [29, 27, 17, 33], // opposing mouth edges
+    [51, 29, 60, 30], [47, 41, 60, 30], [48, 51, 60, 34], // leg and exposed hoof rim
+    [47, 14, 53, 43], [41, 14, 42, 45], // adjoining tail sections
+  ]) expect(pixel(x, y), x + ',' + y).toEqual([u, v, (u + v) % 251, (u + v) % 4 * 85]);
+  for (const [x, y] of [[47, 51], [80, 12], [127, 127]]) {
+    expect(pixel(x, y), x + ',' + y).toEqual([0, 0, 0, 0]);
+  }
+});
+
+it('routes eleven adult horses and four marking overlays independently of file order and unrelated layers', async () => {
+  const sheet = horseMarker(3);
+  const sheets = Object.fromEntries(legacyMobs.map(id => [active + 'horse/' + id + '.png', sheet]));
+  const meta = horseSheet + '.mcmeta';
+  const unsupported = [active + 'horse/donkey_baby.png', active + 'equipment/horse_saddle/saddle.png',
+    active + 'equipment/horse_body/iron.png', active + 'horse/donkey_n.png', active + 'horse/donkey_s.png'];
+  const extra = Object.fromEntries(unsupported.map(p => [p, sheet]));
+  const only = await run('je', '26.4.0', '1.12.2', extra, true);
+  expect(only.report).toMatchObject({ convertedCount: 0, zeroConversionReason: 'UNSUPPORTED_TARGET' });
+  const texture = json({ texture: { blur: false } });
+  for (const rev of [false, true]) {
+    const { out, report } = await run('je', '26.4.0', '1.12.2', {
+      ...sheets, ...extra, [meta]: texture, [original(horseSheet)]: png,
+    }, true, rev, rev);
+    expect(out[original(horseSheet)]).toEqual(png);
+    expect(out[meta]).toEqual(texture);
+    expect(report.skippedCount).toBe(unsupported.length);
+    for (const p of [...Object.keys(sheets), ...unsupported]) {
+      const details = report.details.filter(d => d.filename === p);
+      expect(details).toHaveLength(1);
+      const skip = unsupported.includes(p);
+      expect(details[0]).toMatchObject({ status: skip ? 'skipped' : 'converted', warning: true });
+      expect(out[original(p).replace('originals/', 'originals-2/')]).toEqual(sheet);
+      if (skip) expect(out[p]).toBeUndefined();
+      else {
+        const image = decodePngToRgbaSync(out[p])!;
+        expect([image.width, image.height]).toEqual([384, 384]);
+        // 3× half-texel ties on the mirrored rear leg and turned tail.
+        for (const [x, y, u, v] of [[246, 102, 170, 75], [147, 11, 154, 120]]) {
+          const i = (y * image.width + x) * 4;
+          expect([...image.rgba.slice(i, i + 4)]).toEqual([u, v, (u + v) % 251, (u + v) % 4 * 85]);
+        }
+        const longEar = p.endsWith('/donkey.png') || p.endsWith('/mule.png');
+        const ear = 4 * (image.width * (longEar ? 13 : 1) * 3 + 1);
+        expect([...image.rgba.slice(ear, ear + 2)]).toEqual(longEar ? [1, 39] : [58, 51]);
+      }
+    }
+  }
+});
+
+it('keeps the Java horse Beta opt-in and protects metadata, independent models and other release pairs', async () => {
+  const sheet = horseMarker(2);
+  for (const opt of [null, false]) {
+    const { out } = await run('je', '26.4.0', '1.12.2', { ...activeStone, [horseSheet]: sheet }, opt);
+    expect(out[original(horseSheet)]).toEqual(sheet);
+    expect(out[horseSheet]).toBeUndefined();
+  }
+  const animated = { [horseSheet]: sheet, [horseSheet + '.mcmeta']: json({ animation: { frametime: 3 } }) };
+  const held = await run('je', '26.4.0', '1.12.2', { ...activeStone, ...animated }, true);
+  for (const [p, bytes] of Object.entries(animated)) {
+    expect(held.out[p]).toBeUndefined();
+    expect(held.out[original(p)]).toEqual(bytes);
+  }
+  const custom = await run('je', '26.4.0', '1.12.2', {
+    [horseSheet]: sheet, 'assets/minecraft/optifine/cem/donkey.jem': json({ textureSize: [64, 64] }),
+  }, true);
+  expect(custom.out[horseSheet]).toEqual(sheet);
+  for (const [a, b] of [['26.4.0', '26.4.0'], ['26.4.0', '1.13.0'], ['26.3.0', '1.12.2'], ['1.12.2', '26.4.0']]) {
+    expect((await run('je', a, b, { [horseSheet]: sheet }, true)).out[horseSheet]).toEqual(sheet);
+  }
+});
