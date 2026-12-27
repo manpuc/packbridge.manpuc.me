@@ -1,5 +1,6 @@
 import { strFromU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
+import { isUnsafeObjectKey } from '../security';
 import { getPngDimensions } from './image';
 import {
   getJavaModernSpriteSheetTarget, getModernJavaToBedrockGuiPath, getBedrockGuiSheetTarget,
@@ -100,8 +101,9 @@ export function planJavaGui(
               !getModernJavaContainerToBedrockPath(role, destination.minEngineVersion)) continue;
         } else if (!getJavaModernSpriteSheetTarget(role, destination.packFormat) &&
             !getJavaContainerModernSpriteTarget(role, destination.packFormat, targetId)) continue;
-        const m = /^(?:([a-z0-9_-]+):)?([a-z0-9_-]+(?:\/[a-z0-9_-]+)*)$/.exec(entry.resource);
-        const file = m && `assets/${m[1] ?? 'minecraft'}/textures/${m[2]}.png`;
+        const m = typeof entry.resource === 'string' && /^(?:([a-z0-9_.-]+):)?([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*)$/.exec(entry.resource);
+        const file = m && !m[0].split(/[:/]/).some(part => part === '.' || part === '..' || isUnsafeObjectKey(part))
+          ? `assets/${m[1] ?? 'minecraft'}/textures/${m[2]}.png` : undefined;
         claimed.add(role);
         if (file === role && !selected.has(role)) {
           selected.set(role, role);

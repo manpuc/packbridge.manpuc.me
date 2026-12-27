@@ -12,8 +12,8 @@ const a = tile(17), b = tile(225);
 const stone = 'assets/minecraft/textures/block/stone.png';
 const dirt = 'textures/blocks/dirt.png';
 const java = { 'pack.mcmeta': json({ pack: { pack_format: 4, description: 'test' } }) };
-const manifest = (type = 'resources') => json({
-  format_version: 2, header: { name: 'test', version: [1, 0, 0], min_engine_version: [1, 20, 50] },
+const manifest = (type = 'resources', min_engine_version = [1, 20, 50]) => json({
+  format_version: 2, header: { name: 'test', version: [1, 0, 0], min_engine_version },
   modules: [{ type, version: [1, 0, 0] }],
 });
 const bedrock = { 'manifest.json': manifest() };
@@ -213,6 +213,71 @@ it('distinguishes a minimum engine version from a user-selected release', async 
   expect(inspect(semver).engine).toEqual([1, 20, 50]);
   const updated = await convert(semver, 'bedrock-to-bedrock', { bedrockVersionId: '1.26.70' });
   expect(JSON.parse(strFromU8(updated.out['manifest.json'])).header.min_engine_version).toBe('1.26.70');
+});
+
+it.each([
+  ['1.16.200', '1.26.70', 'cow/cow'],
+  ['1.20.40', '1.20.50', 'bat'],
+])('warns on changed layouts with an unlisted minimum %s', async (min, target, role) => {
+  const path = 'textures/entity/' + role + '.png';
+  const { out, report } = await convert({
+    'manifest.json': manifest('resources', min.split('.').map(Number)), [path]: a,
+  }, 'bedrock-to-bedrock', { bedrockVersionId: target });
+  expect(out[path]).toEqual(a);
+  expect(report.details.find(d => d.filename === path)).toMatchObject({ warning: true, reason: expect.stringMatching(/layout/) });
+});
+
+it.each(['bedrock-to-bedrock', 'bedrock-to-java'] as const)('marks unverified GUI bindings only for the effective source (%s)', async direction => {
+  const files = { 'manifest.json': manifest('resources', [1, 16, 200]), 'textures/ui/heart.png': encodeRgbaToPngSync(9, 9, new Uint8Array(9 * 9 * 4).fill(42)), [dirt]: a };
+  const options = { enableGuiConversion: true, bedrockVersionId: '1.26.70', javaVersionId: '26.4.0' };
+  const auto = await convert(files, direction, options);
+  expect(auto.report.details.some(d => d.warning && d.reason?.includes('GUI image only'))).toBe(true);
+  expect(auto.report.inputWarnings).toEqual(['warnUnlistedBedrock']);
+  const explicit = await convert(files, direction, { ...options, sourceBedrockVersionId: '1.20.80' });
+  expect(explicit.report.details.some(d => d.reason?.includes('GUI image only'))).toBe(false);
+  expect(explicit.report.inputWarnings).toBeUndefined();
+});
+
+it.each([
+  [30, 'stone', '1.21.50', 'flattened_stone'],
+  [40, 'flattened_stone', '1.21.0', 'stone'],
+  [40, 'stone', '1.21.50', 'flattened_stone'],
+] as const)('resolves a vanilla flipbook at 1.21.%i (%s → %s)', async (patch, atlas_tile, target, expected) => {
+  const book = 'textures/flipbook_textures.json';
+  const { out } = await convert({
+    'manifest.json': manifest('resources', [1, 21, patch]), 'textures/blocks/stone.png': a,
+    'textures/terrain_texture.json': json({ texture_data: { still_water: { textures: 'textures/blocks/water_still' } } }),
+    [book]: json([{ atlas_tile, flipbook_texture: 'textures/blocks/stone', ticks_per_frame: 3 }]),
+  }, 'bedrock-to-bedrock', { bedrockVersionId: target });
+  expect(JSON.parse(strFromU8(out[book]))[0]).toMatchObject({ atlas_tile: expected, ticks_per_frame: 3 });
+});
+
+it('keeps both explicit animations when a tentative atlas move would collapse two keys', async () => {
+  const book = 'textures/flipbook_textures.json';
+  const rows = ['stone', 'flattened_stone'].map((atlas_tile, i) =>
+    ({ atlas_tile, flipbook_texture: 'textures/blocks/stone', ticks_per_frame: i + 2 }));
+  for (const target of ['1.21.0', '1.21.50']) {
+    const original = json(target === '1.21.0' ? rows : [...rows].reverse());
+    const { out, report } = await convert({
+      'manifest.json': manifest('resources', [1, 21, 40]), 'textures/blocks/stone.png': a, [book]: original,
+    }, 'bedrock-to-bedrock', { bedrockVersionId: target });
+    expect(out[book]).toEqual(original);
+    expect(report.details.find(d => d.filename === book)?.warning).toBe(true);
+  }
+});
+
+it.each([
+  ['1.16.200', '1.16.0', 'metalness_emissive_roughness'],
+  ['1.21.40', '1.21.0', 'metalness_emissive_roughness_subsurface'],
+])('checks material support when %s and %s share a model schema', async (source, target, key) => {
+  const path = 'textures/entity/zombie/zombie.texture_set.json';
+  const set = json({ 'minecraft:texture_set': { color: 'zombie', [key]: 'zombie_mer' } });
+  const { out, report } = await convert({
+    'manifest.json': manifest('resources', source.split('.').map(Number)),
+    [path]: set, 'textures/entity/zombie/zombie.png': a,
+  }, 'bedrock-to-bedrock', { bedrockVersionId: target, enablePbrConversion: true });
+  expect(out[path]).toEqual(set);
+  expect(report.details.find(d => d.filename === path)?.reason).toMatch(/texture set format/);
 });
 
 it('preserves supported ranges for unchanged sources and honors both overlay and decimal bounds', async () => {

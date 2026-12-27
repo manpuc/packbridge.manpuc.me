@@ -165,6 +165,20 @@ describe('GUI sheets and atlas references', () => {
     }
   });
 
+  it('accepts dots within atlas identifiers but rejects empty or relative components', async () => {
+    const single = (resource: string) => json({ sources: [{ type: 'single', sprite: 'hud/heart/full', resource }] });
+    const files = { [icons]: base, 'assets/my.ns/textures/custom/heart.v1.png': full, [atlas]: single('my.ns:custom/heart.v1') };
+    const je = await pack(files);
+    expect(Buffer.from(decodePngToRgbaSync(je.out[icons])!.rgba).equals(patch(base, [52, 0, full]))).toBe(true);
+    const be = await pack(files, { direction: 'java-to-bedrock' }, true);
+    expect(be.out[ui + 'heart.png']).toEqual(full);
+    for (const id of ['my.ns:custom/./heart.v1', 'my.ns:custom//heart.v1', '.:custom/heart.v1']) {
+      const { out, report } = await pack({ ...files, [atlas]: single(id) });
+      expect(out[icons]).toEqual(base);
+      warning(report, atlas, /atlas/i);
+    }
+  });
+
   it('uses one atlas source for all hotbar columns and never falls back to an unbound strip', async () => {
     const custom = 'assets/demo/textures/strip.png';
     const files = { [gui + 'widgets.png']: base, [bar]: image(182, 22, 76),

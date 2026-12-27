@@ -20,6 +20,17 @@
 - [Bedrock manifest](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/addonsreference/examples/addonmanifest?view=minecraft-bedrock-stable) の `resources` モジュールと `min_engine_version` を確認する。最低互換版を表示し、それ以降の候補を許可する。新しい素材があるだけで矛盾扱いしない。
 - 検証するのは版・役割の判定と、有効な出力が少なくとも 1 件あること。画像はヘッダー、定義は形式ごとの項目などを調べる。全ファイルの復号、全参照の解決、すべての MOD 形式やゲーム内の表示は保証しない。
 
+## 一覧外の Bedrock 最低互換版
+
+[変換元の解決](../src/lib/pack/pack-input.ts)は画面と Worker で共通。宣言値を表示し、範囲内の明示選択を優先する。自動の場合は宣言した下限を数値比較と対応表の検索に残す。一覧で管理するモデルやアトラスには宣言を超えない直近の参照情報を使い、素材や実際の参照と照合する。下限から作成版は確定できないため、一覧外では画面とレポートに注意を出す。参照情報もない場合や旧新の定義が衝突する場合は自動変換の成功を前提にしない。
+
+| 合成入力と操作 | 確認する出力・根拠 |
+| --- | --- |
+| [1.20.60.4 の宣言](https://github.com/Mojang/bedrock-samples/blob/8a7cb6d0b655041a0e89babf64ebdcb3f37cd0a9/resource_pack/manifest.json) → 1.20.80。モデル ON と OFF、変換元の自動と 1.20.80 明示を比較 | [ペール種の被覆](same-edition-mobs.md)が一致した旧素材は ON で毛の α 0→4。首輪・余白・RGB・法線は保持。既に新しいマスクは変更せず、自動で確認できない場合は警告。[1.20.80 の種類変更](https://www.minecraft.net/en-us/article/minecraft-bedrock-1-20-80)を最低互換版だけで判定しない。 |
+| 1.21.30 / 1.21.40 → 1.21.0 / 1.21.50。石とマグマキューブを同梱 | 石・土の参照が [1.21.30.3](https://github.com/Mojang/bedrock-samples/blob/14404383059147f3f19aae34836c1e8f209bd2df/resource_pack/blocks.json) と [1.21.40.3](https://github.com/Mojang/bedrock-samples/blob/6e0daa70a8c94130fd04f65295e672f99d7adc6d/resource_pack/blocks.json) で変わる。石のアニメは `stone` と `flattened_stone` を区別。一方でマグマキューブは [1.21.40.3](https://github.com/Mojang/bedrock-samples/blob/6e0daa70a8c94130fd04f65295e672f99d7adc6d/resource_pack/models/entity/magma_cube.geo.json) が64×32、[1.21.50.7](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/magma_cube.geo.json) が64×64。両方の別名が既にあれば一方を捨てない。 |
+| 1.16.200 → 1.16.0 / 1.26.70 / Java 1.16.2 系、1.20.40 → 1.20.50 | 非対応の材質・牛・コウモリの変更点と未検証 GUI に警告。Java の対応表は `1.16.5_to_1.16.200`。下限未満の指定は無視して通知し、上限超過で候補がなければ拒否。 |
+| プリセットと独自 GUI | 同エディションは既定の変換先またはプリセットを維持し、手動変更に従う。`my.ns:custom/heart.v1` は実画像を採用し、空区間や相対パスを許可しない。 |
+
 ## リリース前の再現手順
 
 1. `pnpm exec vitest run src/lib/pack/input.test.ts src/lib/pack/security.test.ts src/lib/analytics.test.ts` を実行する。パス、展開量、件数、圧縮率の制限は小さなデータと境界値で確認する。

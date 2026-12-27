@@ -84,6 +84,7 @@ const ja: Translation = {
 	warnOldFolders: "pack.mcmeta はJava 1.13以降を示しますが、blocks／items は旧版の配置です。宣言を優先します。",
 	warnNewFolders: "pack.mcmeta はJava 1.12以前を示しますが、block／item は新版の配置です。宣言を優先します。",
 	warnSourceIgnored: "指定された変換元が互換範囲外のため、パックの宣言を優先しました。",
+	warnUnlistedBedrock: "この最低互換版は一覧にありません。素材によっては版の違いを確認できません。実際の変換元がわかる場合は一覧から選んでください。",
 	warnJavaMcpack: "拡張子は .mcpack ですが、内容に従いJava版として扱います。",
 	sourceChoices: "複数の版が適合します。変換元の版を選べます。",
 	sourceUnknown: "版不明（任意で指定）",

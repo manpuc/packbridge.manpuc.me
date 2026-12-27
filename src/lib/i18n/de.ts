@@ -83,6 +83,7 @@ const de: Translation = {
 	warnOldFolders: "pack.mcmeta gibt Java ab 1.13 an, aber blocks/items sind ältere Ordner. Die Angabe hat Vorrang.",
 	warnNewFolders: "pack.mcmeta gibt Java bis 1.12 an, aber block/item sind neuere Ordner. Die Angabe hat Vorrang.",
 	warnSourceIgnored: "Die Quellversion liegt außerhalb des Bereichs. Es gilt die Versionsangabe im Paket.",
+	warnUnlistedBedrock: "Diese Mindestversion fehlt in der Liste. Einige Ressourcenformate sind ungeprüft. Wähle die tatsächliche Quellversion, falls bekannt.",
 	warnJavaMcpack: "Die Datei endet auf .mcpack, ihr Inhalt gehört aber zur Java Edition.",
 	sourceChoices: "Mehrere Versionen passen. Du kannst die Quellversion auswählen.",
 	sourceUnknown: "Version unbekannt (optional)",

@@ -26,6 +26,12 @@ describe('version detection helpers', () => {
     expect(resolveTargetVersionAfterDetect('bedrock-to-java', 'bedrock', '1.26.60', '1.26.70', true)).toBe('1.26.60');
   });
 
+  it('retains a same-edition target preset until the user picks a different target', () => {
+    expect(resolveTargetVersionAfterDetect('java-to-java', 'java', '26.3.0', '1.14.0', false, '1.14.0')).toBe('1.14.0');
+    expect(resolveTargetVersionAfterDetect('bedrock-to-bedrock', 'bedrock', '1.20.40', '1.20.80', false, '1.20.80')).toBe('1.20.80');
+    expect(resolveTargetVersionAfterDetect('bedrock-to-bedrock', 'bedrock', '1.20.40', '1.21.0', true, '1.20.80')).toBe('1.21.0');
+  });
+
   it('getJavaVersionByPackFormat resolves exact, intermediate, above-max, and below-min formats', () => {
     expect(getJavaVersionByPackFormat(1)).toBe('1.8.0');
     expect(getJavaVersionByPackFormat(46)).toBe('1.21.4');

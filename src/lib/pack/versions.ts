@@ -73,7 +73,8 @@ export function resolveTargetVersionAfterDetect(
   sourceEdition: 'java' | 'bedrock',
   detectedVersionId: string,
   currentTargetVersionId: string,
-  isManuallySelected: boolean
+  isManuallySelected: boolean,
+  initialTargetVersionId?: string
 ): string {
   if (direction === 'java-to-bedrock' && sourceEdition === 'java') {
     return detectedVersionId;
@@ -82,10 +83,10 @@ export function resolveTargetVersionAfterDetect(
     return detectedVersionId;
   }
   if (direction === 'java-to-java' && sourceEdition === 'java') {
-    return isManuallySelected ? currentTargetVersionId : DEFAULT_JAVA_VERSION_ID;
+    return isManuallySelected ? currentTargetVersionId : initialTargetVersionId ?? DEFAULT_JAVA_VERSION_ID;
   }
   if (direction === 'bedrock-to-bedrock' && sourceEdition === 'bedrock') {
-    return isManuallySelected ? currentTargetVersionId : DEFAULT_BEDROCK_VERSION_ID;
+    return isManuallySelected ? currentTargetVersionId : initialTargetVersionId ?? DEFAULT_BEDROCK_VERSION_ID;
   }
   return currentTargetVersionId;
 }

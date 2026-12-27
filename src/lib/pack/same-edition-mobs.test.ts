@@ -275,6 +275,26 @@ it.each([1, 2, 3, 4, 8, 16])('moves only covered pale wolf fur between alpha 0 a
   }
 });
 
+it.each(['1.20.40', '1.20.60'])('applies the wolf mask check before the next selectable release (%s)', async min => {
+  const { skin, old, modern } = wolfSheets();
+  const path = pale + '_tame.tga';
+  const files = {
+    'manifest.json': json({ format_version: 2, header: { min_engine_version: min.split('.').map(Number) }, modules: [{ type: 'resources' }] }),
+    [pale + '.png']: skin, [path]: old,
+  };
+  const auto = await run('be', min, '1.20.80', files, true);
+  expect(Buffer.from(auto.out[path]).equals(modern)).toBe(true);
+  expect(auto.report.inputWarnings).toContain('warnUnlistedBedrock');
+  const current = { ...files, [path]: modern };
+  const uncertain = await run('be', min, '1.20.80', current, true);
+  expect(Buffer.from(uncertain.out[path]).equals(modern)).toBe(true);
+  expect(uncertain.report.details.find(d => d.filename === path)?.warning).toBe(true);
+  const manual = await run('be', '1.20.80', '1.20.80', current, true);
+  expect(Buffer.from(manual.out[path]).equals(modern)).toBe(true);
+  expect(manual.out['manifest.json']).toEqual(files['manifest.json']);
+  expect(manual.report.inputWarnings).toBeUndefined();
+});
+
 it('preserves ambiguous wolf masks, alternate materials, custom geometries and disabled model Beta', async () => {
   const { skin, old, modern } = wolfSheets();
   const path = pale + '_tame.tga';
@@ -449,6 +469,34 @@ it('retains distinct dragon undersides, unsafe material maps and custom wings wi
 const cube = be + 'slime/magmacube';
 const modernCube = cube + '_v2';
 const javaCube = je + 'entity/slime/magmacube';
+
+it('uses the old magma layout in 1.21.40 even though stone already has a flat atlas key', async () => {
+  const { skin } = wolfSheets();
+  const path = cube + '.png';
+  const { out, report } = await run('be', '1.21.40', '1.21.50', {
+    'manifest.json': json({ format_version: 2, header: { min_engine_version: [1, 21, 40] }, modules: [{ type: 'resources' }] }),
+    [path]: skin,
+  }, true);
+  const sheet = decodePngToRgbaSync(out[path])!;
+  expect([sheet.width, sheet.height]).toEqual([64, 64]);
+  expect(Array.from(sheet.rgba.slice(4 * (40 * 64 + 28), 4 * (40 * 64 + 29)))).toEqual([7, 4, 16, 255]);
+  expect(report.inputWarnings).toContain('warnUnlistedBedrock');
+});
+
+it('does not choose between old and new magma sheets on the minimum alone', async () => {
+  const old = cube + '.png', modern = modernCube + '.png';
+  const files = {
+    'manifest.json': json({ format_version: 2, header: { min_engine_version: [1, 21, 40] }, modules: [{ type: 'resources' }] }),
+    [old]: wolfSheets().skin, [modern]: encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(77)),
+  };
+  for (const reversed of [false, true]) {
+    const { out, report } = await run('be', '1.21.40', '1.26.70', files, true, false, reversed);
+    for (const path of [old, modern]) {
+      expect(Buffer.from(out[path]).equals(files[path])).toBe(true);
+      expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+    }
+  }
+});
 
 // Independent probes on every face of each slice and the core. Old slices
 // share top/bottom texels but the 64x64 layout can store separate values.
