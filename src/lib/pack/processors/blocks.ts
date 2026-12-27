@@ -272,7 +272,9 @@ export function alignJavaConduit(img: DecodedRgbaImage, body: boolean, material 
  * Generates Bedrock Edition terrain_texture.json content
  * based on the blocks encountered during conversion.
  */
-export function generateTerrainTexture(convertedBlocks: Set<string>, conduitBody: boolean, slots?: BedrockSlots): string {
+export function generateTerrainTexture(
+  convertedBlocks: Set<string>, conduitBody: boolean, slots?: BedrockSlots, extraEntries?: Record<string, string>
+): string {
   const terrainTexture: any = {
     resource_pack_name: "pack.name",
     texture_name: "atlas.terrain",
@@ -337,5 +339,8 @@ export function generateTerrainTexture(convertedBlocks: Set<string>, conduitBody
   }
 
   if (conduitBody) terrainTexture.texture_data.conduit = { textures: 'textures/blocks/conduit_base' };
+  for (const [key, textures] of Object.entries(extraEntries ?? {})) {
+    terrainTexture.texture_data[key] = { textures };
+  }
   return JSON.stringify(terrainTexture, null, 2);
 }

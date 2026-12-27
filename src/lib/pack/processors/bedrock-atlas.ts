@@ -100,14 +100,19 @@ function readPath(value: unknown): string | undefined {
   if (/^textures\/(?:items|blocks)\/.+/.test(path) && isSafePath(path) && !classifyBedrockPbrPath(path)) return path;
 }
 
-// The selected releases with a verified spawn_egg_* entry in item_texture.
-// 1.17.0 and 1.26.71 have no sample. An engine minimum is not a layout.
-function eggLayout(id?: string) {
+// Verified file layouts only. An unlisted engine minimum is not a sample.
+// The single quartz slab has a separate bottom in 1.21.0. Later samples
+// share the key with the double slab and bind it to the top image.
+function sampledLayout(id?: string) {
   switch (id) {
-    case '1.12.0': case '1.14.0': case '1.16.0': return 'trader-only';
-    case '1.18.0': case '1.19.0': case '1.20.0': case '1.20.50':
-    case '1.20.80': case '1.21.0': case '1.21.50': return 'flat';
-    case '1.26.50': case '1.26.60': case '1.26.70': return 'separate';
+    case '1.12.0': case '1.14.0': case '1.16.0':
+      return { eggs: 'trader-only', stairs: 'bottom' };
+    case '1.18.0': case '1.19.0': case '1.20.0': case '1.20.50': case '1.20.80':
+      return { eggs: 'flat', stairs: 'top' };
+    case '1.21.0': return { eggs: 'flat', stairs: 'top', slab: 'bottom' };
+    case '1.21.50': return { eggs: 'flat', stairs: 'top', slab: 'top' };
+    case '1.26.50': case '1.26.60': case '1.26.70':
+      return { eggs: 'separate', stairs: 'top', slab: 'top' };
   }
 }
 
@@ -120,7 +125,7 @@ export function planBedrockAtlas(
   const source = bedrockSlots(input?.schemaId, input?.engine);
   const docs = new Map<string, Record<string, any>>();
   const present = new Set<string>();
-  const itemSets = new Map<string, Uint8Array>();
+  const sets = new Map<string, Uint8Array>();
   const warnings = new Map<string, string>();
   const changed = new Map<string, Uint8Array>();
   const flipbooks = new Map<string, Slot>();
@@ -149,7 +154,7 @@ export function planBedrockAtlas(
       }
     } else if (/^textures\/(?:items|blocks)\//.test(lower)) {
       present.add(fileKey(lower));
-      if (targetId && lower.startsWith('textures/items/') && lower.endsWith('.texture_set.json')) itemSets.set(lower, bytes);
+      if (targetId && lower.endsWith('.texture_set.json')) sets.set(lower, bytes);
     }
   }
   const output = new Map<string, Record<string, any>>();
@@ -267,8 +272,18 @@ export function planBedrockAtlas(
   // Bedrock: egg_bee is also a member of an independent atlas array.
   const newItems: Record<string, string> = {};
   const itemData = docs.get(items)?.texture_data;
-  const sourceEggs = !input?.unlisted && eggLayout(input?.id);
-  const targetEggs = eggLayout(targetId);
+  const src = input?.unlisted ? undefined : sampledLayout(input?.id);
+  const dst = sampledLayout(targetId);
+  const sourceEggs = src?.eggs, targetEggs = dst?.eggs;
+  function hasColor(stem: string) {
+    if (present.has(stem + '.png')) return true;
+    const bytes = sets.get(stem + '.texture_set.json');
+    if (!bytes) return false;
+    const set = parseTextureSetJson(strFromU8(bytes));
+    const ref = set?.color;
+    const color = ref && readPath(ref.startsWith('textures/') ? ref : stem.slice(0, stem.lastIndexOf('/') + 1) + ref);
+    return set?.colorUniform || (color && present.has(color));
+  }
   if (!docs.has(items) ? !warnings.has(items) : itemData && typeof itemData === 'object' && !Array.isArray(itemData)) {
     for (const id of ['bee', 'wandering_trader']) {
       if (id === 'bee' && (sourceEggs === 'trader-only' || targetEggs === 'trader-only')) continue;
@@ -302,19 +317,80 @@ export function planBedrockAtlas(
       if (!targetId) {
         bind(path, modern + '.png', key);
       } else if (!explicit && (targetEggs === 'separate' ? modern : legacy) !== current) {
-        if (!present.has(path)) {
-          const set = parseTextureSetJson(strFromU8(itemSets.get(sidecar)!));
-          const ref = set?.color;
-          const color = ref && readPath(ref.startsWith('textures/') ? ref : current.slice(0, current.lastIndexOf('/') + 1) + ref);
-          if (!set?.colorUniform && (!color || !present.has(color))) {
-            warnings.set(sidecar, 'Missing spawn egg color. Kept the texture set without adding an atlas entry');
-            continue;
-          }
+        if (!hasColor(current)) {
+          warnings.set(sidecar, 'Missing spawn egg color. Kept the texture set without adding an atlas entry');
+          continue;
         }
         const table = output.get(items);
         if (table) table[key] = { textures: current };
         else newItems[key] = current;
         custom.add(path);
+      }
+    }
+  }
+  // Bind the underside, never rename the shared top/bottom material itself.
+  const newTerrain: Record<string, string> = {};
+  let newBlocks: Uint8Array | undefined;
+  const quartz = 'textures/blocks/quartz_block_';
+  const material = (stem: string) => present.has(stem + '.png') ? stem + '.png'
+    : present.has(stem + '.texture_set.json') ? stem + '.texture_set.json' : undefined;
+  const quartzInput = material(quartz + 'top') || material(quartz + 'bottom');
+  if (targetId && quartzInput) {
+    const blocks = docs.get('blocks.json');
+    const table = output.get(terrain);
+    const add = (key: string, stem: string) => {
+      if (table) table[key] = { textures: stem };
+      else newTerrain[key] = stem;
+    };
+    if (!src || !dst) {
+      warnings.set(quartzInput, 'Unverified quartz face layout. Kept the original materials');
+    } else if (docs.has(terrain) && (!table || Array.isArray(docs.get(terrain)?.texture_data))) {
+      warnings.set(terrain, 'Invalid terrain atlas. Kept quartz faces unchanged');
+    } else if (!warnings.has('blocks.json') && !warnings.has(terrain)) {
+      for (const role of ['stairs', 'slab'] as const) {
+        if (!src[role] || !dst[role] || src[role] === dst[role]) continue;
+        const key = role === 'stairs' ? 'stair_quartz_block_bottom' : 'quartz_slab_bottom';
+        const name = 'quartz_' + role;
+        const block = blocks?.[name];
+        if (blocks && (Object.hasOwn(blocks, 'minecraft:' + name) || (Object.hasOwn(blocks, name) && !block))) {
+          warnings.set('blocks.json', 'Unverified quartz block definition. No substitute chosen');
+          continue;
+        }
+        if (block && block.textures?.down !== key) continue;
+        const split = role === 'slab' && dst.slab === 'top';
+        if (table && Object.hasOwn(table, key)) {
+          if (split) warnings.set(terrain, 'Explicit quartz slab underside also applies to the target double slab. Check its appearance');
+          continue;
+        }
+        const stem = quartz + src[role];
+        const file = material(stem);
+        if (!file || !hasColor(stem)) {
+          warnings.set(file ?? quartzInput, 'Missing source quartz ' + role + ' underside color. Target may use the other face');
+          continue;
+        }
+        if (!split) {
+          add(key, stem);
+          continue;
+        }
+        // Redirect the single slab only. The existing key still serves the double slab.
+        const separate = 'packbridge_quartz_slab_bottom';
+        const used = Object.values(blocks ?? {}).some(entry => {
+          const refs = entry?.textures;
+          return refs === separate || (refs && typeof refs === 'object' && Object.values(refs).includes(separate));
+        }) || [...docs.values()].some(book => Array.isArray(book) && book.some(frame => frame?.atlas_tile === separate));
+        if (used || (table && Object.hasOwn(table, separate))) {
+          warnings.set(file, 'Custom quartz tile conflict. Original definitions retained');
+          continue;
+        }
+        add(separate, stem);
+        const single = block ?? { sound: 'stone', textures: { up: 'quartz_slab_top', side: 'quartz_slab_side' } };
+        single.textures.down = separate;
+        if (blocks) {
+          blocks.quartz_slab = single;
+          changed.set('blocks.json', strToU8(JSON.stringify(blocks, null, 2)));
+        } else {
+          newBlocks = strToU8(JSON.stringify({ format_version: '1.21.40', quartz_slab: single }, null, 2));
+        }
       }
     }
   }
@@ -366,5 +442,5 @@ export function planBedrockAtlas(
     if (updated && !retained.length) dropped.add(file);
     else if (updated) changed.set(file, strToU8(JSON.stringify(retained, null, 2)));
   }
-  return { bound, hidden, custom, warnings, changed, dropped, newItems };
+  return { bound, hidden, custom, warnings, changed, dropped, newItems, newTerrain, newBlocks };
 }

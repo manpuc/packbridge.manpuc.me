@@ -4117,9 +4117,21 @@ export async function convertBuffer(
     }
   }
   if (report.convertedCount > 0) {
-    if (changingBedrockVersion && bedrockAtlas && Object.keys(bedrockAtlas.newItems).length) {
-      targetFiles['textures/item_texture.json'] = [strToU8(generateItemTexture(new Set(), bedrockAtlas.newItems)), { level: 1 }];
-      report.convertedCount++;
+    if (changingBedrockVersion && bedrockAtlas) {
+      const { newItems, newTerrain, newBlocks } = bedrockAtlas;
+      if (Object.keys(newItems).length) {
+        targetFiles['textures/item_texture.json'] = [strToU8(generateItemTexture(new Set(), newItems)), { level: 1 }];
+        report.convertedCount++;
+      }
+      if (Object.keys(newTerrain).length) {
+        const json = generateTerrainTexture(new Set(), false, undefined, newTerrain);
+        targetFiles['textures/terrain_texture.json'] = [strToU8(json), { level: 1 }];
+        report.convertedCount++;
+      }
+      if (newBlocks) {
+        targetFiles['blocks.json'] = [newBlocks, { level: 1 }];
+        report.convertedCount++;
+      }
     }
     if (direction === 'java-to-bedrock') {
       const conduitBody = sourcePackFormat >= 4 && targetFileWinners.get('textures/blocks/conduit_base.png') ===

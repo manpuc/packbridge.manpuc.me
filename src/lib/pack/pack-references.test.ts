@@ -964,3 +964,104 @@ it('does not publish missing spawn egg material references or assume a layout fo
     expect(report.details.some(x => x.filename === path && x.warning && x.reason?.includes('spawn egg'))).toBe(true);
   }
 });
+
+const quartzBottom = blocks + 'quartz_block_bottom';
+const quartzTop = blocks + 'quartz_block_top';
+const stairDown = 'stair_quartz_block_bottom', slabDown = 'quartz_slab_bottom';
+
+it.each([
+  ['1.16.0', '1.18.0', stairDown, quartzBottom],
+  ['1.26.70', '1.12.0', stairDown, quartzTop],
+  ['1.21.50', '1.21.0', slabDown, quartzTop],
+  ['1.21.0', '1.26.70', slabDown, quartzBottom],
+])('retains the selected quartz underside %s → %s without rebinding the other faces', async (from, to, role, stem) => {
+  for (const reverse of [false, true]) {
+    const files: Files = {
+      [quartzTop + '.png']: first, [quartzBottom + '.png']: second,
+      [stem + '_normal.png']: image(16, 16, 127),
+      [stem + '.texture_set.json']: json({ 'minecraft:texture_set': {
+        color: stem.slice(blocks.length), normal: stem.slice(blocks.length) + '_normal',
+      } }),
+    };
+    if (reverse) files[terrain] = data({ keep: { textures: blocks + 'red' } });
+    const { out } = await run('BE:' + from, 'BE:' + to, files, { enablePbrConversion: true }, reverse);
+    expect(out[terrain]).toBeDefined();
+    const table = read(out[terrain]).texture_data;
+    const split = from === '1.21.0';
+    const block = out['blocks.json'] && read(out['blocks.json']);
+    const key = split ? block.quartz_slab.textures.down : role;
+    if (split) {
+      expect(key).not.toBe(slabDown);
+      expect(table[slabDown]).toBeUndefined(); // the double slab still uses the target default
+      expect(block.quartz_double_slab).toBeUndefined();
+      expect(block.quartz_slab.textures).toMatchObject({ up: 'quartz_slab_top', side: 'quartz_slab_side' });
+    } else expect(block).toBeUndefined();
+    expect(table[key]).toEqual({ textures: stem });
+    expect(Object.keys(table).sort()).toEqual([key, ...(reverse ? ['keep'] : [])].sort());
+    for (const [path, bytes] of Object.entries(files)) if (path !== terrain) expect(out[path]).toEqual(bytes);
+  }
+});
+
+it('respects custom quartz keys and existing block overrides including an occupied private tile', async () => {
+  const old = 'BE:1.21.0', current = 'BE:1.21.50';
+  const custom = { textures: blocks + 'user' };
+  const original = { format_version: '1.21.40', stone: { textures: 'keep' } };
+  const src = { [quartzBottom + '.png']: first, [blocks + 'user.png']: second };
+  for (const attrs of [{ sound: 'glass', textures: 'user' }, { textures: { down: 'user' } }]) {
+    const pack = { ...src, 'blocks.json': json({ ...original, quartz_slab: attrs }), [terrain]: data({ user: custom }) };
+    const { out } = await run(old, current, pack);
+    for (const [p, bytes] of Object.entries(pack)) expect(out[p]).toEqual(bytes);
+  }
+  const names = { [slabDown]: custom, [stairDown]: custom };
+  const explicit = await run(old, current, { ...src, [terrain]: data(names) });
+  expect(read(explicit.out[terrain]).texture_data).toEqual(names);
+  expect(explicit.report.details.some(x => x.warning && x.reason?.includes('double slab'))).toBe(true);
+  const id = 'packbridge_quartz_slab_bottom';
+  const collision = await run(old, current, { ...src, [terrain]: data({ [id]: custom }) });
+  expect(read(collision.out[terrain]).texture_data[id]).toEqual(custom);
+  expect(collision.out['blocks.json']).toBeUndefined();
+  expect(collision.report.details.some(x => x.warning && x.reason?.includes('quartz'))).toBe(true);
+  const extension = await run(old, current, { ...src, 'blocks.json': json(original) });
+  expect(read(extension.out['blocks.json'])).toMatchObject(original);
+  expect(read(extension.out['blocks.json']).quartz_slab.textures.down).toBe(id);
+});
+
+it('does not invent quartz face sources for missing, ambiguous or undocumented materials', async () => {
+  for (const [from, to, path] of [
+    ['1.17.0','1.26.70',quartzTop + '.png'], ['1.21.0','1.26.71',quartzBottom + '.png'],
+    ['1.20.60','1.16.0',quartzTop + '.png'], ['1.16.0','1.26.70',quartzTop + '.png'],
+    ['1.21.0','1.26.70',quartzBottom + '.texture_set.json'],
+  ]) {
+    const file = path.endsWith('.png') ? first : json({ 'minecraft:texture_set': { color: 'missing' } });
+    const { out, report } = await run('BE:' + from, 'BE:' + to, { [path]: file, [blocks + 'stone.png']: second });
+    expect(out[terrain]).toBeUndefined();
+    expect(out['blocks.json']).toBeUndefined();
+    expect(out[path]).toEqual(file);
+    expect(report.details.some(x => x.warning && x.filename === path && x.reason?.includes('quartz'))).toBe(true);
+  }
+  const only = { [quartzTop + '.png']: first };
+  for (const to of ['1.21.50','1.26.70']) {
+    const { out } = await run('BE:1.21.50', 'BE:' + to, only);
+    expect(out[terrain]).toBeUndefined();
+    expect(out['blocks.json']).toBeUndefined();
+    expect(out[quartzTop + '.png']).toEqual(first);
+  }
+});
+
+it('avoids binding another block or flipbook to a generated quartz underside', async () => {
+  const key = 'packbridge_quartz_slab_bottom';
+  const book = 'textures/flipbook_textures.json';
+  const cases: Files[] = [
+    { 'blocks.json': json({ stone: { textures: key } }) },
+    { 'blocks.json': json({ stone: { textures: { side: key } } }) },
+    { 'blocks.json': json({ 'minecraft:quartz_slab': { textures: 'alias' } }) },
+    { 'blocks.json': json({ quartz_slab: null }) },
+    { [book]: json([{ atlas_tile: key, flipbook_texture: blocks + 'user', ticks_per_frame: 5 }]) },
+  ];
+  for (const original of cases) {
+    const { out, report } = await run('BE:1.21.0', 'BE:1.21.50', { [quartzBottom + '.png']: first, ...original });
+    for (const [p, bytes] of Object.entries(original)) expect(out[p]).toEqual(bytes);
+    expect(out[terrain]).toBeUndefined();
+    expect(report.details.some(x => x.warning && x.reason?.includes('quartz'))).toBe(true);
+  }
+});
