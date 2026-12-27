@@ -34,3 +34,5 @@ pnpm exec astro check
 pnpm build
 git diff --check
 ```
+
+異世代の表示を検査するときは [実 ZIP の立体比較](../../../../docs/model-visual.md) で自作マーカーの入力・出力・対象版対照を別々の版の形状で見る。欠損、重複 UV、独立色、非表示面も確認し、警告付き原画保持を成功に数えない。
