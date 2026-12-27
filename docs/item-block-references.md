@@ -28,6 +28,13 @@
 - Java 向けには入力で選ばれる色とその材質を追う。行商人の区切りは `wandering_trader`。Java の補助資料で [1.21.4 の共通モデルと着色](https://github.com/misode/mcmeta/blob/12b05227c31b64d4d5fd7cf3696e750e8ab5cd4a/assets/minecraft/items/bee_spawn_egg.json) と [1.21.5 の個別画像](https://github.com/misode/mcmeta/blob/8a0d4b5eb7d8768b7bdeb55d2280dc98512aac05/assets/minecraft/models/item/wandering_trader_spawn_egg.json) を区別する。旧共通モデルへの個別柄の焼き込みや、多値のカスタム配列からの状態選択は未対応。
 - 検査は `pnpm exec vitest run src/lib/pack/pack-references.test.ts -t 'spawn egg'`。既定キー、別名の単独参照、古い画像の共存、色画像不足、無関係な項目、法線とZIP順を含める。実機では2種の卵の模様を区別して、クリエイティブ画面、手持ち、下位パックを外した状態でも確認する。
 
+### Bedrock 版間のクォーツ階段とハーフブロックの下面
+
+- [面指定](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/blockreference/examples/blocksjsonfilestructure) は `blocks.json` の `textures.down` から `terrain_texture.json` のキー、色画像またはマテリアルまで追う。上面・側面も使うファイルを丸ごと改名しない。
+- 階段は `stair_quartz_block_bottom`。補助資料の [1.16.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/7df867b98480aae050d716b41d6eceb4e7c59326/textures/terrain_texture.json#L711) で `quartz_block_bottom`、[1.18.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/681c5b1d804c84879775e1341c5a9eec3e0640f4/textures/terrain_texture.json#L2682) で `quartz_block_top`。照合した1.12.0・1.14.0は前者、1.19.0以降の確認版は後者。1.17.0、1.26.71、一覧外の宣言値で変更時期を推定しない。
+- 通常ハーフの `quartz_slab_bottom` は [1.21.0 の面](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/blocks.json#L3864-L3871)で[下面画像](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/textures/terrain_texture.json#L4702)を使う。[1.21.50](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/blocks.json#L4449-L4476) と1.26.50・60・[70](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/blocks.json#L5278-L5305) では二重ハーフと同じキーで[上面画像](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json#L4652)。新しい版へ移すときは通常ハーフの下面だけを別名に分ける。既に明示した共有キーは保持し、他の面にも適用される旨を警告する。旧版の複数素材配列や二重ハーフの由来は未検証。
+- `pnpm exec vitest run src/lib/pack/pack-references.test.ts -t quartz`。両面に違う印を入れ、ZIP順、別名、他ブロック・アニメとの競合、素材不足を検査する。実機では階段、ハーフ、二重ハーフの上下と側面を個別に見る。
+
 ### 照合範囲の更新方法
 
 [固定リビジョン一覧](same-edition-mobs.md#検査に使った版の固定先)と同じ版で、JE は `assets/minecraft`、BE はリソースパックのルートを起点にする。JE 32枠は補助資料。BE は公式試料8枠、旧版の補助資料5枠。BE 1.17.0 と 1.26.71 は厳密な資料がないため、近接版を登録の根拠から外す。選択枠ごとの比較であり、間のパッチ版すべてを検査したわけではない。
