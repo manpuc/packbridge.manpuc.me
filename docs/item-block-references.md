@@ -116,3 +116,9 @@ pnpm exec vitest run src/lib/pack/pack-references.test.ts --maxWorkers=1
 - [Bedrock の面指定](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/blockreference/examples/blocksjsonfilestructure?view=minecraft-bedrock-stable)を各面で解決する。方角の個別指定を優先し、未指定の水平面には `side`、残りに `*` を使う。文字列は全方向に適用する。[1.21.50 の標準ブロック](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/blocks.json)と併せて確認する。
 - コマンドブロック3種、石切台とピストンの検証済みの面では、同じ入力を使っても Java の出力先、法線・反射、コマの速度と再生順は個別に決める。ファイル名に依存せず、後で評価する面の名前でも同じ扱いにする。鉱石など独立した用途がある画像を専有しない。
 - Java の1面に東西で異なる指定が必要なときは競合箇所を警告する。片方の画像だけを選ばない。Java 1.13 以前で石切台の役割がなくても、同じ画像を使うピストン側面は変換できる。対象版に存在しない役割、設定による保留、未検証のレイアウトは別に記録する。
+
+### 明示されたキーと資料にない配置の区別
+
+- ハチと行商人の卵で、変換元の版の配置やアトラスを特定できない場合、Java 向けの旧名・新名を両方退避し、確認できないキーを明細に示す。[Bedrock 1.16.0 の補助資料](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/7df867b98480aae050d716b41d6eceb4e7c59326/textures/item_texture.json#L889)で確認できる行商人のキーから、ハチの専用キーまで類推しない。画像を退避したものは未解決として残す。
+- クォーツハーフで `sound` だけの上書きは標準の面を引き継ぐ。`textures` が文字列なら全面、オブジェクトなら実際に旧キーを使う面を対象に、通常ハーフと二重ハーフの参照を分離する。別のキーで指定された面は保持する。
+- マングローブの看板の地形素材では、`{ path }`、拡張子付き指定とテクスチャセットの参照色を追う。参照色が欠けていれば、同名のPNGがあっても新しい指定を生成しない。明示された共通キーを吊り看板も使う場合は、その影響を別に知らせる。看板のエンティティUVや文字描画はこの検査の対象外。
