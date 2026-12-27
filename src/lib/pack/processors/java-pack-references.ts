@@ -1,6 +1,6 @@
 import { strFromU8, strToU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
-import { decodePngToRgbaSync, getPngDimensions } from './image';
+import { decodeImageToRgbaSync, decodePngToRgbaSync, getPngDimensions } from './image';
 import { downgradeLegacyPath, normalizeLegacyPath } from '../legacy';
 import { getActiveMappings, getFallbackMappings } from '../rules';
 import type { JavaVersion } from '../versions';
@@ -530,6 +530,23 @@ export function planJavaSpriteAliases(files: Iterable<[string, Uint8Array]>, for
   }
   return { aliases, hidden, warnings };
 }
+function validCommandStrip({height, width}: {height: number; width: number}, meta?: Uint8Array) {
+  const count = height / width;
+  if (!meta || !Number.isInteger(count)) return false;
+  let data: unknown;
+  try { data = parseJsonc(strFromU8(meta)); } catch { return false; }
+  if (count === 1 && object(data) && !('animation' in data)) return true;
+  if (!object(data) || !object(data.animation)) return false;
+  const { frames, frametime } = data.animation;
+  const validTime = (n: number = 1) => Number.isInteger(n) && n > 0;
+  const validFrame = (f: unknown) => {
+    const index = object(f) ? f.index : f;
+    return Number.isInteger(index) && index >= 0 && index < count && (!object(f) || validTime(f.time));
+  };
+  return (data.animation.width ?? width) === width && (data.animation.height ?? width) === width &&
+    validTime(frametime) && (frames === undefined || Array.isArray(frames) && frames.every(validFrame));
+}
+
 
 /** Java 1.8 uses one cube_all image, including the item. From 1.9 the
  * regular command block has four sprite roles. Split before PBR/animation
@@ -556,25 +573,8 @@ export function expandCommandBlock(
     : !verified ? 'No verified command block face layout for this target version'
     : !color ? 'Missing or unreadable Java 1.8 command block image'
     : !roles.length ? 'Every command block face has an explicit replacement' : undefined;
-  if (color && !blocked && color.height !== color.width) {
-    let animation: unknown;
-    const meta = files[base + '.png.mcmeta'];
-    try {
-      const data = meta && parseJsonc(strFromU8(meta));
-      if (object(data)) animation = data.animation;
-    } catch { /* Keep the original strip below. */ }
-    const count = color.height / color.width;
-    const validTime = (n: number = 1) => Number.isInteger(n) && n > 0;
-    const validFrame = (f: unknown) => {
-      const index = object(f) ? f.index : f;
-      return Number.isInteger(index) && index >= 0 && index < count && (!object(f) || validTime(f.time));
-    };
-    if (!Number.isInteger(count) || !object(animation) ||
-        (animation.width ?? color.width) !== color.width || (animation.height ?? color.width) !== color.width ||
-        !validTime(animation.frametime) || (animation.frames !== undefined &&
-          (!Array.isArray(animation.frames) || !animation.frames.every(validFrame)))) {
-      blocked = 'Command block strip requires a matching square-frame animation with valid frame indices';
-    }
+  if (color && !blocked && color.height !== color.width && !validCommandStrip(color, files[base + '.png.mcmeta'])) {
+    blocked = 'Command block strip requires a matching square-frame animation with valid frame indices';
   }
 
   const held: [string, Uint8Array, string][] = [];
@@ -614,4 +614,88 @@ export function expandCommandBlock(
     if (!keepSource) delete files[path];
   }
   return { originals, extra, held };
+}
+
+// Java 1.8 exposes only the "normal" state. Its item inherits the block
+// model. Keep the later unconditional, north-facing pose, never a
+// conditional side, repeating face or chain face.
+const model18 = 'assets/minecraft/models/block/command_block.json';
+const single18 = 'blocks/command_block';
+
+export function unsupportedCommandState(path: string) {
+  return /^assets\/minecraft\/textures\/blocks\/(?:(?:chain|repeating)_command_block_(?:front|back|side|conditional)|command_block_conditional)(?:_[ns])?\.png(?:\.mcmeta)?$/.test(path);
+}
+
+export function validCommandFace(input: Uint8Array) {
+  const image = decodeImageToRgbaSync(input);
+  return !!image && !(image.height % image.width);
+}
+
+export function planLegacyCommandModel(
+  active: Iterable<[string, Uint8Array]>, packFormat: number | undefined,
+  bindings?: ReadonlyMap<string, { canonical: string; face?: boolean; peers?: { canonical: string }[] }>,
+) {
+  const mc = 'assets/minecraft/';
+  const files = new Map<string, Uint8Array>();
+  for (const [key, bytes] of active) {
+    const path = bindings ? key.toLowerCase() : key;
+    if (path.includes('command_block') || path.endsWith('/cube.json') || path.endsWith('/cube_directional.json') ||
+        path.endsWith('/atlases/blocks.json') || bindings?.has(path.replace(/\.tga$/, '.png'))) files.set(path, bytes);
+  }
+  if (files.get(model18) || files.get(mc + 'textures/blocks/command_block.png') || files.get(mc + 'textures/block/command_block.png') ||
+      files.get('textures/blocks/command_block.png') || files.get('textures/blocks/command_block.tga') ||
+      ['blockstates/command_block', 'models/item/command_block', 'items/command_block', 'models/block/cube',
+        'models/block/cube_directional', 'models/block/template_command_block', 'atlases/blocks'].some(n => files.get(mc + n + '.json'))) return;
+
+  const roles = ['front', 'back', 'side'];
+  const keys = new Set<string>();
+  const path = (role: string) => prefix + single18 + '_' + role + '.png';
+  if (bindings) {
+    const targets = new Set(roles.map(r => path(r).slice('assets/minecraft/'.length)));
+    for (const [file, slot] of bindings) {
+      if (!slot.face) continue;
+      const faces = [slot, ...(slot.peers ?? [])].filter(f => targets.has(f.canonical));
+      if (!faces.length) continue;
+      const bytes = files.get(file) ?? files.get(file.replace(/\.png$/, '.tga'));
+      // A texture set may provide the color separately. Its material channels
+      // go through the existing Bedrock alignment check.
+      if (bytes && !validCommandFace(bytes)) continue;
+      for (const f of faces) keys.add('assets/minecraft/' + f.canonical);
+    }
+  } else if (packFormat && packFormat > 1) {
+    const base = mc + 'textures/' + (packFormat < 4 ? 'blocks/' : 'block/');
+    for (const role of roles) {
+      const stem = base + 'command_block_' + role;
+      const input = files.get(stem + '.png');
+      const img = input && decodePngToRgbaSync(input);
+      if (!img) continue;
+      const validMeta = validCommandStrip(img, files.get(stem + '.png.mcmeta'));
+      if (img.width !== img.height && !validMeta) continue;
+      keys.add(path(role));
+      if (validMeta) keys.add(path(role) + '.mcmeta');
+      for (const suffix of ['_n.png', '_s.png']) {
+        const material = files.get(stem + suffix);
+        const dims = material && getPngDimensions(material);
+        if (dims && dims.width === img.width && dims.height === img.height) keys.add(path(role).replace(/\.png$/, suffix));
+      }
+    }
+  }
+  if (keys.size) return (name: string) => keys.has(name);
+}
+
+export function makeLegacyCommandModel(present: (path: string) => boolean) {
+  const ready = (role: string) => present(prefix + single18 + '_' + role + '.png');
+  if (present(model18) || present(prefix + single18 + '.png') || !['front', 'back', 'side'].some(ready)) return;
+  const texture = (role: string) => ready(role) ? single18 + '_' + role : single18;
+  const directions = { north: 0, south: 0, east: 90, west: 270, up: 0, down: 180 };
+  const faces = Object.fromEntries(Object.entries(directions).map(([side, rotation]) => [side, {
+    texture: '#' + side, rotation, cullface: side, uv: [0, 0, 16, 16],
+  }]));
+  const front = texture('front'), back = texture('back'), side = texture('side');
+  const textures = { particle: back, north: front, south: back, east: side, west: side, up: side, down: side };
+  const bytes = encode({ textures, elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces }] });
+  const incomplete = [front, back, side].includes(single18);
+  return { path: model18, bytes, source: prefix + [front, back, side].find(t => t !== single18) + '.png',
+    warning: 'Java 1.8 shows one fixed north-facing command block. Facing and conditional states are unavailable' +
+      (incomplete ? '. The built-in texture fills missing faces' : '') };
 }

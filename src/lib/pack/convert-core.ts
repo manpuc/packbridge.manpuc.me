@@ -2,7 +2,7 @@ import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
 import { bedrockBlockParticle, displayTextureFormat, unboundBlockParticle, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
 import { unavailableSprite, unverifiedFallback } from './processors/texture-versions';
-import { expandCommandBlock, planJavaPackReferences, planJavaSpriteAliases } from './processors/java-pack-references';
+import { expandCommandBlock, makeLegacyCommandModel, planLegacyCommandModel, planJavaPackReferences, planJavaSpriteAliases, unsupportedCommandState, validCommandFace } from './processors/java-pack-references';
 import { resolveJavaOverlays } from './processors/java-overlays';
 import { planSceneSheets, SCENE_MATERIAL_WARNING } from './processors/scene-sheets';
 import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
@@ -536,6 +536,12 @@ export async function convertBuffer(
   const targetSlots = direction === 'java-to-bedrock' || changingBedrockVersion ? bedrockSlots(targetBedrockVersion.id) : undefined;
   const bedrockAtlas = direction === 'bedrock-to-java' || changingBedrockVersion
     ? planBedrockAtlas(activeFiles(), bedrockSource, targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined) : undefined;
+  const toLegacyCube = options.enableModelConversion && targetJavaVersion.id === '1.8.0' &&
+    (changingJavaVersion && !!sourceJavaVersion || direction === 'bedrock-to-java' && !bedrockSource?.unlisted &&
+      !!bedrockSlots(sourceBedrockId));
+  const command18 = toLegacyCube
+    ? planLegacyCommandModel(activeFiles(), sourceJavaVersion?.packFormat, bedrockAtlas?.bound) : undefined;
+  const missingSprite = (path: string) => !command18?.(path) && unavailableSprite(path, targetJavaVersion.id);
   // One strip can animate unrelated blocks introduced in different versions.
   // Resolve its owner before PBR and animation lookup, not after writing files.
   if (direction === 'bedrock-to-java' && bedrockAtlas) {
@@ -544,7 +550,7 @@ export async function convertBuffer(
       const missing: string[] = [];
       const [first, ...peers] = [slot, ...(slot.peers ?? [])].filter(face => {
         const sprite = getTargetContext(face.canonical, direction);
-        if (sprite && !unavailableSprite(formatTargetJavaPath(sprite), targetJavaVersion.id)) return true;
+        if (sprite && !missingSprite(formatTargetJavaPath(sprite))) return true;
         missing.push(face.tile);
         return false;
       });
@@ -819,9 +825,16 @@ export async function convertBuffer(
       const baseStem = groupKey.slice(0, -4);
       const hasDirectColor = bedrockActiveFiles.has(groupKey) || bedrockActiveFiles.has(`${baseStem}.tga`);
       const colorHit = parsedTs?.color ? resolveBedrockTextureRef(tsDir, parsedTs.color) : undefined;
-      const blockFace = bedrockAtlas?.bound.get(groupKey)?.face;
+      const slot = bedrockAtlas?.bound.get(groupKey);
+      const blockFace = slot?.face;
       if (bedrockAtlas && blockFace && parsedTs?.color && !hasDirectColor && !colorHit) {
         bedrockAtlas.held.set(groupKey, 'Missing atlas color. No material substituted');
+      }
+      if (command18 && blockFace && !hasDirectColor && colorHit && bedrockAtlas) {
+        if ([slot, ...(slot.peers ?? [])].some(f => command18('assets/minecraft/' + f.canonical)) &&
+            !validCommandFace(colorHit.bytes)) {
+          bedrockAtlas.held.set(groupKey, 'Invalid Java 1.8 command block color. Expected square frames');
+        }
       }
       const heldMaterial = bedrockAtlas?.held.get(groupKey);
       // An unsupported material can still share images with an active one.
@@ -2374,11 +2387,16 @@ export async function convertBuffer(
       }
       if (!mob && !sound?.target && (direction === 'bedrock-to-java' || direction === 'java-to-java') && targetPath) {
         targetPath = formatTargetJavaPath(targetPath);
-        if (direction === 'bedrock-to-java' && !reference && !vanillaTextureWarning && unavailableSprite(targetPath, targetJavaVersion.id)) {
+        if (toLegacyCube && unsupportedCommandState(targetPath) &&
+            !javaReferences?.referenced.has(relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png'))) {
+          holdOriginal(path, relativePath, content, 'Java 1.8 has no conditional state, chain or repeating command block');
+          continue;
+        }
+        if (direction === 'bedrock-to-java' && !reference && !vanillaTextureWarning && missingSprite(targetPath)) {
           recordTrackedSkip(path, displayVersionWarning, 'UNSUPPORTED_TARGET', true);
           continue;
         }
-        if (javaReferences && !vanillaTextureWarning && unavailableSprite(targetPath, targetJavaVersion.id)) {
+        if (javaReferences && !vanillaTextureWarning && missingSprite(targetPath)) {
           if (javaReferences.referenced.has(relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png'))) {
             vanillaTextureWarning = 'No standard target texture. Kept as a dependency of supplied reference data';
           } else if (!unavailableSprite(relativePath, sourceJavaVersion?.id)) {
@@ -3693,7 +3711,7 @@ export async function convertBuffer(
           : bedrockBlockParticle(role) && colorMismatch ? 'Block particle material needs a matching color image'
           : !atlasSlot && bedrockAtlas?.hidden.has(material) ? 'Bedrock atlas selects a different material'
           : unboundBlockParticle(role) ? 'Block particle material belongs to an unbound image'
-          : sourceSprite && unavailableSprite(formatTargetJavaPath(sourceSprite), targetJavaVersion.id) ? displayVersionWarning
+          : sourceSprite && missingSprite(formatTargetJavaPath(sourceSprite)) ? displayVersionWarning
           : display && !displaySupported(display) ? displayVersionWarning
           : vanillaPair && options.enableModelConversion && isUnsupportedSaddlePath(group.baseBedrockTexturePath, false)
             ? LEGACY_BEDROCK_SADDLE_WARNING : undefined;
@@ -4189,6 +4207,16 @@ export async function convertBuffer(
   pendingBedrockModels.length = 0;
   pendingJavaModels.length = 0;
   cachedBedrockDirtBytes = null;
+
+  if (command18) {
+    const model = makeLegacyCommandModel(p => !!targetFiles[p]);
+    if (model) {
+      targetFiles[model.path] = [model.bytes, { level: getFileCompressionLevel(model.path) }];
+      report.convertedCount++;
+      report.details.push({ filename: targetFileWinners.get(model.source) ?? model.source,
+        outputPath: model.path, status: 'converted', warning: true, reason: model.warning });
+    }
+  }
 
   // Finalization Phase
   // Only synthesize and append metadata if there was at least one legitimately converted pack file

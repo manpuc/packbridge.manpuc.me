@@ -97,3 +97,11 @@ pnpm exec vitest run src/lib/pack/pack-references.test.ts --maxWorkers=1
 - [1.8 のモデル](https://github.com/InventivetalentDev/minecraft-assets/blob/1e85337bfe282696856231ae061f7ee8636f3fa7/assets/minecraft/models/block/command_block.json) は cube_all で手持ちと設置が1枚を共有する。[1.9 の向き／条件](https://github.com/InventivetalentDev/minecraft-assets/blob/158eec467cc709675d99595aa1e22a53ee1c2d18/assets/minecraft/blockstates/command_block.json) と以降のモデルは面を分ける。旧版の textures/blocks/command_block.png を通常ブロックの front、back、side、conditional に展開する。対象は Java 1.9 以降の選択31版と、上で照合した Bedrock 13版。1.8 同士はそのまま。
 - 各面の色が既に指定されているときは色と同じフォルダの付属画像を優先。1枚の立方体に元からなかった矢印、条件の印、反復・チェーンの別素材は作らない。向きで絵が回る場合があることを明細に残す。独立したモデルが共有画像を参照していれば、その画像も残す。
 - 位置の異なる孤立した法線や設定、裏付けのない版、フレームが合わない画像は理由を明記して保全する。独自モデルの面を推測しない。逆方向の1.8単一画像への統合は別の検証対象。設置方向、粒子、手持ち、材質の実機確認が必要。
+
+### Java 1.8 で通常のコマンドブロックを描くとき
+
+[1.8 の normal](https://github.com/InventivetalentDev/minecraft-assets/blob/1e85337bfe282696856231ae061f7ee8636f3fa7/assets/minecraft/blockstates/command_block.json) と [手持ち](https://github.com/InventivetalentDev/minecraft-assets/blob/1e85337bfe282696856231ae061f7ee8636f3fa7/assets/minecraft/models/item/command_block.json) は同じブロックモデルを参照する。[同版の面回転例](https://github.com/InventivetalentDev/minecraft-assets/blob/1e85337bfe282696856231ae061f7ee8636f3fa7/assets/minecraft/models/block/piston.json) と [1.9 の親モデル](https://github.com/InventivetalentDev/minecraft-assets/blob/158eec467cc709675d99595aa1e22a53ee1c2d18/assets/minecraft/models/block/cube_directional.json) を補助資料として照合した。
+
+- 3Dモデル変換ON、Java 1.9以降の31版または上記Bedrock 13版からの変換で、使える通常面がある場合に限り、北向き固定の立方体を生成する。正面は北、背面は南と破壊粒子。側面は上0度、下180度、東90度、西270度。画像自体は回さない。欠けた面は1.8の通常画像への参照を残し、代用箇所があることを通知する。
+- 既存の1.8用単一画像や独自のモデル定義を優先する。色と同じ出所の材質、アニメーション、選択中のサブパックを確認する。上書きできない素材の原本はほかに有効な出力がある場合に限り退避できる。
+- 1.8には後代の向きの切替、条件付き、チェーン、反復の状態がない。これら専用の画像を通常面として流用しない。固定した向きは表示の近似で、素材の透過・明るさや設置時の見え方は実機で再確認する。
