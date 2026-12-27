@@ -1957,3 +1957,144 @@ it.each(['1.9.0', '26.4.0', 'BE:1.26.70'])('reports a held physical map separate
     expect(report.details.some(d => d.filename === original && d.status === 'skipped')).toBe(false);
   }
 });
+
+it.each(['1.9.0', '1.12.2', '1.13.0', '26.4.0', 'BE:1.12.0', 'BE:1.26.70'])('binds a fixed, unconditional command cube on Java 1.8 from %s', async source => {
+  const be = source.startsWith('BE');
+  const base = be ? blocks + 'command_block' : source === '1.9.0' || source === '1.12.2' ? singleCommand : tex + 'block/command_block';
+  for (const reverse of [false, true]) {
+    const { out, report } = await run(source, '1.8.0', {
+      [base + '_front.png']: first, [base + '_back.png']: second,
+      [base + '_side.png']: image(16, 16, 72), [base + '_conditional.png']: image(16, 16, 46),
+      [base + '_front' + (be ? '_normal.png' : '_n.png')]: second,
+    }, { enableModelConversion: true, enablePbrConversion: true }, reverse);
+    const path = block + 'command_block.json';
+    expect(out[path]).toBeDefined();
+    const model = read(out[path]);
+    const faces = model.elements[0].faces;
+    for (const [direction, expected, rotation] of [
+      ['north', 81, 0], ['south', 144, 0], ['up', 72, 0],
+      ['down', 72, 180], ['west', 72, 270], ['east', 72, 90],
+    ] as const) {
+      const name = model.textures[faces[direction].texture.slice(1)];
+      expect(decodePngToRgbaSync(out[tex + name + '.png'])?.rgba[0]).toBe(expected);
+      expect(faces[direction].rotation ?? 0).toBe(rotation);
+    }
+    expect(out[tex + model.textures.particle + '.png']).toEqual(second);
+    expect(decodePngToRgbaSync(out[singleCommand + '_front_n.png'])?.rgba[0]).toBe(144);
+    expect(out[singleCommand + '_conditional.png']).toBeUndefined();
+    expect(report.details.some(d => d.outputPath === path && d.status === 'converted' && d.warning && d.reason?.includes('north'))).toBe(true);
+    expect(report.details.some(d => d.filename === base + '_conditional.png' && d.status === 'skipped' && d.warning)).toBe(true);
+  }
+});
+
+it('uses the 1.8 built-in texture for missing faces and keeps an explicitly supplied legacy block untouched', async () => {
+  const src = tex + 'block/command_block';
+  const modelPath = block + 'command_block.json';
+  const files = { [src + '_front.png']: first, [tex + 'block/stone.png']: second };
+  const { out, report } = await run('26.4.0','1.8.0',files,{enableModelConversion:true});
+  const projected = read(out[modelPath]);
+  expect(projected.textures.south).toBe('blocks/command_block');
+  expect(projected.textures.north).toBe('blocks/command_block_front');
+  expect(out[singleCommand + '.png']).toBeUndefined();
+  expect(report.details.some(d => d.outputPath === modelPath && d.reason?.includes('missing'))).toBe(true);
+  for (const mode of [undefined, false, true]) {
+    const { out } = await run('26.4.0', '1.8.0', {
+      ...files, ...(mode && { [singleCommand + '.png']: second }),
+    }, { enableModelConversion: mode });
+    expect(out[modelPath]).toBeUndefined();
+    if (mode) expect(out[singleCommand + '.png']).toEqual(second);
+  }
+});
+
+it('does not synthesize a Java 1.8 command model for a different block or source geometry', async () => {
+  const src = tex + 'block/command_block';
+  for (const fixture of [
+    { [src + '_conditional.png']: first },
+    { [tex + 'block/chain_command_block_front.png']: first },
+    { [tex + 'block/repeating_command_block_side.png']: second },
+    { [src + '_front_n.png']: first },
+    { [src + '_front.png']: first, [block + 'cube_directional.json']: json({ elements: [] }) },
+  ]) {
+    const { out } = await run('26.4.0', '1.8.0', { [tex + 'block/stone.png']: second, ...fixture }, { enableModelConversion: true });
+    expect(out[block + 'command_block.json']).toBeUndefined();
+  }
+});
+
+it.each(['26.4.0','BE:1.26.70'])('does not bind a damaged or non-square frame as a command block on Java 1.8 from %s', async source => {
+  const w = source.startsWith('BE:') ? blocks : tex + 'block/';
+  const name = w + 'command_block_front.png';
+  for (const bytes of [strToU8('missing data'), image(16, 12, 13), image(16, 30, 24)]) {
+    const { out, report } = await run(source, '1.8.0', { [w+'stone.png']: first, [name]: bytes }, { enableModelConversion: true });
+    expect(out[block + 'command_block.json']).toBeUndefined();
+    expect(out[singleCommand + '_front.png']).toBeUndefined();
+    expect(report.details.some(d => d.filename === name && d.status === 'skipped' && d.warning)).toBe(true);
+  }
+});
+
+it('leaves detached command block frames and different-density maps out of the Java 1.8 model', async () => {
+  const stem = tex + 'block/command_block_front';
+  for (const files of [
+    { [stem + '.png']: commandSheet },
+    { [stem + '.png']: commandSheet, [stem + '.png.mcmeta']: json({animation:{frames:[3]}}) },
+  ]) {
+    const { out } = await run('26.4.0', '1.8.0', { [tex + 'block/stone.png']: first, ...files }, { enableModelConversion: true });
+    expect(out[block + 'command_block.json']).toBeUndefined();
+  }
+  const { out, report } = await run('26.4.0', '1.8.0', {
+    [stem + '.png']: first, [stem + '_n.png']: image(32,32,44),
+  }, { enableModelConversion: true, enablePbrConversion: true });
+  expect(out[singleCommand + '_front.png']).toEqual(first);
+  expect(out[singleCommand + '_front_n.png']).toBeUndefined();
+  expect(report.details.some(d => d.filename === stem + '_n.png' && d.status === 'skipped' && d.warning)).toBe(true);
+});
+
+it.each([true, false])('bases the Java 1.8 block on the active Bedrock material, including validation (reverse=%s)', async reverse => {
+  const front = blocks + 'command_block_front.png';
+  const folder = 'subpacks/large/';
+  for (const good of [true, false]) {
+    const bad = image(16, 9, 39);
+    const { out } = await run('BE:1.26.70', '1.8.0', {
+      [blocks + 'stone.png']: first, [front]: good ? bad : second,
+      [folder + front]: good ? first : bad, [folder + blocks + 'dirt.png']: second,
+      ['subpacks/inactive/' + front]: second,
+    }, { enableModelConversion: true }, reverse);
+    expect(!!out[block + 'command_block.json']).toBe(good);
+    expect(out[singleCommand + '_front.png']).toEqual(good ? first : undefined);
+  }
+});
+
+it('distinguishes missing Java 1.8 states from an active command face', async () => {
+  for (const source of ['BE:1.26.70', '26.4.0']) {
+    const p = source.startsWith('BE:') ? blocks : tex + 'block/';
+    const role = p + 'command_block_conditional.png';
+    const { out, report } = await run(source, '1.8.0', {
+      [p + 'command_block_back.png']: first, [role]: second,
+    }, { enableModelConversion: true });
+    expect(out['packbridge-originals/' + role]).toEqual(second);
+    expect(report.details.some(d => d.filename === role && d.status === 'skipped' && d.warning && d.reason?.includes('conditional'))).toBe(true);
+  }
+});
+
+it.each([true,false])('checks the selected Java 1.8 command color alias with PBR=%s', async pbr => {
+  const front = blocks + 'command_block_front';
+  const custom = blocks + 'color.png';
+  for (const reverse of [true, false]) {
+    const { out, report } = await run('BE:1.26.70', '1.8.0', {
+      [blocks + 'stone.png']: first, [custom]: image(16, 12, 42),
+      [front + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'color' } }),
+    }, { enableModelConversion: true, enablePbrConversion: pbr }, reverse);
+    expect(out[block + 'command_block.json']).toBeUndefined();
+    expect(out[singleCommand + '_front.png']).toBeUndefined();
+    expect(report.details.some(d => d.status === 'skipped' && d.warning && d.filename.includes('command_block'))).toBe(true);
+  }
+});
+
+it('does not animate a static Java 1.8 command face with out-of-range frames', async () => {
+  const imageName = tex + 'block/command_block_front.png';
+  const { out, report } = await run('26.4.0', '1.8.0', {
+    [imageName]: first, [imageName + '.mcmeta']: json({ animation: {frames:[1]} }),
+  }, { enableModelConversion: true });
+  expect(out[singleCommand + '_front.png']).toEqual(first);
+  expect(out[singleCommand + '_front.png.mcmeta']).toBeUndefined();
+  expect(report.details.some(d => d.filename === imageName + '.mcmeta' && d.status === 'skipped' && d.warning)).toBe(true);
+});
