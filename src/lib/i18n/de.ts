@@ -27,6 +27,7 @@ const de: Translation = {
 	dropzoneTitle: "Datei hier ablegen oder zum Durchsuchen klicken",
 	dropzoneTitleMobile: "Tippen, um Datei auszuwählen",
 	dropzoneSubtitle: "Unterstützt .zip oder .mcpack Dateien",
+	btnSelectFile: "Datei auswählen",
 	dropzoneProcessing: "Wird bearbeitet...",
 	sourceVersion: "Quellversion",
 	targetVersion: "Zielversion",
@@ -52,7 +53,7 @@ const de: Translation = {
 	reportNext: "Weiter",
 
 	summaryTitle: "Konvertierung abgeschlossen!",
-	countTotal: "Dateien insgesamt",
+	countTotal: "Eingabedateien",
 	countConverted: "Erfolgreich",
 	countSkipped: "Übersprungen",
 	countErrors: "Fehler",

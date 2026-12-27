@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, MotionConfig } from 'framer-motion';
-import { ChevronDown, Copy, Check, ExternalLink, Lock, Send, AlertTriangle, ArrowLeft, Download } from 'lucide-react';
+import { ChevronDown, Copy, Check, ExternalLink, AlertTriangle, ArrowLeft, Download } from '@/components/ui/Icons';
 import type { Language } from '@/lib/i18n';
 import { getReportStrings, LAST_CONVERSION_KEY, APP_VERSION } from '@/lib/i18n/report';
 import { FluidSegmentedControl } from '@/components/ui/FluidSegmentedControl';
@@ -469,7 +469,6 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
 
       <div className="report-submit-bar" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <p className="report-notice">
-          <Lock size={14} />
           {s.publicNotice}
         </p>
 
@@ -512,7 +511,6 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
               opacity: isSubmitting ? 0.7 : 1,
             }}
           >
-            <Send size={18} />
             {isSubmitting ? s.submitting : s.submitDirect}
           </button>
 
@@ -533,7 +531,6 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
                 padding: '6px 10px',
               }}
             >
-              <ExternalLink size={14} />
               {s.orGithubBtn}
             </button>
           </div>

@@ -348,7 +348,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const unverified = 'Exact Bedrock model reference unavailable; verify the target slot in game';
   const families = new Map<string, Family>();
   const legacyTarget = java && source === '26.4.0' && target === '1.12.2';
-  const incompatible = new Map<string, { skin: string; id: string; reason: string; equine?: boolean; bytes: Uint8Array }>();
+  const incompatible = new Map<string, { skin: string; id: string; reason: string; equine?: boolean; unbound?: boolean; bytes: Uint8Array }>();
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
   const flattenCows = enableModelConversion && src < dst && crosses(java ? '1.21.5' : '1.26.50') &&
@@ -491,6 +491,14 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         (crosses('1.26.50') && name === 'ghast/ghast_shooting') ||
         (crosses('1.20.50') && (name === 'bat' || name === 'bat_v2')) ||
         (crosses('1.16.0') && (name === 'pig/pigzombie' || name === 'piglin/zombie_piglin'));
+    // An exact 26.4 source slot can be absent in 1.12.2. Keeping the
+    // newer filename is not an active conversion. Respect CEM and shared
+    // model references before isolating it like other incompatible skins.
+    if (legacyTarget && !changed && from === name && !to) {
+      incompatible.set(path, { skin: stem(root, name), bytes, id: name.split('/')[0],
+        reason: 'has no known standard slot for this skin or layer', unbound: true });
+      continue;
+    }
     if (changed || (stages && from === name && !to)) {
       plan.set(path, { target: path, warning: changed ? layout : missing });
       continue;
@@ -523,11 +531,18 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
 
   const bindings = java ? getJavaCemBindings(models)
     : getBedrockModelBindings(models.map(([path, bytes]) => [path.replace(subpack, ''), bytes]));
-  for (const [path, { skin, id, reason, equine, bytes }] of incompatible) {
+  for (const [path, { skin, id, reason, equine, unbound, bytes }] of incompatible) {
     const bound = bindings.textures.has(skin) || shared.has(skin) ||
-      [...bindings.identifiers].some(name => name.replace(/\d+$/, '') === id);
+      [...bindings.identifiers].some(name => {
+        const model = name.replace(/\d+$/, '');
+        return model === id || (unbound && skin.endsWith('/' + model));
+      });
     if (bound) {
       plan.set(path, { target: path, warning: custom });
+      continue;
+    }
+    if (unbound) {
+      plan.set(path, { target: path, archive: true, skip: 'Java 1.12.2 ' + reason });
       continue;
     }
     const color = skin + '.png', meta = color + '.mcmeta';
