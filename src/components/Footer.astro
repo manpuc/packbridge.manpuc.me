@@ -1,6 +1,8 @@
 ---
 import type { Translation, Language } from "@/lib/i18n";
 import { getReportStrings, reportHref, APP_VERSION } from "@/lib/i18n/report";
+import LangToggle from "@/components/LangToggle";
+import ThemeToggle from "@/components/ThemeToggle";
 
 interface Props {
 	t: Translation;
@@ -13,6 +15,11 @@ const rs = getReportStrings(lang as Language);
 ---
 
 <footer>
+	<div class="footer-controls">
+		<LangToggle initialLang={lang as Language} client:idle />
+		<ThemeToggle client:idle />
+	</div>
+
 	<div class="footer-main">
 		<div class="footer-credit">
 			{t.footer}
@@ -51,6 +58,15 @@ const rs = getReportStrings(lang as Language);
 </footer>
 
 <style>
+	.footer-controls {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		background: transparent;
+		border: none;
+		padding: 0;
+	}
 	.footer-main {
 		text-align: center;
 	}

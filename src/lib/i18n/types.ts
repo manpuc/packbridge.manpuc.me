@@ -30,6 +30,7 @@ export interface Translation {
 	dropzoneTitle: string;
 	dropzoneTitleMobile: string;
 	dropzoneSubtitle: string;
+	btnSelectFile: string;
 	dropzoneProcessing: string;
 	dropzonePrivacyBadge?: string;
 	sourceVersion: string;

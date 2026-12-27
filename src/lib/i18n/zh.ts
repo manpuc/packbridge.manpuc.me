@@ -26,6 +26,7 @@ const zh: Translation = {
 	dropzoneTitle: "将文件拖放到此处，或点击浏览",
 	dropzoneTitleMobile: "点击选择文件",
 	dropzoneSubtitle: "支持 .zip 或 .mcpack 文件",
+	btnSelectFile: "选择文件",
 	dropzoneProcessing: "处理中...",
 	sourceVersion: "源版本",
 	targetVersion: "目标版本",
@@ -51,7 +52,7 @@ const zh: Translation = {
 	reportNext: "下一页",
 
 	summaryTitle: "转换完成！",
-	countTotal: "总文件数",
+	countTotal: "输入文件数",
 	countConverted: "转换成功",
 	countSkipped: "已跳过",
 	countErrors: "错误",

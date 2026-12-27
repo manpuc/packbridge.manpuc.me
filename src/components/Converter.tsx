@@ -1,14 +1,12 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
-import { Upload } from 'lucide-react';
+import { motion, AnimatePresence, MotionConfig, LayoutGroup } from 'framer-motion';
 import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
-import { DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
+import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
 import { inspectPack, resolveBedrockSource, type PackInput } from '@/lib/pack/pack-input';
 import { useFileDrop } from '@/hooks/useFileDrop';
-import { Bug } from 'lucide-react';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
   trackEvent,
@@ -34,9 +32,9 @@ import {
 import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipSafetyError, type ZipPreviewLimitError } from '@/lib/pack/security';
 
 // Sub-components
-import { DirectionSettings } from './converter/DirectionSettings';
-import { DropZone } from './converter/DropZone';
-import { ConversionReport } from './converter/ConversionReport';
+import { TargetControls, BetaFeaturesSection } from './converter/DirectionSettings';
+import { DropZone, PackUploadIcon } from './converter/DropZone';
+import { ConversionReportCard, ConversionReportDrawer } from './converter/ConversionReport';
 import { InAppBrowserNotice } from './converter/InAppBrowserNotice';
 
 interface ConverterProps {
@@ -74,6 +72,7 @@ export default function Converter({
   const [pack, setPack] = useState<PackInput | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [report, setReport] = useState<(PackReport & { direction: ConversionDirection }) | null>(null);
+  const [showReportDetails, setShowReportDetails] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [javaTarget, setSelectedJavaVersion] = useState(initialJavaVersion);
   const [bedrockTarget, setSelectedBedrockVersion] = useState(initialBedrockVersion);
@@ -131,6 +130,7 @@ export default function Converter({
     setPack(null);
     setFile(null);
     setReport(null);
+    setShowReportDetails(false);
     setIconUrl(null);
     setDownloadUrl(null);
     setSourceJavaVersion(undefined);
@@ -285,10 +285,13 @@ export default function Converter({
     ? resolveTargetVersionAfterDetect(direction, 'bedrock', bedrockSource.unlisted ? 'unknown' : sourceBedrockVersion,
       bedrockTarget, manualBedrockVersionRef.current, initialBedrockVersion)
     : bedrockTarget;
+  const javaMcpack = pack?.editions.length === 1 && fromJava && file?.name.toLowerCase().endsWith('.mcpack');
+  const inputWarnings = (report?.inputWarnings ?? []).map(code => t[code]);
+  if (javaMcpack) inputWarnings.push(t.warnJavaMcpack);
   const warning = [
     sizeWarning, ...(pack?.warnings.map(code => t[code]) ?? []),
     !fromJava && !unsupported && bedrockSource.unlisted && t.warnUnlistedBedrock,
-    pack?.editions.length === 1 && fromJava && file?.name.toLowerCase().endsWith('.mcpack') && t.warnJavaMcpack,
+    javaMcpack && t.warnJavaMcpack,
   ].filter(Boolean).join(' ') || null;
 
   // Revoke previous download Blob URL when replaced or on unmount
@@ -510,10 +513,63 @@ export default function Converter({
     setDirection(initialDirection);
   };
 
+  const targetJava = direction.endsWith('java');
+  const sourceVersion = fromJava ? sourceJavaVersion : sourceBedrockVersion;
+  const sourceName = sourceChoices.find(v => v.id === sourceVersion)?.name ?? sourceVersion;
+  const targetName = targetJava
+    ? JAVA_VERSIONS.find(v => v.id === selectedJavaVersion)?.name
+    : BEDROCK_VERSIONS.find(v => v.id === selectedBedrockVersion)?.name;
+  const story = pack ? {
+    sourceText: [fromJava ? 'Java' : 'Bedrock', sourceName].filter(Boolean).join(' '),
+    targetText: [targetJava ? 'Java' : 'Bedrock', targetName].filter(Boolean).join(' '),
+  } : null;
+
+  const targetControls = pack && (
+    <TargetControls
+      direction={direction}
+      setDirection={setDirection}
+      selectedJavaVersion={selectedJavaVersion}
+      setSelectedJavaVersion={(v) => {
+        manualJavaVersionRef.current = true;
+        setSelectedJavaVersion(v);
+      }}
+      selectedBedrockVersion={selectedBedrockVersion}
+      setSelectedBedrockVersion={(v) => {
+        manualBedrockVersionRef.current = true;
+        setSelectedBedrockVersion(v);
+      }}
+      sourceVersion={sourceVersion}
+      sourceDefault={sourceDefault}
+      sourceChoices={sourceChoices}
+      sourceHint={fromJava
+        ? (pack.javaDefault && !pack.range?.incomplete && sourceChoices.length > 1 ? t.sourceChoices : undefined)
+        : (pack.engine ? t.engineMinimum + ' ' + pack.engine.join('.') : undefined)}
+      setSourceVersion={(v) => (fromJava ? setSourceJavaVersion : setSourceBedrockVersion)(v === sourceDefault || !v ? undefined : v)}
+      isEditionDetected={pack.editions.length === 1}
+      t={t}
+    />
+  );
+
+  const betaSection = (
+    <BetaFeaturesSection
+      direction={direction}
+      enableGuiConversion={enableGuiConversion}
+      setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
+      enableAudioReencode={enableAudioReencode}
+      setEnableAudioReencode={persistBeta('audio_reencode', setEnableAudioReencode)}
+      enablePbrConversion={enablePbrConversion}
+      setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
+      enableModelConversion={enableModelConversion}
+      setEnableModelConversion={persistBeta('model_v2', setEnableModelConversion)}
+      enableFontConversion={enableFontConversion}
+      setEnableFontConversion={persistBeta('font', setEnableFontConversion)}
+      t={t}
+    />
+  );
+
   return (
     <MotionConfig reducedMotion="user">
-      <motion.div
-        layout
+      <div
         className="converter-root"
         style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
       >
@@ -538,7 +594,7 @@ export default function Converter({
                   animate={{ y: [-3, 3, -3] }}
                   transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
                 >
-                  <Upload size={38} className="drag-icon" />
+                  <PackUploadIcon size={38} className="drag-icon" />
                 </motion.div>
                 <h2 style={{ fontSize: '24px', fontWeight: 800 }}>{t.dropzoneTitle}</h2>
                 <p style={{ fontSize: '15px', color: 'var(--color-text-muted)' }}>{t.dropzoneSubtitle}</p>
@@ -550,110 +606,92 @@ export default function Converter({
 
         <InAppBrowserNotice t={t} />
 
-        <DirectionSettings
-          direction={direction}
-          setDirection={setDirection}
-          selectedJavaVersion={selectedJavaVersion}
-          setSelectedJavaVersion={(v) => {
-            manualJavaVersionRef.current = true;
-            setSelectedJavaVersion(v);
-          }}
-          selectedBedrockVersion={selectedBedrockVersion}
-          setSelectedBedrockVersion={(v) => {
-            manualBedrockVersionRef.current = true;
-            setSelectedBedrockVersion(v);
-          }}
-          sourceVersion={fromJava ? sourceJavaVersion : sourceBedrockVersion}
-          sourceDefault={sourceDefault}
-          sourceChoices={sourceChoices}
-          sourceHint={fromJava
-            ? (pack?.javaDefault && !pack.range?.incomplete && sourceChoices.length > 1 ? t.sourceChoices : undefined)
-            : (pack?.engine ? t.engineMinimum + ' ' + pack.engine.join('.') : undefined)}
-          canChooseEdition={pack?.editions.length === 2}
-          setSourceVersion={(v) => (fromJava ? setSourceJavaVersion : setSourceBedrockVersion)(v === sourceDefault || !v ? undefined : v)}
-          isAutoDetected={automaticSource}
-          hasFile={!!pack}
-          enableGuiConversion={enableGuiConversion}
-          setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
-          enableAudioReencode={enableAudioReencode}
-          setEnableAudioReencode={persistBeta('audio_reencode', setEnableAudioReencode)}
-          enablePbrConversion={enablePbrConversion}
-          setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
-          enableModelConversion={enableModelConversion}
-          setEnableModelConversion={persistBeta('model_v2', setEnableModelConversion)}
-          enableFontConversion={enableFontConversion}
-          setEnableFontConversion={persistBeta('font', setEnableFontConversion)}
-          t={t}
-        />
+        <LayoutGroup id="pb-converter">
+          <DropZone
+            file={file}
+            iconUrl={iconUrl}
+            canConvert={!!pack && !unsupported}
+            error={unsupported ? t.errorUnsupportedVersion : error}
+            warning={warning}
+            notice={notice}
+            isProcessing={isProcessing}
+            progress={progress}
+            dropOrigin={dropOrigin}
+            isAutoDetected={automaticSource}
+            story={story}
+            targetControls={targetControls}
+            betaSection={betaSection}
+            completeCard={report ? (
+              <ConversionReportCard
+                report={report}
+                inputWarnings={inputWarnings}
+                downloadUrl={downloadUrl}
+                fileName={file?.name || 'pack'}
+                direction={report.direction}
+                iconUrl={iconUrl}
+                story={story}
+                showDetails={showReportDetails}
+                onToggleDetails={() => setShowReportDetails((v) => !v)}
+                onReset={reset}
+                t={t}
+              />
+            ) : null}
+            completeDrawer={report ? (
+              <ConversionReportDrawer
+                report={report}
+                inputWarnings={inputWarnings}
+                fileName={file?.name || 'pack'}
+                direction={report.direction}
+                showDetails={showReportDetails}
+                t={t}
+              />
+            ) : null}
+            onFileSelect={handleFile}
+            onEmptyDrop={handleEmptyDrop}
+            onConvert={startConversion}
+            onReset={reset}
+            t={t}
+          />
 
-        <AnimatePresence initial={false} mode="wait">
-          {!report ? (
-            <DropZone
-              file={file}
-              iconUrl={iconUrl}
-              canConvert={!!pack && !unsupported}
-              error={unsupported ? t.errorUnsupportedVersion : error}
-              warning={warning}
-              notice={notice}
-              isProcessing={isProcessing}
-              progress={progress}
-              dropOrigin={dropOrigin}
-              onFileSelect={handleFile}
-              onEmptyDrop={handleEmptyDrop}
-              onConvert={startConversion}
-              onReset={reset}
-              t={t}
-            />
-          ) : (
-            <ConversionReport
-              report={report}
-              downloadUrl={downloadUrl}
-              fileName={file?.name || 'pack'}
-              direction={report.direction}
-              onReset={reset}
-              t={t}
-            />
+          {showReportEntry && (
+            <motion.a
+              layout="position"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              href={`${reportHref(initialLang)}?from=conversion`}
+              data-astro-prefetch="tap"
+              className="report-entry"
+              id="report-entry"
+              onClick={() => {
+                trackEvent('report_click', {
+                  source: showErrorReport ? 'error_banner' : 'report_summary',
+                });
+              }}
+            >
+              {rs.reportThis}
+            </motion.a>
           )}
-        </AnimatePresence>
 
-        {showReportEntry && (
-          <motion.a
-            layout
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            href={`${reportHref(initialLang)}?from=conversion`}
-            data-astro-prefetch="tap"
-            className="report-entry"
-            id="report-entry"
-            onClick={() => {
-              trackEvent('report_click', {
-                source: showErrorReport ? 'error_banner' : 'report_summary',
-              });
+          <motion.div
+            layout="position"
+            style={{
+              fontSize: '13px',
+              color: 'var(--color-text-muted)',
+              textAlign: 'center',
+              lineHeight: '1.5',
+              maxWidth: '500px',
+              margin: '0 auto'
             }}
           >
-            <Bug size={16} />{rs.reportThis}
-          </motion.a>
-        )}
-
-        <motion.div
-          layout
-          style={{
-            fontSize: '12px',
-            color: 'var(--color-text-muted)',
-            textAlign: 'center',
-            lineHeight: '1.5',
-            maxWidth: '500px',
-            margin: '0 auto'
-          }}
-        >
-          {t.disclaimerPerfect}
-        </motion.div>
+            {t.disclaimerPerfect}
+          </motion.div>
+        </LayoutGroup>
 
         <style>{`
         .spin { animation: spin 1s linear infinite; }
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
       `}</style>
-      </motion.div>
+      </div>
     </MotionConfig>
   );
 }

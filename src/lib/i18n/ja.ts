@@ -27,6 +27,7 @@ const ja: Translation = {
 	dropzoneTitle: "ファイルをドロップするか選択",
 	dropzoneTitleMobile: "タップしてファイルを選択",
 	dropzoneSubtitle: ".zip または .mcpack 形式に対応",
+	btnSelectFile: "ファイルを選択",
 	dropzoneProcessing: "処理中...",
 	dropzonePrivacyBadge: "100% クライアント処理 • ファイルは外部サーバーに送信されません",
 	sourceVersion: "変換元のバージョン",
@@ -53,7 +54,7 @@ const ja: Translation = {
 	reportNext: "次へ",
 
 	summaryTitle: "変換完了！",
-	countTotal: "合計ファイル数",
+	countTotal: "入力ファイル数",
 	countConverted: "変換成功",
 	countSkipped: "スキップ",
 	countErrors: "エラー",
@@ -94,7 +95,7 @@ const ja: Translation = {
 
 	footer: "PackBridge | Minecraft Resource Pack & Texture Pack Converter",
 	terms: "利用規約",
-	disclaimerPerfect: "※すべてのファイルの完全な変換を保証するものではありません。変換後に手動での修正が必要になる場合があります。",
+	disclaimerPerfect: "すべてのファイルの完全な変換を保証するものではありません。変換後に手動での修正が必要になる場合があります。",
 	error404Title: "ページが見つかりません",
 	error404Description: "申し訳ありません。お探しのページは存在しないか、移動した可能性があります。",
 

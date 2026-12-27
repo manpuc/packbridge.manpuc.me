@@ -27,6 +27,7 @@ const fr: Translation = {
 	dropzoneTitle: "Déposez votre pack ici ou cliquez pour parcourir",
 	dropzoneTitleMobile: "Touchez pour sélectionner un pack",
 	dropzoneSubtitle: "Prend en charge les fichiers .zip ou .mcpack",
+	btnSelectFile: "Sélectionner un fichier",
 	dropzoneProcessing: "Traitement en cours...",
 	sourceVersion: "Version source",
 	targetVersion: "Version cible",
@@ -52,7 +53,7 @@ const fr: Translation = {
 	reportNext: "Suivant",
 
 	summaryTitle: "Conversion terminée !",
-	countTotal: "Total des fichiers",
+	countTotal: "Fichiers d’entrée",
 	countConverted: "Réussis",
 	countSkipped: "Ignorés",
 	countErrors: "Erreurs",
