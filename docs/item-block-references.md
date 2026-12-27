@@ -35,6 +35,17 @@
 - 通常ハーフの `quartz_slab_bottom` は [1.21.0 の面](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/blocks.json#L3864-L3871)で[下面画像](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/textures/terrain_texture.json#L4702)を使う。[1.21.50](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/blocks.json#L4449-L4476) と1.26.50・60・[70](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/blocks.json#L5278-L5305) では二重ハーフと同じキーで[上面画像](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json#L4652)。新しい版へ移すときは通常ハーフの下面だけを別名に分ける。既に明示した共有キーは保持し、他の面にも適用される旨を警告する。旧版の複数素材配列や二重ハーフの由来は未検証。
 - `pnpm exec vitest run src/lib/pack/pack-references.test.ts -t quartz`。両面に違う印を入れ、ZIP順、別名、他ブロック・アニメとの競合、素材不足を検査する。実機では階段、ハーフ、二重ハーフの上下と側面を個別に見る。
 
+### ブロック破壊時のわらのベッドとキノコの粒子
+
+| エディション | 確認した版 | 読み出し先 |
+| --- | --- | --- |
+| Java | 26.3 / 26.4 | `assets/minecraft/textures/block/{ID}.png` |
+| Bedrock | 1.26.50 / .60 / .70 | `textures/terrain_texture.json` の同名キー → `textures/particle/{ID}` |
+
+- 対象 ID は `straw_bed_particle` と `shelf_mushroom_particle` のみ。Java はブロックモデルが指定する。補助索引で [頭側](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/block/straw_bed_head.json)・[足側](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/block/straw_bed_foot.json)とキノコの [段階0](https://github.com/misode/mcmeta/blob/79962f2b091fb6213b425b277a8725d737f3def8/assets/minecraft/models/block/shelf_mushroom_stage0.json)・[段階1の間接参照](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/block/shelf_mushroom_stage1.json)を照合した。クライアント描画は未確認。
+- Bedrock では [公式の地形定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json#L5729-L5737)を照合した。独自の単一参照を優先し、旧変換結果の `textures/blocks` もその参照があれば読む。同名の別フォルダーは採用根拠にならない。複数候補や欠損、異なる色画像に結び付いた法線は警告対象。フレーム指定は採用した画像とタイル、先頭スロットが一致するものだけを使う。
+- 上記の版以外や独自のブロック描画は未照合。警告付きでの保留と同版コピーは実機検証に数えない。実機では頭・足および両成長段階で、ブロックそのものと壊した瞬間の粒子を別々に見る。
+
 ### 照合範囲の更新方法
 
 [固定リビジョン一覧](same-edition-mobs.md#検査に使った版の固定先)と同じ版で、JE は `assets/minecraft`、BE はリソースパックのルートを起点にする。JE 32枠は補助資料。BE は公式試料8枠、旧版の補助資料5枠。BE 1.17.0 と 1.26.71 は厳密な資料がないため、近接版を登録の根拠から外す。選択枠ごとの比較であり、間のパッチ版すべてを検査したわけではない。

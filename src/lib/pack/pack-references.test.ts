@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { convertBuffer } from './convert-core';
-import { encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './processors/image';
+import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './processors/image';
 import type { ConversionOptions } from './types';
 import { JAVA_VERSIONS } from './versions';
 
@@ -1063,5 +1063,133 @@ it('avoids binding another block or flipbook to a generated quartz underside', a
     for (const [p, bytes] of Object.entries(original)) expect(out[p]).toEqual(bytes);
     expect(out[terrain]).toBeUndefined();
     expect(report.details.some(x => x.warning && x.reason?.includes('quartz'))).toBe(true);
+  }
+});
+
+const breakDust = ['straw_bed_particle', 'shelf_mushroom_particle'];
+const dustFolder = 'textures/particle/';
+it.each(breakDust)('resolves the block model particle %s through the terrain atlas, not the Java particle folder', async id => {
+  const frames = image(16, 32, 81);
+  const je = tex + 'block/' + id, be = dustFolder + id;
+  for (const reverse of [false, true]) {
+    const java = await run('BE:1.26.50', '26.3.0', {
+      [be + '.png']: frames, [be + '_normal.png']: frames,
+      [be + '.texture_set.json']: json({ 'minecraft:texture_set': {
+        color: id, normal: id + '_normal', metalness_emissive_roughness_subsurface: id + '_mers',
+      } }),
+      [be + '_mers.tga']: encodeRgbaToTgaSync(16, 32, new Uint8Array(16 * 32 * 4).fill(21)),
+      [blocks + id + '_mers.tga']: encodeRgbaToTgaSync(16, 32, new Uint8Array(16 * 32 * 4).fill(128)),
+      [blocks + id + '.png']: second,
+      'textures/flipbook_textures.json': json([{ atlas_tile: id, flipbook_texture: be, ticks_per_frame: 9 }]),
+    }, { enablePbrConversion: true }, reverse);
+    expect(java.out[je + '.png']).toEqual(frames);
+    expect(java.out[je + '_n.png']).toBeDefined();
+    expect(decodePngToRgbaSync(java.out[je + '_s.png'])?.rgba[0]).toBe(234);
+    expect(read(java.out[je + '.png.mcmeta']).animation.frametime).toBe(9);
+    expect(java.out[tex + 'particle/' + id + '.png']).toBeUndefined();
+    expect(java.report.details.some(x => x.filename === blocks + id + '.png' && x.warning)).toBe(true);
+
+    const bedrock = await run('26.4.0', 'BE:1.26.70', {
+      [je + '.png']: frames, [je + '_n.png']: frames,
+      [je + '.png.mcmeta']: json({ animation: { frametime: 6 } }), [tex + 'particle/' + id + '.png']: second,
+    }, { enablePbrConversion: true }, reverse);
+    expect(bedrock.out[be + '.png']).toEqual(frames);
+    expect(bedrock.out[be + '_normal.png']).toBeDefined();
+    expect(read(bedrock.out[terrain]).texture_data[id].textures).toBe(be);
+    expect(read(bedrock.out['textures/flipbook_textures.json'])).toContainEqual(expect.objectContaining({
+      atlas_tile: id, flipbook_texture: be, ticks_per_frame: 6,
+    }));
+  }
+});
+
+it('uses explicit terrain aliases for block model particles, including packs from the previous converter', async () => {
+  const id = breakDust[0], be = dustFolder + id, je = tex + 'block/' + id;
+  for (const alias of [blocks + id, blocks + 'dust', dustFolder + 'user']) {
+    const preferred = alias.split('/').pop();
+    const files = {
+      [terrain]: data({ [id]: { textures: alias } }), [be + '.png']: second,
+      [alias + '.png']: first, [alias + '_normal.png']: first,
+      [alias + '.texture_set.json']: json({ 'minecraft:texture_set': { color: preferred, normal: preferred + '_normal' } }),
+    };
+    const { out } = await run('BE:1.26.60', '26.4.0', files, { enablePbrConversion: true });
+    expect(out[je + '.png']).toEqual(first);
+    expect(out[je + '_n.png']).toBeDefined();
+    expect(out[tex + 'particle/' + id + '.png']).toBeUndefined();
+  }
+  for (const textures of [dustFolder + 'absent', [be, blocks + 'dust']]) {
+    const { out, report } = await run('BE:1.26.70', '26.4.0', {
+      [terrain]: data({ [id]: { textures } }), [be + '.png']: first, [blocks + 'stone.png']: second,
+    });
+    expect(out[je + '.png']).toBeUndefined();
+    expect(report.details.some(x => x.warning && x.filename === terrain)).toBe(true);
+  }
+});
+
+it('does not invent block model particles on older targets, for unknown pairs or from orphan PBR maps', async () => {
+  const id = breakDust[1];
+  for (const [from, to, stem, suffix] of [
+    ['26.4.0', 'BE:1.21.50', tex + 'block/' + id, '_n'],
+    ['26.3.0', 'BE:1.26.71', tex + 'block/' + id, '_n'],
+    ['BE:1.26.70', '26.2.0', dustFolder + id, '_normal'],
+    ['BE:1.26.71', '26.4.0', dustFolder + id, '_normal'],
+    ['BE:1.26.60', 'BE:1.21.50', dustFolder + id, '_normal'],
+  ]) {
+    const { out, report } = await run(from, to, { [stem + '.png']: first, [stem + suffix + '.png']: second }, { enablePbrConversion: true });
+    expect(Object.keys(out)).toHaveLength(0);
+    expect(report.convertedCount).toBe(0);
+    expect(report.details.some(d => d.warning && d.filename === stem + '.png')).toBe(true);
+  }
+  for (const [from, to, path] of [
+    ['26.4.0', 'BE:1.26.70', tex + 'block/' + id + '_n.png'],
+    ['BE:1.26.60', '26.3.0', dustFolder + id + '_normal.png'],
+  ]) {
+    const { out, report } = await run(from, to, { [path]: first }, { enablePbrConversion: true });
+    expect(Object.keys(out)).toHaveLength(0);
+    expect(report.details.some(d => d.warning && d.filename === path)).toBe(true);
+  }
+});
+
+it('keeps the block model particle color but never mixes another material into a conflicting texture set', async () => {
+  const id = breakDust[0], be = dustFolder + id, je = tex + 'block/' + id;
+  for (const reverse of [true, false]) {
+    const files = {
+      [be + '.png']: first, [dustFolder + 'alt.png']: second, [dustFolder + 'alt_normal.png']: second,
+      [be + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'alt', normal: 'alt_normal' } }),
+    };
+    const { out, report } = await run('BE:1.26.60', '26.4.0', files, { enablePbrConversion: true }, reverse);
+    expect(out[je + '.png']).toEqual(first);
+    expect(out[je + '_n.png']).toBeUndefined();
+    expect(report.details.some(d => d.warning && d.filename === be + '.texture_set.json')).toBe(true);
+    const alias = await run('BE:1.26.60', '26.4.0', {
+      [be + '.texture_set.json']: files[be + '.texture_set.json'],
+      [dustFolder + 'alt.png']: second, [dustFolder + 'alt_normal.png']: second,
+    }, { enablePbrConversion: true }, reverse);
+    expect(alias.out[je + '.png']).toEqual(second);
+    expect(alias.out[je + '_n.png']).toBeDefined();
+  }
+});
+
+it('matches a block model particle flipbook to its single active slot, including explicit index 0', async () => {
+  const id = breakDust[0], be = dustFolder + id, je = tex + 'block/' + id;
+  for (const stem of [dustFolder + 'alt', be]) for (const reverse of [true, false]) {
+    const strip = image(16, 32, 78);
+    const entry = { atlas_tile: id, flipbook_texture: stem, atlas_index: 0, ticks_per_frame: 8 };
+    const { out } = await run('BE:1.26.60', '26.4.0', {
+      [terrain]: data({ [id]: { textures: stem } }), [stem + '.png']: strip,
+      'textures/flipbook_textures.json': json([
+        { ...entry, atlas_index: 1, ticks_per_frame: 14 }, entry, { ...entry, atlas_tile: 'other', ticks_per_frame: 27 },
+      ]),
+    }, {}, reverse);
+    expect(out[je + '.png']).toEqual(strip);
+    expect(out[je + '.png.mcmeta'] && read(out[je + '.png.mcmeta']).animation.frametime).toBe(8);
+  }
+});
+
+it('preserves block model particle images with a warning across unsampled Bedrock layouts', async () => {
+  const path = dustFolder + breakDust[1] + '.png';
+  for (const pair of [['BE:1.26.60', 'BE:1.26.71'], ['BE:1.26.71', 'BE:1.26.60']]) {
+    const { out, report } = await run(pair[0], pair[1], { [path]: first });
+    expect(out[path]).toEqual(first);
+    expect(report.details.some(d => d.warning && d.filename === path)).toBe(true);
   }
 });

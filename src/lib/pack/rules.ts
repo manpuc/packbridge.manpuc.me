@@ -159,6 +159,21 @@ for (const material of ['wood', 'stone', 'copper', 'iron', 'gold', 'diamond', 'n
   displayPair(base, 'items/spear/' + material + '_spear', 75);
   displayPair(base + '_in_hand', 'entity/spear/' + material + '_spear', 75);
 }
+// These particles are selected by Java block models, not the particle atlas.
+// Bedrock registers the same role in terrain_texture under textures/particle.
+export const blockParticleTiles = new Set(['straw_bed_particle', 'shelf_mushroom_particle']);
+for (const id of blockParticleTiles) displayPair('block/' + id, 'particle/' + id, 97);
+
+export function bedrockBlockParticle(path: string) {
+  const key = /^textures\/particle\/([^/]+)\.png$/i.exec(path)?.[1].toLowerCase();
+  return key && blockParticleTiles.has(key) ? key : undefined;
+}
+
+export function unboundBlockParticle(path: string) {
+  const match = /^(?:assets\/minecraft\/textures\/particle|textures\/blocks)\/([^/]+)\.(?:png|tga)$/i.exec(path);
+  return !!match && blockParticleTiles.has(match[1].toLowerCase());
+}
+
 export const driedGhastTiles: Record<string, string[]> = {};
 for (const [face, side] of Object.entries({
   north: 'front', south: 'back', west: 'left', east: 'right', top: 'top', bottom: 'bottom', tentacles: 'tentacles',
