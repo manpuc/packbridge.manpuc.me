@@ -21,6 +21,13 @@
 - **状態の意味を合わせる。** [1.21.5](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-5) でクリーキングの心臓の活動中は `awake`。1.21.2 の `creaking`、1.21.4 の `active`、1.21.5 以降の `creaking_heart_state` を区別。BE は 1.21.50 で活動中が添字1、1.26.50 以降の確認版で添字2。休眠がない出力先には休眠用アニメを割り当てない。
 - **キーの存在と実際の選択を分ける。** 石を選択する定義は [BE 1.21.0](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/blocks.json) の `stone` から [1.21.50](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/blocks.json) の `flattened_stone` へ移る。[地形](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json)・[アイコン](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/item_texture.json)の配列を丸ごと1枚で置き換えない。
 
+### ハチと行商人のスポーンエッグ
+
+- Bedrock の `spawn_egg_bee` と `spawn_egg_wandering_trader` はキーが同じでも画像の場所が変わる。[1.21.50.7 の登録](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/textures/item_texture.json#L932-L952)では `items/egg_bee` と `items/egg_wanderingtrader`、[1.26.70.3 の登録](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/item_texture.json#L956-L978)では `items/spawn_eggs/<キー>` を選ぶ。元画像と別の参照（配列 `egg_bee` 等）を維持し、版間で参照先が変わる場合だけ、足りないキーを出力の `item_texture.json` に補う。独自の明示参照は上書きしない。
+- 照合した選択版は、行商人のみ [1.12.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/db6c57e9a7d5b470471c120dc966745e17266062/textures/item_texture.json#L879)・1.14.0・1.16.0、両キーが旧配置 [1.18.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/681c5b1d804c84879775e1341c5a9eec3e0640f4/textures/item_texture.json#L888-L895)・1.19.0・1.20.0・1.20.50・1.20.80・1.21.0・1.21.50、両キーが別フォルダー 1.26.50・1.26.60・1.26.70。1.19.0以前は補助索引。1.17.0、1.26.71、一覧外の最低宣言だけから配置を推測しない。各中間リリースの導入時期は未確定。
+- Java 向けには入力で選ばれる色とその材質を追う。行商人の区切りは `wandering_trader`。Java の補助資料で [1.21.4 の共通モデルと着色](https://github.com/misode/mcmeta/blob/12b05227c31b64d4d5fd7cf3696e750e8ab5cd4a/assets/minecraft/items/bee_spawn_egg.json) と [1.21.5 の個別画像](https://github.com/misode/mcmeta/blob/8a0d4b5eb7d8768b7bdeb55d2280dc98512aac05/assets/minecraft/models/item/wandering_trader_spawn_egg.json) を区別する。旧共通モデルへの個別柄の焼き込みや、多値のカスタム配列からの状態選択は未対応。
+- 検査は `pnpm exec vitest run src/lib/pack/pack-references.test.ts -t 'spawn egg'`。既定キー、別名の単独参照、古い画像の共存、色画像不足、無関係な項目、法線とZIP順を含める。実機では2種の卵の模様を区別して、クリエイティブ画面、手持ち、下位パックを外した状態でも確認する。
+
 ### 照合範囲の更新方法
 
 [固定リビジョン一覧](same-edition-mobs.md#検査に使った版の固定先)と同じ版で、JE は `assets/minecraft`、BE はリソースパックのルートを起点にする。JE 32枠は補助資料。BE は公式試料8枠、旧版の補助資料5枠。BE 1.17.0 と 1.26.71 は厳密な資料がないため、近接版を登録の根拠から外す。選択枠ごとの比較であり、間のパッチ版すべてを検査したわけではない。

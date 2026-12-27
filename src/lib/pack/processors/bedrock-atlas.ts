@@ -5,7 +5,7 @@ import { isSafePath, isUnsafeObjectKey } from '../security';
 import { BEDROCK_VERSIONS } from '../versions';
 import { displayTextureFormat, driedGhastTiles } from '../rules';
 import { unavailableSprite } from './texture-versions';
-import { classifyBedrockPbrPath } from './pbr';
+import { classifyBedrockPbrPath, parseTextureSetJson } from './pbr';
 
 type Slot = {
   key: string;
@@ -100,6 +100,17 @@ function readPath(value: unknown): string | undefined {
   if (/^textures\/(?:items|blocks)\/.+/.test(path) && isSafePath(path) && !classifyBedrockPbrPath(path)) return path;
 }
 
+// The selected releases with a verified spawn_egg_* entry in item_texture.
+// 1.17.0 and 1.26.71 have no sample. An engine minimum is not a layout.
+function eggLayout(id?: string) {
+  switch (id) {
+    case '1.12.0': case '1.14.0': case '1.16.0': return 'trader-only';
+    case '1.18.0': case '1.19.0': case '1.20.0': case '1.20.50':
+    case '1.20.80': case '1.21.0': case '1.21.50': return 'flat';
+    case '1.26.50': case '1.26.60': case '1.26.70': return 'separate';
+  }
+}
+
 /** Find the effective input path before color, PBR and flipbook conversion.
  * Do not assign a shared or malformed alias to whichever slot was seen last. */
 export function planBedrockAtlas(
@@ -109,6 +120,7 @@ export function planBedrockAtlas(
   const source = bedrockSlots(input?.schemaId, input?.engine);
   const docs = new Map<string, Record<string, any>>();
   const present = new Set<string>();
+  const itemSets = new Map<string, Uint8Array>();
   const warnings = new Map<string, string>();
   const changed = new Map<string, Uint8Array>();
   const flipbooks = new Map<string, Slot>();
@@ -135,7 +147,10 @@ export function planBedrockAtlas(
       } catch {
         warnings.set(lower, 'Invalid Bedrock atlas metadata. No aliases resolved');
       }
-    } else if (/^textures\/(?:items|blocks)\//.test(lower)) present.add(fileKey(lower));
+    } else if (/^textures\/(?:items|blocks)\//.test(lower)) {
+      present.add(fileKey(lower));
+      if (targetId && lower.startsWith('textures/items/') && lower.endsWith('.texture_set.json')) itemSets.set(lower, bytes);
+    }
   }
   const output = new Map<string, Record<string, any>>();
   for (const file of [terrain, items]) {
@@ -145,6 +160,14 @@ export function planBedrockAtlas(
       warnings.set(file, 'No verified atlas slot order for this Bedrock version');
     }
     if (targetId) output.set(file, { ...table });
+  }
+  function bind(sourcePath: string, canonical: string, key: string, index?: number) {
+    if (bound.has(sourcePath) || (source?.has(sourcePath.slice(0, -4)) && present.has(sourcePath))) {
+      warnings.set(sourcePath, 'Ambiguous atlas alias. Kept the original path instead of choosing a material');
+      bound.delete(sourcePath);
+    } else if (!warnings.has(sourcePath)) {
+      bound.set(sourcePath, { canonical, tile: key, index });
+    }
   }
   const blockChanges = new Map<string, string>();
   if (source && docs.size) {
@@ -237,11 +260,61 @@ export function planBedrockAtlas(
       }
       if (sourcePath === canonical) continue;
       hidden.add(canonical);
-      if (bound.has(sourcePath) || (source.has(sourcePath.slice(0, -4)) && present.has(sourcePath))) {
-        warnings.set(sourcePath, 'Ambiguous atlas alias. Kept the original path instead of choosing a material');
-        bound.delete(sourcePath);
-      } else if (!warnings.has(sourcePath)) {
-        bound.set(sourcePath, { canonical, tile: key, index: slot.index });
+      bind(sourcePath, canonical, key, slot.index);
+    }
+  }
+  // Both keys outlived their original image paths. Keep the source files in
+  // Bedrock: egg_bee is also a member of an independent atlas array.
+  const newItems: Record<string, string> = {};
+  const itemData = docs.get(items)?.texture_data;
+  const sourceEggs = !input?.unlisted && eggLayout(input?.id);
+  const targetEggs = eggLayout(targetId);
+  if (!docs.has(items) ? !warnings.has(items) : itemData && typeof itemData === 'object' && !Array.isArray(itemData)) {
+    for (const id of ['bee', 'wandering_trader']) {
+      if (id === 'bee' && (sourceEggs === 'trader-only' || targetEggs === 'trader-only')) continue;
+      const key = 'spawn_egg_' + id;
+      const legacy = 'textures/items/egg_' + id.replace('_', '');
+      const modern = 'textures/items/spawn_eggs/' + key;
+      if (!sourceEggs || (targetId && !targetEggs)) {
+        if (targetId && !itemData?.[key]) {
+          for (const stem of [legacy, modern]) {
+            if (present.has(stem + '.png')) warnings.set(stem + '.png', 'Unverified spawn egg layout. Original path preserved');
+          }
+        }
+        continue;
+      }
+      const current = sourceEggs === 'separate' ? modern : legacy;
+      const explicit = itemData && Object.hasOwn(itemData, key);
+      const value = explicit ? itemData[key]?.textures : current;
+      const path = readPath(Array.isArray(value) && value.length === 1 ? value[0] : value);
+      if (!targetId) {
+        for (const stem of [legacy, modern]) if (stem + '.png' !== path) hidden.add(stem + '.png');
+      }
+      if (!path || atlasFile(path) !== items) {
+        warnings.set(items, 'Unsupported spawn egg alias. No substitute chosen');
+        continue;
+      }
+      const sidecar = path.slice(0, -4) + '.texture_set.json';
+      if (!present.has(path) && !present.has(sidecar)) {
+        if (explicit) warnings.set(items, 'Referenced spawn egg image missing. Check the lower resource pack');
+        continue;
+      }
+      if (!targetId) {
+        bind(path, modern + '.png', key);
+      } else if (!explicit && (targetEggs === 'separate' ? modern : legacy) !== current) {
+        if (!present.has(path)) {
+          const set = parseTextureSetJson(strFromU8(itemSets.get(sidecar)!));
+          const ref = set?.color;
+          const color = ref && readPath(ref.startsWith('textures/') ? ref : current.slice(0, current.lastIndexOf('/') + 1) + ref);
+          if (!set?.colorUniform && (!color || !present.has(color))) {
+            warnings.set(sidecar, 'Missing spawn egg color. Kept the texture set without adding an atlas entry');
+            continue;
+          }
+        }
+        const table = output.get(items);
+        if (table) table[key] = { textures: current };
+        else newItems[key] = current;
+        custom.add(path);
       }
     }
   }
@@ -293,5 +366,5 @@ export function planBedrockAtlas(
     if (updated && !retained.length) dropped.add(file);
     else if (updated) changed.set(file, strToU8(JSON.stringify(retained, null, 2)));
   }
-  return { bound, hidden, custom, warnings, changed, dropped };
+  return { bound, hidden, custom, warnings, changed, dropped, newItems };
 }

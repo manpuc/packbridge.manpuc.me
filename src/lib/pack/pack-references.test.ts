@@ -852,3 +852,115 @@ it('resolves the two 1.14 flowers by the Bedrock array or the flattened key, nev
     }
   }
 });
+
+const eggRoles = [
+  ['bee', icons + 'egg_bee', icons + 'spawn_eggs/spawn_egg_bee'],
+  ['wandering_trader', icons + 'egg_wanderingtrader', icons + 'spawn_eggs/spawn_egg_wandering_trader'],
+];
+
+it.each(eggRoles)('follows the active %s spawn egg across Bedrock layouts and into Java', async (id, old, modern) => {
+  const key = 'spawn_egg_' + id;
+  const alias = tex + 'item/' + id + '_spawn_egg';
+  for (const [src, dst, active, inactive] of [
+    ['BE:1.21.50', 'BE:1.26.70', old, modern], ['BE:1.26.70', 'BE:1.21.50', modern, old],
+  ]) {
+    for (const reverse of [false, true]) {
+      const files: Files = {
+        [active + '.png']: first, [active + '_normal.png']: second,
+        [active + '.texture_set.json']: json({ 'minecraft:texture_set': {
+          color: active.split('/').pop(), normal: active.split('/').pop() + '_normal',
+        } }),
+      };
+      const single = await run(src, dst, files, { enablePbrConversion: true }, reverse);
+      expect(single.out[catalog]).toBeDefined();
+      expect(read(single.out[catalog]).texture_data[key].textures).toBe(active);
+      for (const [name, bytes] of Object.entries(files)) expect(single.out[name]).toEqual(bytes);
+
+      files[inactive + '.png'] = second;
+      files[catalog] = data({ egg_bee: { textures: [icons + 'egg_bee'] } });
+      const both = await run(src, dst, files, {}, reverse);
+      const defs = read(both.out[catalog]).texture_data;
+      expect(defs[key].textures).toBe(active);
+      expect(defs.egg_bee.textures).toEqual([icons + 'egg_bee']);
+      expect(both.out[active + '.png']).toEqual(first);
+      expect(both.out[inactive + '.png']).toEqual(second);
+      const java = await run(src, '1.21.5', files, { enablePbrConversion: true }, reverse);
+      expect(java.out[alias + '.png']).toEqual(first);
+      expect(java.out[alias + '_n.png']).toBeDefined();
+      expect(java.out[tex + 'item/wanderingtrader_spawn_egg.png']).toBeUndefined();
+      const tinted = await run(src, '1.21.4', files, { enablePbrConversion: true }, reverse);
+      expect(Object.keys(tinted.out).some(p => p.includes('_spawn_egg'))).toBe(false);
+      expect(tinted.report.details.some(d => d.status === 'skipped' && d.reason)).toBe(true);
+    }
+    const same = await run(src, src, { [active + '.png']: first });
+    expect(same.out[catalog]).toBeUndefined();
+    expect(same.out[active + '.png']).toEqual(first);
+  }
+});
+
+it('respects explicit spawn egg aliases, and never reactivates a stale color for a missing binding', async () => {
+  const [, old, modern] = eggRoles[1];
+  const alias = icons + 'custom_trader';
+  const files: Files = {
+    [catalog]: data({ spawn_egg_wandering_trader: { textures: alias } }),
+    [old + '.png']: first, [modern + '.png']: first, [alias + '.png']: second,
+  };
+  const { out } = await run('BE:1.21.50', 'BE:1.26.70', files);
+  expect(out[catalog]).toEqual(files[catalog]);
+  const java = await run('BE:1.21.50', '26.4.0', files);
+  expect(java.out[tex + 'item/wandering_trader_spawn_egg.png']).toEqual(second);
+  delete files[alias + '.png'];
+  const missing = await run('BE:1.21.50', '26.4.0', files);
+  expect(Object.keys(missing.out).some(p => p.includes('spawn_egg'))).toBe(false);
+  expect(missing.report.details.some(d => d.status === 'skipped' && d.reason)).toBe(true);
+});
+
+it('preserves the active spawn egg texture set when a separate image supplies the color', async () => {
+  const [, src] = eggRoles[1];
+  const files = {
+    [src + '.texture_set.json']: json({ 'minecraft:texture_set': { color: 'custom', normal: 'custom_normal' } }),
+    [icons + 'custom.png']: first, [icons + 'custom_normal.png']: second,
+  };
+  const { out } = await run('BE:1.21.50', 'BE:1.26.70', files, { enablePbrConversion: true });
+  expect(out[catalog]).toBeDefined();
+  expect(read(out[catalog]).texture_data.spawn_egg_wandering_trader.textures).toBe(src);
+  for (const [p, bytes] of Object.entries(files)) expect(out[p]).toEqual(bytes);
+  const je = await run('BE:1.21.50', '26.4.0', files, { enablePbrConversion: true });
+  expect(je.out[tex + 'item/wandering_trader_spawn_egg.png']).toEqual(first);
+  expect(je.out[tex + 'item/wandering_trader_spawn_egg_n.png']).toBeDefined();
+});
+
+it('rejects ambiguous spawn egg substitutions and keeps unrelated items and explicit singleton entries', async () => {
+  const [, old, modern] = eggRoles[1];
+  const item = icons + 'custom';
+  const files = { [old + '.png']: second, [modern + '.png']: second, [item + '.png']: first, [icons + 'stick.png']: first };
+  for (const [refs, chosen] of [[[item], first], [[old, modern], undefined]] as const) {
+    const { out, report } = await run('BE:1.21.50', '26.4.0', {
+      ...files, [catalog]: data({ spawn_egg_wandering_trader: { textures: refs } }),
+    });
+    expect(out[tex + 'item/stick.png']).toEqual(first);
+    expect(out[tex + 'item/wandering_trader_spawn_egg.png']).toEqual(chosen);
+    expect(out[tex + 'item/wanderingtrader_spawn_egg.png']).toBeUndefined();
+    if (!chosen) expect(report.details.some(x => x.warning && x.reason?.includes('spawn egg'))).toBe(true);
+  }
+});
+
+it('does not publish missing spawn egg material references or assume a layout for an unlisted release', async () => {
+  const [, old, modern] = eggRoles[1];
+  const set = old + '.texture_set.json';
+  const missing = await run('BE:1.21.50', 'BE:1.26.70', {
+    [set]: json({ 'minecraft:texture_set': { color: 'missing' } }), [icons + 'stick.png']: first,
+  });
+  expect(missing.out[catalog]).toBeUndefined();
+  expect(missing.out[set]).toBeDefined();
+  expect(missing.report.details.some(x => x.filename === set && x.warning)).toBe(true);
+  for (const [from, to, name] of [
+    ['1.17.0', '1.26.70', old], ['1.26.70', '1.26.71', modern], ['1.21.40', '1.26.60', old],
+  ]) {
+    const path = name + '.png';
+    const { out, report } = await run('BE:' + from, 'BE:' + to, { [path]: first });
+    expect(out[catalog]).toBeUndefined();
+    expect(out[path]).toEqual(first);
+    expect(report.details.some(x => x.filename === path && x.warning && x.reason?.includes('spawn egg'))).toBe(true);
+  }
+});
