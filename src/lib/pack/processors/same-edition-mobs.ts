@@ -3,7 +3,7 @@ import { parseJsonc } from '../metadata';
 import type { BedrockSource } from '../pack-input';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../versions';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
-import { bedrockMobReleases, copyDragonUnderside, projectCowMuzzle } from './mob-sheets';
+import { bedrockMobReleases, copyDragonUnderside, hasPigOverlay, projectCowMuzzle } from './mob-sheets';
 import type { planJavaEquipment } from './java-equipment';
 import { getBedrockModelBindings, getJavaCemBindings } from './model-texture-scope';
 import { projectLegacyHorse } from './legacy-horse';
@@ -13,7 +13,7 @@ import { bedrockMobSlots, javaMobSlots } from './same-edition-mob-paths';
 
 type Change = { target: string; bytes?: Uint8Array; warning?: string; skip?: string; archive?: boolean };
 type Entry = { path: string; stem: string; suffix: string; bytes: Uint8Array };
-type Family = { from: string; to: string; files: Entry[]; transform?: 'magma' | 'wolf' | 'dragon' | 'muzzle' };
+type Family = { from: string; to: string; files: Entry[]; transform?: 'magma' | 'wolf' | 'dragon' | 'muzzle' | 'pig' };
 
 const missing = 'No compatible mob slot in the target version; original file kept';
 const layout = 'Mob model or UV layout changed; original file kept for manual conversion';
@@ -35,28 +35,32 @@ export function isStaticMobMetadata(bytes: Uint8Array) {
   }
 }
 
-// 1.21.5 added 32 empty rows below these two sheets. No interpolation, and
-// never crop a painted row or an animation strip. Treat companions as a unit.
-function pigCanvas(files: Entry[], upgrade: boolean, changes: Map<string, Uint8Array>): boolean {
+// Java 1.21.5 and Bedrock pig.v3 keep the same seven boxes in the top half.
+// A separate Bedrock pass samples the saddle. Never flatten visible artwork.
+function pigCanvas(files: Entry[], upgrade: boolean, changes: Map<string, Uint8Array>, archive?: Set<string>): boolean {
   let width = 0;
   try {
-    for (const { path, bytes } of files) {
+    for (const file of files) {
+      const { path, bytes, suffix } = file;
+      if (suffix === '.texture_set.json') continue;
       if (path.endsWith('.mcmeta')) {
         if (!isStaticMobMetadata(bytes)) return false;
         continue;
       }
-      const size = getPngDimensions(bytes);
-      if (!size || size.width % 64 || (width && width !== size.width) ||
-          size.height !== (upgrade ? size.width / 2 : size.width) || size.width ** 2 > MAX_IMAGE_PIXELS ||
-          bytes[24] > 8) return false;
-      width = size.width;
-      const image = decodePngToRgbaSync(bytes);
-      if (!image || image.width !== width || image.height !== size.height) return false;
+      const image = readSheet(file, upgrade, width);
+      if (!image) return false;
+      width = image.width;
       const half = width * width * 2;
-      if (!upgrade && image.rgba.subarray(half).some(value => value !== 0)) return false;
+      if (!upgrade && image.rgba.subarray(half).some(value => value !== 0)) {
+        // Keep padding and unused PBR channels recoverable. A visible lower
+        // layer on the base skin would occupy a face missing from the old pig.
+        if (!archive || (!suffix.startsWith('_') && hasPigOverlay(image))) return false;
+        archive.add(path);
+      }
       const rgba = upgrade ? new Uint8Array(half * 2) : image.rgba.subarray(0, half);
       if (upgrade) rgba.set(image.rgba);
-      changes.set(path, encodeRgbaToPngSync(width, upgrade ? width : width / 2, rgba));
+      const encode = suffix.endsWith('.tga') ? encodeRgbaToTgaSync : encodeRgbaToPngSync;
+      changes.set(path, encode(width, upgrade ? width : width / 2, rgba));
     }
     return width !== 0;
   } catch {
@@ -129,7 +133,7 @@ function dragonWings(files: Entry[], downgrade: boolean, changes: Map<string, Ui
   }
 }
 
-function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 1 | 2) {
+function readSheet(file: Entry, upgrade: boolean, width: number) {
   const { bytes, suffix } = file;
   const tga = suffix.endsWith('.tga');
   const size = tga && bytes.length >= 18
@@ -138,7 +142,14 @@ function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 
   if (!size || !size.width || (width && width !== size.width) || size.width % 64 || size.width ** 2 > MAX_IMAGE_PIXELS ||
       size.height !== (upgrade ? size.width / 2 : size.width) || (!tga && bytes[24] > 8)) return null;
   const image = tga ? decodeTgaToRgba(bytes) : decodePngToRgbaSync(bytes);
-  if (!image || image.width !== size.width || image.height !== size.height) return null;
+  return image && image.width === size.width && image.height === size.height ? image : null;
+}
+
+function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 1 | 2) {
+  const { suffix } = file;
+  const tga = suffix.endsWith('.tga');
+  const image = readSheet(file, upgrade, width);
+  if (!image) return null;
   if (muzzleDepth) {
     const pixels = projectCowMuzzle(image, muzzleDepth, suffix.startsWith('_'));
     return pixels && { width: image.width, bytes: (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(image.width, image.width / 2, pixels) };
@@ -355,6 +366,8 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     (java || (!unlisted && bedrockMobReleases.includes(source) && bedrockMobReleases.includes(target)));
   const cows = new Set<string>();
   let customCow = false;
+  const pigBoundary = !java && crosses('1.26.50');
+  let customPig = false;
   const shared = new Set(equipment?.blocked);
   if ((legacyTarget || flattenCows) && spriteReferences) for (const path of spriteReferences) {
     if (path.startsWith(legacyTarget ? 'assets/minecraft/textures/entity/' : 'assets/minecraft/textures/entity/cow/')) shared.add(path.replace(/(?:_[ns])?\.png$/, ''));
@@ -382,13 +395,16 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       if (java && m) plan.set(path, { target: path });
       continue;
     }
-    if (flattenCows && !java && !customCow) {
+    if ((!java && flattenCows && !customCow) || (pigBoundary && enableModelConversion && !customPig)) {
       const local = path.replace(subpack, '');
       if (local !== path && local.startsWith('textures/entity/cow/')) customCow = true;
+      if (local !== path && local.startsWith('textures/entity/pig/')) customPig = true;
       if (/^(?:models|entity|render_controllers|materials)\/.+\.(?:json|material)$/.test(local)) {
         const refs = modelReferences(strFromU8(bytes));
-        customCow = !refs || /\/(?:cow|mooshroom)[._]/i.test(local) ||
+        customCow ||= !refs || /\/(?:cow|mooshroom)[._]/i.test(local) ||
           /"(?:geometry\.|controller\.render\.|minecraft:)?(?:cow|mooshroom)[._":]/i.test(refs);
+        customPig ||= !refs || /\/pig[._]/i.test(local) ||
+          /"(?:geometry\.|controller\.render\.|minecraft:)?pig[._":]/i.test(refs);
       }
     }
     if (wolfBoundary) {
@@ -480,13 +496,18 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       plan.set(path, { target: path, warning: 'Both zombie villager paths exist in this Java release. Active skin unverified; original kept' });
       continue;
     }
+    const pig = pigBoundary && stages?.[0][1] === 'pig/pig';
+    if (pig && (!enableModelConversion || nearby || unlisted)) {
+      plan.set(path, { target: path, warning: enableModelConversion ? unverified : 'Pig UV conversion requires model Beta; original kept' });
+      continue;
+    }
     const changed = java
       ? (crosses('1.21.5') && /^cow\/(?:cow|mooshroom|(?:red|brown)_mooshroom|mooshroom_(?:red|brown)|(?:temperate_cow|cow_temperate))$/.test(name)) ||
         (crosses('1.13.0') && (name.startsWith('horse/') || name.startsWith('equipment/horse_body/'))) ||
         (crosses('1.14.0') && /^(?:villager\/villager|zombie_villager\/zombie_villager)$/.test(name)) ||
         (crosses('1.19.3') && /^illager\/vex(?:_charging)?$/.test(name)) ||
         (crosses('1.20.3') && (name === 'bat' || name === 'bat/bat'))
-      : (crosses('1.26.50') && /^(?:cow\/(?:cow|mooshroom|brown_mooshroom)|pig\/(?:pig|pig_saddle)|rabbit\/(?:blackrabbit|brown|gold|salt|toast|white|white_splotched)|saddle)$/.test(name)) ||
+      : (crosses('1.26.50') && /^(?:cow\/(?:cow|mooshroom|brown_mooshroom)|pig\/pig_saddle|rabbit\/(?:blackrabbit|brown|gold|salt|toast|white|white_splotched)|saddle)$/.test(name)) ||
         (crosses('1.20.0') && /^vex\/vex(?:_charging)?$/.test(name)) ||
         (crosses('1.26.50') && name === 'ghast/ghast_shooting') ||
         (crosses('1.20.50') && (name === 'bat' || name === 'bat_v2')) ||
@@ -508,6 +529,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       continue;
     }
     const transform = crosses(java ? '1.21.4' : '1.21.50') && (from === 'slime/magmacube' || from === 'slime/magmacube_v2') ? 'magma'
+      : pig ? 'pig'
       : wolfBoundary && name === 'wolf/wolf_tame' ? 'wolf'
       : java && crosses('1.15.0') && /^enderdragon\/dragon(?:_eyes|_exploding)?$/.test(name) ? 'dragon' : undefined;
     if (!java && (incompleteReference(source, from ?? name) || incompleteReference(target, to ?? name) ||
@@ -569,9 +591,11 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   if (bindings.identifiers.has('minecraft:magma_cube') ||
       (override && [...families.keys()].some(k => subpack.test(k) && k.includes('/slime/magmacube')))) override = null;
   const moves = new Map<string, string | null>();
+  const pigOriginals = new Set<string>();
   for (const { from, to, files, transform } of families.values()) {
     const magmaUV = transform === 'magma';
     const muzzle = transform === 'muzzle';
+    const pig = transform === 'pig';
     const primary = files.filter(f => f.stem === from);
     const hasColor = primary.some(f => f.suffix === '.png' || f.suffix === '.tga');
     const protectedRef = [from, to, ...files.map(f => f.stem)].some(s =>
@@ -580,12 +604,19 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     // A minimum alone cannot identify the active skin when both names exist.
     if (unlisted && primary.length !== files.length) warning = unverified;
     const changes = new Map<string, Uint8Array>();
+    const ambiguous = (pig || muzzle) && (!hasColor ||
+      new Set(primary.map(f => f.suffix.replace(/\.(?:png|tga)$/, ''))).size !== primary.length);
+    if (pig) {
+      if (customPig || bindings.identifiers.has('minecraft:pig')) warning = custom;
+      else if (files.length !== primary.length) warning = 'Pig textures for both versions supplied; originals kept';
+      else if (ambiguous) warning = 'Missing or ambiguous pig texture or material; original files kept';
+      else warning ??= plan.get(from + '.texture_set.json')?.warning;
+    }
     if (muzzle) {
       const model = from.includes('mooshroom') ? /^(?:mooshroom|mushroom_cow)\d*$/ : /^cow\d*$/;
       if (customCow || [...bindings.identifiers].some(id => model.test(id))) warning = custom;
       else if (to !== from && cows.has(to)) warning = 'Existing flat cow texture or companion takes priority; original files kept';
-      else if (!hasColor || new Set(primary.map(f => f.suffix.replace(/\.(?:png|tga)$/, ''))).size !== primary.length ||
-          primary.some(f => plan.get(f.path)?.warning)) warning = 'Missing or ambiguous cow texture or material; original files kept';
+      else if (ambiguous || primary.some(f => plan.get(f.path)?.warning)) warning = 'Missing or ambiguous cow texture or material; original files kept';
     }
     if (transform === 'wolf') {
       const body = from.slice(0, -'_tame'.length);
@@ -635,7 +666,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     for (const file of primary) {
       if (warning) break;
       if (file.suffix === '.texture_set.json') {
-        const updated = !invalidSets.has(file.path) && material(file.bytes, from, to, magmaUV || muzzle, muzzle ? primary : undefined);
+        const updated = !invalidSets.has(file.path) && material(file.bytes, from, to, magmaUV || muzzle || pig, muzzle || pig ? primary : undefined);
         if (updated) changes.set(file.path, updated);
         else warning = custom;
       } else if (magmaUV || muzzle) {
@@ -657,6 +688,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         }
       }
     }
+    if (pig && !warning && !pigCanvas(primary, src > dst, changes, pigOriginals)) warning = layout;
     if (!hasColor && primary.length !== files.length) warning ??= 'Source mob color missing; alternate names kept';
     if (magma && warning) override = null;
     // A pack can already supply the 2:1 sheet under the unchanged name.
@@ -679,6 +711,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       }
       if (stem !== from) {
         plan.set(path, { target: path, skip: 'Primary mob texture for the source version is already present' });
+      } else if (pigOriginals.has(path)) {
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
+          warning: 'Unused lower pig pixels have no legacy slot. Full sheet archived' });
       } else if (muzzle) {
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
           warning: 'Partial cow projection. The flat head shows the muzzle front but has no separate side or cap faces.' });

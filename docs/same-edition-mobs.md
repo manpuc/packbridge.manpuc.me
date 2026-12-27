@@ -107,3 +107,16 @@ JE はアセットミラーと取得可能なレジストリ、旧版 ID は補�
 | BE 1.16.0 | [v1.16.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/tree/7df867b98480aae050d716b41d6eceb4e7c59326/entity) | 旧版の補助ミラー |
 | BE 1.14.0 | [v1.14.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/tree/69d79342ee8de908a64c8010c78b860400288af3/entity) | 旧版の補助ミラー |
 | BE 1.12.0 | [v1.12.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/tree/db6c57e9a7d5b470471c120dc966745e17266062/entity) | 旧版の補助ミラー |
+
+## Bedrock 温帯のブタ成体
+
+選択できる版では 1.21.50 までと 1.26.50 以降を分ける。両方の配布物に旧名が残っていても、有効な `client_entity` と描画条件から選ぶ。初出のパッチ番号をこの間の未調査版に当てはめない。
+
+| 参照した版 | 通常時の描画 | 鞍装着時 |
+| --- | --- | --- |
+| [1.21.50 の定義](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/entity/pig.entity.json) | [旧コントローラー](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/render_controllers/pig.render_controllers.json) が `textures/entity/pig/pig` を参照 | `pig/pig_saddle` を別の全身画像として選択 |
+| [1.26.50 の定義](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/entity/pig.entity.json) | [v4](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/render_controllers/pig.v4.render_controllers.json) の温帯成体は `textures/entity/pig/pig_v3` を参照 | [鞍の描画](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/render_controllers/saddle.render_controllers.json) が `textures/entity/saddle_v2` を別に参照 |
+
+[旧形状](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/pig.geo.json) と [新形状](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/models/entity/pig.v3.geo.json) の上側 64×32 に頭・鼻・胴・脚 4 本の計 42 面が同じ UV で収まる。脚 1 と 3 の鏡映も同じ。新しい 64×64 の鞍用ボックスは別の面。実画像の等倍率で上半分の RGBA を移し、色画像の下半分が可視なら切り落とさない。透明部の RGB や補助画像の余剰データは元ファイルを退避する。
+
+確認した資料は 1.20.0 以降の選択版 8 件の Mojang サンプルと [1.12.0](https://github.com/YozakuraStudios/MCBVanillaResourcePack/tree/db6c57e9a7d5b470471c120dc966745e17266062/) から 1.19.0 の選択版 5 件の補助資料。1.17.0、1.26.71、一覧外の下限宣言だけ、モデル設定 OFF、独自定義、両方の名前が共存、異なる密度、移行先で扱えない材質は元のまま理由を示す。子・暖帯・寒帯・装着状態をこの通常時の検査に含めない。実ゲームの材質と発色は要確認。

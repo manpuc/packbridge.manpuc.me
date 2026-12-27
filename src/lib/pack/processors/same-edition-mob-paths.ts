@@ -51,6 +51,7 @@ for (const state of ['exposed', 'oxidized', 'weathered']) {
   }
 }
 bedrock(['1.12.0', 'wolf/wolf_tame']);
+bedrock(['1.12.0', 'pig/pig'], ['1.26.50', 'pig/pig_v3']);
 for (const color of ['ashen', 'black', 'chestnut', 'rusty', 'snowy', 'spotted', 'striped', 'woods']) {
   for (const state of ['', '_angry', '_tame']) {
     const name = 'wolf/wolf_' + color + state;
@@ -334,7 +335,7 @@ available(bedrockMobSlots, '1.26.50', `
   nautilus/armor/nautilus_armor_netherite nautilus/nautilus nautilus/nautilus_baby nautilus/nautilus_saddle
   nautilus/zombie_nautilus nautilus/zombie_nautilus_coral panda/panda_aggressive_baby panda/panda_baby
   panda/panda_brown_baby panda/panda_lazy_baby panda/panda_playful_baby panda/panda_weak_baby
-  panda/panda_worried_baby parched/parched pig/pig_cold pig/pig_cold_baby pig/pig_temperate_baby pig/pig_v3
+  panda/panda_worried_baby parched/parched pig/pig_cold pig/pig_cold_baby pig/pig_temperate_baby
   pig/pig_warm pig/pig_warm_baby piglin/piglin_baby piglin/zombie_piglin_baby polar_bear/polar_bear_baby
   rabbit/rabbit_black rabbit/rabbit_black_baby rabbit/rabbit_brown rabbit/rabbit_brown_baby rabbit/rabbit_gold
   rabbit/rabbit_gold_baby rabbit/rabbit_salt rabbit/rabbit_salt_baby rabbit/rabbit_toast rabbit/rabbit_toast_baby
