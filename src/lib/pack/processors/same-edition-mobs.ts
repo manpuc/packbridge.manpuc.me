@@ -133,12 +133,16 @@ function dragonWings(files: Entry[], downgrade: boolean, changes: Map<string, Ui
   }
 }
 
+function sheetSize({ bytes, suffix }: Entry) {
+  return suffix.endsWith('.tga') && bytes.length >= 18
+    ? { width: bytes[12] | bytes[13] << 8, height: bytes[14] | bytes[15] << 8 }
+    : getPngDimensions(bytes);
+}
+
 function readSheet(file: Entry, upgrade: boolean, width: number) {
   const { bytes, suffix } = file;
   const tga = suffix.endsWith('.tga');
-  const size = tga && bytes.length >= 18
-    ? { width: bytes[12] | bytes[13] << 8, height: bytes[14] | bytes[15] << 8 }
-    : getPngDimensions(bytes);
+  const size = sheetSize(file);
   if (!size || !size.width || (width && width !== size.width) || size.width % 64 || size.width ** 2 > MAX_IMAGE_PIXELS ||
       size.height !== (upgrade ? size.width / 2 : size.width) || (!tga && bytes[24] > 8)) return null;
   const image = tga ? decodeTgaToRgba(bytes) : decodePngToRgbaSync(bytes);
@@ -320,7 +324,8 @@ function readMaterial(path: string, bytes: Uint8Array, shared: Set<string>) {
   const owner = path.slice(0, -'.texture_set.json'.length);
   for (const value of [data.color, data.normal, data.mer, data.heightmap]) {
     if (!value) continue;
-    const absolute = value.startsWith('textures/') ? value : path.slice(0, path.lastIndexOf('/') + 1) + value;
+    const absolute = value.startsWith('textures/')
+      ? (path.match(subpack)?.[0] ?? '') + value : path.slice(0, path.lastIndexOf('/') + 1) + value;
     const name = absolute.replace(/_(?:normal|heightmap|mers?)$/, '');
     if (owner !== name) shared.add(name);
   }
@@ -347,7 +352,9 @@ function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean,
     let changed = false;
     let reduceMap: string | undefined;
     const missing: string[] = [];
+    const excluded: string[] = [];
     for (const key of keys) {
+      if (magmaMaps && targetFormat === 'color' && key !== 'color') continue;
       const ref = set[key];
       if (targetFormat && key in set && (typeof ref !== 'string' || ref.startsWith('#'))) {
         // Uniform colors and normals cannot stand in for a projected skin.
@@ -362,24 +369,30 @@ function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean,
       if (typeof ref !== 'string' || ref.startsWith('#')) continue;
       const name = ref.replace(/^\.\//, '').replace(/(?:_(?:normal|heightmap|mers?))?(?:\.(?:png|tga))?$/, '');
       if (projected) {
-        // Keep the original set if a channel points outside this family,
-        // to a missing file, or to an ambiguous PNG/TGA pair.
+        // Require a unique color and never borrow channels from a different family.
         const local = ref.replace(/^\.\//, '').replace(/\.(png|tga)$/, '');
         const slot = local.startsWith('textures/') ? local : old.slice(0, -before.length) + local;
         if (targetFormat && key !== 'color' && (key === mers || key === mer
           ? slot !== old + '_mer' && slot !== old + '_mers' : slot !== old + '_' + key)) return null;
         const ext = ref.match(/\.(png|tga)$/)?.[0];
-        const peers = projected.filter(f => /\.(png|tga)$/.test(f.suffix) && f.path.slice(0, -4) === slot);
-        if (magmaMaps && !peers.length && key !== 'color') {
-          // Only a missing, canonical sibling. Never detach custom references.
-          delete set[key];
-          missing.push(key);
-          changed = true;
-          continue;
+        // Resolve pack-relative references in the owning subpack, including textures/ paths.
+        const peer = from.slice(0, -old.length) + slot;
+        const peers = projected.filter(f => f.path === peer + '.png' || f.path === peer + '.tga');
+        const channel = magmaMaps && key !== 'color';
+        const selected = channel && ext ? peers.find(f => f.path.endsWith(ext)) : peers.length === 1 ? peers[0] : undefined;
+        if (channel) {
+          // A missing or ambiguous local channel cannot invalidate a unique color.
+          for (const f of peers) if (f !== selected) excluded.push(f.path);
+          if (!selected) {
+            delete set[key];
+            missing.push(key);
+            changed = true;
+            continue;
+          }
         }
-        if (peers.length !== 1 || (ext && !peers[0].path.endsWith(ext)) || (key === 'color') !== (slot === old)) return null;
-        if (targetFormat === 'mer' && key === mers) reduceMap = peers[0].path;
-        if (key !== 'color') magmaMaps?.set(peers[0].path, reduceMap === peers[0].path ? mer : key);
+        if (!selected || (ext && !selected.path.endsWith(ext)) || (key === 'color') !== (slot === old)) return null;
+        if (targetFormat === 'mer' && key === mers) reduceMap = selected.path;
+        if (channel) magmaMaps.set(selected.path, reduceMap === selected.path ? mer : key);
       }
       if (name === old) set[key] = ref.replace(old, next);
       else if (name === before) set[key] = ref.replace(before, after);
@@ -400,7 +413,7 @@ function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean,
         delete set[mers];
       }
     }
-    return { bytes: changed ? strToU8(JSON.stringify(json, null, 2)) : bytes, reduceMap, dropSubsurface, missing, json };
+    return { bytes: changed ? strToU8(JSON.stringify(json, null, 2)) : bytes, reduceMap, dropSubsurface, missing, excluded, json };
   } catch {
     return null;
   }
@@ -508,7 +521,8 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const knownSheets = !java && !unlisted && sheetRelease(source) && sheetRelease(target);
   const olderMagmaMaterial = knownSheets && src < dst && crosses('1.17.0');
   const flattenCows = enableModelConversion && src < dst && (java || knownSheets) && crosses(java ? '1.21.5' : '1.26.50');
-  const brownBoundary = enableModelConversion && knownSheets && (source === '1.12.0' || target === '1.12.0');
+  const inactiveBrown = !java && !unlisted && source === '1.12.0';
+  const brownBoundary = inactiveBrown || (enableModelConversion && knownSheets && target === '1.12.0');
   const cows = new Set<string>();
   let customCow = false;
   const pigBoundary = !java && crosses('1.26.50');
@@ -521,6 +535,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     if (path.startsWith(legacyTarget ? 'assets/minecraft/textures/entity/' : 'assets/minecraft/textures/entity/cow/')) shared.add(path.replace(/(?:_[ns])?\.png$/, ''));
   }
   if (equipment) for (const path of equipment.aliases.values()) shared.delete(path.slice(0, -4));
+  const layerColors = new Set<string>();
   const invalidSets = new Set<string>();
   const wolfBoundary = !java && crosses('1.20.80');
   const wolfSkins = new Map<string, Uint8Array>();
@@ -568,7 +583,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       }
     }
     if (!java && path.endsWith('.texture_set.json')) {
-      const data = readMaterial(path.replace(subpack, ''), bytes, shared);
+      const data = readMaterial(path, bytes, shared);
       if (!data) invalidSets.add(path);
       if (wolfBoundary && /\/wolf\/wolf(?:_tame)?\.texture_set\.json$/.test(path)) {
         const fullName = path.slice(0, -'.texture_set.json'.length);
@@ -616,6 +631,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     }
     const [, root, dir, file, suffix] = m;
     const name = dir === 'entity/' ? file : dir + file;
+    if (subpack.test(root) && (suffix === '.png' || suffix === '.tga')) layerColors.add(stem(root, name));
     const legacy = legacyTarget && incompatibleLegacySkin(name, enableModelConversion);
     if (legacy) {
       incompatible.set(path, { skin: stem(root, name), bytes, ...legacy });
@@ -624,10 +640,6 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const stages = slots.get(name);
     const from = stages?.findLast(([id]) => src <= rank.get(id)!)?.[1];
     const to = stages?.findLast(([id]) => dst <= rank.get(id)!)?.[1];
-    if (enableModelConversion && !java && !knownSheets && /^cow\/(?:cow|mooshroom|brown_mooshroom)(?:_v2)?$/.test(name)) {
-      plan.set(path, { target: path, warning: unverified });
-      continue;
-    }
     if ((flattenCows || brownBoundary) && name.startsWith('cow/')) {
       // Only the active temperate adult and the two adult mooshroom
       // coats have a flat equivalent. Names can stay equal across the UV change.
@@ -639,13 +651,18 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         else if (/^cow\/(?:(?:red|brown)_mooshroom|mooshroom_(?:red|brown))$/.test(name)) flat = to;
       }
       if (!java && flattenCows && /^cow\/(?:cow|mooshroom|brown_mooshroom)_v2$/.test(name)) flat = name.slice(0, -3);
-      if (brownBoundary && !flattenCows && name === 'cow/brown_mooshroom') flat = name;
+      if (brownBoundary && !flattenCows && (name === 'cow/brown_mooshroom' ||
+          (name === 'cow/brown_mooshroom_v2' && inactiveBrown))) flat = name;
       if (flat) {
         const group: Family = families.get(key) ?? { from: key, to: stem(root, flat), files: [], transform: 'muzzle' };
         group.files.push({ path, stem: key, suffix, bytes });
         families.set(key, group);
         continue;
       }
+    }
+    if (enableModelConversion && !java && !knownSheets && /^cow\/(?:cow|mooshroom|brown_mooshroom)(?:_v2)?$/.test(name)) {
+      plan.set(path, { target: path, warning: unverified });
+      continue;
     }
     if (java && source === '1.8.0' && name === 'zombie/zombie_villager' && to) {
       plan.set(path, { target: path, warning: 'Both zombie villager paths exist in this Java release. Active skin unverified; original kept' });
@@ -717,8 +734,15 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const magmaBoundary = !java && (crosses('1.21.50') || crosses('1.26.50') || olderMagmaMaterial);
   if (!families.size && !incompatible.size && !(magmaBoundary && models.length)) return plan;
 
-  const bindings = java ? getJavaCemBindings(models)
-    : getBedrockModelBindings(models.map(([path, bytes]) => [path.replace(subpack, ''), bytes]));
+  const bindings = java ? getJavaCemBindings(models) : getBedrockModelBindings(models);
+  // A subpack can read the root in the absence of a local color, never a sibling.
+  const rootReads = new Set<string>();
+  if (!java) for (const ref of [...bindings.textures, ...shared]) {
+    if (subpack.test(ref) && !layerColors.has(ref)) rootReads.add(ref.replace(subpack, ''));
+  }
+  const referenced = (key: string) => bindings.textures.has(key) || shared.has(key);
+  const boundTexture = (path: string) => referenced(path) ||
+    (subpack.test(path) ? referenced(path.replace(subpack, '')) : rootReads.has(path));
   for (const [path, { skin, id, reason, equine, unbound, bytes }] of incompatible) {
     const bound = bindings.textures.has(skin) || shared.has(skin) ||
       [...bindings.identifiers].some(name => {
@@ -760,7 +784,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const hold = (path: string, skip: string) => {
     plan.set(path, { target: path, archive: true, skip });
     moves.set(path, null);
-    if (/\.(png|tga)$/.test(path)) moves.set(path.slice(0, -4), null);
+    if (/\.(png|tga)$/.test(path) && !moves.has(path.slice(0, -4))) moves.set(path.slice(0, -4), null);
   };
   const pigOriginals = new Set<string>();
   for (const { from, to, files, transform } of families.values()) {
@@ -769,16 +793,15 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const pig = transform === 'pig';
     const primary = files.filter(f => f.stem === from);
     const hasColor = primary.some(f => f.suffix === '.png' || f.suffix === '.tga');
-    const protectedRef = [from, to, ...files.map(f => f.stem)].some(s =>
-      bindings.textures.has(s.replace(subpack, '')) || shared.has(s.replace(subpack, '')));
+    const protectedRef = [from, to, ...files.map(f => f.stem)].some(boundTexture);
     let warning = protectedRef ? custom : undefined;
     // A minimum alone cannot identify the active skin when both names exist.
     if (unlisted && primary.length !== files.length) warning = unverified;
     const changes = new Map<string, Uint8Array>();
     const magma = magmaBoundary && /\/slime\/magmacube(?:_v2)?$/.test(from);
     const magmaSheet = magma && knownSheets && (magmaUV || olderMagmaMaterial);
-    const ambiguous = (pig || muzzle || magmaSheet) && (!hasColor ||
-      new Set(primary.map(f => f.suffix.replace(/\.(?:png|tga)$/, ''))).size !== primary.length);
+    const ambiguous = (entries = primary) => !hasColor ||
+      new Set(entries.map(f => f.suffix.replace(/\.(?:png|tga)$/, ''))).size !== entries.length;
     const mounted = pigSaddle?.from === from;
     if (pig) {
       if (customPig || bindings.identifiers.has('minecraft:pig') || (mounted && customSaddle)) warning = custom;
@@ -787,28 +810,31 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         for (const { path } of files) hold(path, 'Inactive pig sheet or companion. Expected ' + from);
         continue;
       } else if (files.length !== primary.length && !warning) warning = 'Pig textures for both versions supplied; originals kept';
-      else if (ambiguous) warning ??= 'Missing or ambiguous pig texture or material; original files kept';
+      else if (ambiguous()) warning ??= 'Missing or ambiguous pig texture or material; original files kept';
       else warning ??= plan.get(from + '.texture_set.json')?.warning;
     }
     if (muzzle) {
+      // 1.12 has no brown slot. Neither a second encoding nor a geometry
+      // file can make a dormant coat active. Respect actual texture consumers.
+      if (inactiveBrown && !protectedRef) {
+        for (const { path } of files) hold(path, 'Inactive brown mooshroom texture. Bedrock 1.12 only references the red coat');
+        continue;
+      }
       const model = from.includes('mooshroom') ? /^(?:mooshroom|mushroom_cow)\d*$/ : /^cow\d*$/;
       if (customCow || [...bindings.identifiers].some(id => model.test(id))) warning = custom;
       else if (to !== from && cows.has(to)) warning = 'Existing flat cow texture or companion takes priority; original files kept';
-      else if (ambiguous) warning = 'Missing or ambiguous cow texture or material; original files kept';
-      if (!warning && brownBoundary && to.endsWith('/cow/brown_mooshroom')) {
-        const reason = target === '1.12.0' ? 'Bedrock 1.12 has no separate brown mooshroom texture'
-          : 'Inactive brown mooshroom texture. Bedrock 1.12 only references the red coat';
-        for (const { path } of files) hold(path, reason);
+      else if (ambiguous()) warning = 'Missing or ambiguous cow texture or material; original files kept';
+      if (!warning && target === '1.12.0' && to.endsWith('/cow/brown_mooshroom')) {
+        for (const { path } of files) hold(path, 'Bedrock 1.12 has no separate brown mooshroom texture');
         continue;
       }
     }
     if (transform === 'wolf') {
       const body = from.slice(0, -'_tame'.length);
       const skin = wolfSkins.get(body + '.png');
-      const local = body.replace(subpack, '');
       if (!enableModelConversion) warning = 'Wolf fur alpha conversion requires model Beta; originals kept';
       else if (customWolf || bindings.identifiers.has('minecraft:wolf') || bindings.identifiers.has('wolf') ||
-          bindings.textures.has(local) || shared.has(local) || shared.has(body) || shared.has(from)) warning = custom;
+          boundTexture(body)) warning = custom;
       for (const file of files) {
         if (file.suffix !== '.tga' && file.suffix !== '.png') continue;
         let bytes: Uint8Array | undefined;
@@ -845,14 +871,6 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       else if (!enableModelConversion) warning = 'Magma cube UV conversion requires model Beta; original files kept';
       else if (!hasColor) warning = 'Source magma cube color missing; original files kept';
     }
-    if (magma && knownSheets && !warning && !override && !hasColor && primary.length < files.length) {
-      for (const f of files) {
-        if (f.stem !== from) hold(f.path, 'Inactive magma texture. Expected ' + from);
-        else plan.set(f.path, { target: f.path, warning: 'Source magma color missing; original companion kept' });
-      }
-      continue;
-    }
-    if (magmaSheet && ambiguous) warning ??= 'Missing or ambiguous magma texture or material; original files kept';
     const targetFormat = (!java && muzzle) || magmaSheet
       ? dst > rank.get('1.17.0')! ? 'color' : dst > rank.get('1.21.50')! ? 'mer' : 'mers'
       : undefined;
@@ -869,10 +887,15 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         muzzle || pig || magmaSheet ? primary : undefined, targetFormat, magmaMaps);
       if (!active) warning = custom;
     }
-    if (magmaSheet) primary.sort((a, b) => Number(a.suffix.startsWith('_')) - Number(b.suffix.startsWith('_')));
+    if (magmaSheet) {
+      for (const path of active?.excluded ?? []) withheld.set(path, 'Ambiguous or unselected magma material image');
+      const selected = primary.filter(f => !withheld.has(f.path) && !(targetFormat === 'color' && f.suffix.startsWith('_')));
+      if (ambiguous(selected)) warning ??= 'Missing or ambiguous magma texture or material; original files kept';
+      primary.sort((a, b) => Number(a.suffix.startsWith('_')) - Number(b.suffix.startsWith('_')));
+    }
     for (const file of primary) {
       if (warning) break;
-      if (file === set || (targetFormat === 'color' && file.suffix.startsWith('_'))) continue;
+      if (file === set || withheld.has(file.path) || (targetFormat === 'color' && file.suffix.startsWith('_'))) continue;
       if (magmaUV || muzzle) {
         try {
           if (file.suffix.endsWith('.mcmeta')) {
@@ -912,23 +935,33 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         } else warning = pigSaddleCanvas(primary, skin.files, src > dst, changes);
       } else if (!pigCanvas(primary, src > dst, changes, pigOriginals)) warning = layout;
     }
-    if (!hasColor && primary.length !== files.length) warning ??= 'Source mob color missing; alternate names kept';
-    if (magma && warning) override = null;
-    // A pack can already supply the 2:1 sheet under the unchanged name.
-    // Only an incompatible square color would bind to the wrong faces.
-    const raised = muzzle && from === to && warning === layout &&
+    if (!hasColor && primary.length !== files.length) warning ??= magma && knownSheets
+      ? 'Source magma color missing; original companion kept' : 'Source mob color missing; alternate names kept';
+    // Failure in one layer cannot veto an unrelated layer's UV conversion.
+    if (magma && warning && override) override = null;
+    // Keep pre-supplied 2:1 sheets. A square sheet at the same path would bind to the wrong faces.
+    const incompatibleSquare = from === to && ((muzzle && warning === layout) ||
+      (magmaSheet && magmaUV && src < dst && warning && !protectedRef && override !== null)) &&
       primary.some(f => {
-        if (f.suffix !== '.png') return false;
-        const size = getPngDimensions(f.bytes);
+        if (f.suffix !== '.png' && f.suffix !== '.tga') return false;
+        const size = sheetSize(f);
         return size && size.width === size.height && size.width % 64 === 0;
       });
-    const suffixes = new Set(primary.map(f => f.suffix));
+    const suffixes = new Set(primary.filter(f => !withheld.has(f.path)).map(f => f.suffix));
     for (const { path, stem, suffix } of files) {
+      // Even an orphaned material cannot be loaded on a pre-texture-set target.
+      if (targetFormat === 'color' && suffix !== '.png' && suffix !== '.tga' &&
+          (!warning || (magma && !boundTexture(stem)))) {
+        hold(path, 'Texture sets require Bedrock 1.16.100 or later');
+        continue;
+      }
       if (warning) {
-        if (sharedMagma) {
+        if (magma && knownSheets && stem !== from && !boundTexture(stem)) {
+          hold(path, 'Inactive magma texture. Expected ' + from);
+        } else if (sharedMagma || (magma && incompatibleSquare)) {
           // Neither an incompatible square sheet nor its dormant alias is a conversion.
           hold(path, warning);
-        } else if (raised) {
+        } else if (incompatibleSquare) {
           plan.set(path, { target: path, archive: true, skip: 'Cannot bind a nonstandard raised muzzle sheet to a flat cow face' });
         } else if (legacyTarget && magmaUV && warning !== custom) {
           plan.set(path, { target: path, archive: true, skip: warning + '. The underlying pack supplies the 1.12.2 magma cube.' });
@@ -944,15 +977,12 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       } else if (pigOriginals.has(path)) {
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
           warning: 'Unused lower pig pixels have no legacy slot. Full sheet archived' });
-      } else if (targetFormat === 'color' && suffix !== '.png' && suffix !== '.tga') {
-        hold(path, 'Texture sets require Bedrock 1.16.100 or later');
-        continue;
       } else if (withheld.has(path)) {
         hold(path, withheld.get(path)!);
         continue;
       } else if (path === set?.path && active && (active.missing.length || withheld.size)) {
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
-          warning: 'Omitted missing or incompatible magma material channels. Original set archived.' });
+          warning: 'Omitted missing, incompatible or unselected magma material images. Original set archived.' });
       } else if (magmaSheet && active?.dropSubsurface && (path === set?.path || path === active.reduceMap)) {
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
           warning: 'Converted magma material to MER. Target has no subsurface channel.' });

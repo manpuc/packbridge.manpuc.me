@@ -546,7 +546,8 @@ export async function convertBuffer(
   // Resolve its owner before PBR and animation lookup, not after writing files.
   if (direction === 'bedrock-to-java' && bedrockAtlas) {
     for (const [path, slot] of bedrockAtlas.bound) {
-      if (!slot.face || (!slot.peers?.length && !bedrockAtlas.warnings.has(path))) continue;
+      // A single declared strip also needs archiving when its only target is absent.
+      if (!slot.face || (!slot.strip && !slot.peers?.length && !bedrockAtlas.warnings.has(path))) continue;
       const missing: string[] = [];
       const [first, ...peers] = [slot, ...(slot.peers ?? [])].filter(face => {
         const sprite = getTargetContext(face.canonical, direction);

@@ -2662,3 +2662,69 @@ it('isolates an unresolved campfire from a valid table top when the flipbook doc
   expect(out[tex + 'block/fletching_table_top.png']).toEqual(first);
   expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
 });
+
+it.each([true, false])('selects active fletching flipbooks per face before PBR and static defaults, fallback=%s', async fallback => {
+  const a = blocks + 'anim_top', b = blocks + 'anim_shared';
+  const tiles = linkedSprites.slice(2, 5);
+  const timing = tiles.map(([, tile], i) => ({
+    atlas_tile: tile, flipbook_texture: i ? b : a, ticks_per_frame: 3 + i, frames: [2, i, 0],
+  }));
+  const files: Files = {
+    [commandBook]: json(timing), [a + '.png']: image(16, 48, 77), [b + '.png']: image(16, 48, 88),
+    [b + '_normal.png']: image(16, 48, 117), [terrain]: data({ fletching_table_top: { textures: blocks + 'inactive' } }),
+    [blocks + 'inactive.png']: first,
+  };
+  if (fallback) for (const [, , stem] of tiles) files['textures/' + stem + '.png'] = second;
+  for (const reverse of [true, false]) {
+    const { out, report } = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion: true }, reverse);
+    for (const [i, [je, , stem]] of tiles.entries()) {
+      const dest = tex + je;
+      expect(out[dest + '.png']).toEqual(files[(i ? b : a) + '.png']);
+      const animation = { frametime: 3 + i, frames: [2, i, 0] };
+      expect(read(out[dest + '.png.mcmeta']).animation).toMatchObject(animation);
+      if (i) expect(read(out[dest + '_n.png.mcmeta']).animation).toMatchObject(animation);
+      if (fallback) expect(report.details.find(d => d.filename === 'textures/' + stem + '.png')?.status).toBe('skipped');
+    }
+    expect(out[tex + 'block/fletching_table_side_n.png']).toEqual(out[tex + 'block/fletching_table_front_n.png']);
+  }
+});
+
+it('does not activate a static fletching fallback on an ambiguous or missing strip', async () => {
+  const tile = 'fletching_table_top', stem = blocks + 'fletcher_table_top';
+  for (const paths of [['absent'], ['one', 'two'], ['two', 'one']]) {
+    const { out, report } = await run('BE:1.26.70', '26.4.0', {
+      [commandBook]: json(paths.map(p => ({ atlas_tile: tile, flipbook_texture: blocks + p, ticks_per_frame: 2 }))),
+      [stem + '.png']: first, [blocks + 'one.png']: first, [blocks + 'two.png']: second,
+      [blocks + 'fletcher_table_side2.png']: second,
+    });
+    expect(out[tex + 'block/fletching_table_top.png']).toBeUndefined();
+    expect(out[tex + 'block/fletching_table_side.png']).toEqual(second);
+    expect(report.details.some(d => d.warning && d.reason?.includes(tile))).toBe(true);
+  }
+});
+
+it('archives single-face fletching strips, their channels and idle defaults before Java 1.14', async () => {
+  const tile = 'fletching_table_top', stem = blocks + 'fletcher_table_top';
+  for (const strip of [blocks + 'anim_top', stem]) {
+    const images: Files = {
+      [stem + '.png']: first, [strip + '.png']: image(16, 48, 67),
+      [strip + '_normal.png']: image(16, 48, 97), [strip + '_mer.png']: image(16, 48, 131),
+    };
+    const files = {
+      [commandBook]: json([{ atlas_tile: tile, flipbook_texture: strip, ticks_per_frame: 7 }]),
+      [blocks + 'stone.png']: second, ...images,
+    };
+    for (const reverse of [false, true]) {
+      const { out, report } = await run('BE:1.26.70', reverse ? '1.13.0' : '1.12.2', files,
+        { enablePbrConversion: reverse }, reverse);
+      for (const [path, bytes] of Object.entries(images)) {
+        expect(out['packbridge-originals/' + path], path).toEqual(bytes);
+        expect(report.details.filter(d => d.filename === path)).toMatchObject([{ status: 'skipped', warning: true }]);
+      }
+      expect(Object.keys(out).filter(p => p.startsWith(tex) && !p.endsWith('/'))).toEqual([tex + (reverse ? 'block/' : 'blocks/') + 'stone.png']);
+    }
+    const { out } = await run('BE:1.26.70', '1.14.0', files, { enablePbrConversion: true });
+    expect(out[tex + 'block/fletching_table_top.png']).toEqual(images[strip + '.png']);
+    expect(read(out[tex + 'block/fletching_table_top_n.png.mcmeta']).animation.frametime).toBe(7);
+  }
+});
