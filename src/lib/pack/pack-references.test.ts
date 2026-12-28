@@ -2078,6 +2078,8 @@ it.each([true, false])('bases the Java 1.8 block on the active Bedrock material,
   for (const good of [true, false]) {
     const bad = image(16, 9, 39);
     const { out } = await run('BE:1.26.70', '1.8.0', {
+      'manifest.json': json({ format_version: 2, header: { min_engine_version: [1,26,70] },
+        modules: [{ type: 'resources' }], subpacks: [{ folder_name:'large', name:'Large' }] }),
       [blocks + 'stone.png']: first, [front]: good ? bad : second,
       [folder + front]: good ? first : bad, [folder + blocks + 'dirt.png']: second,
       ['subpacks/inactive/' + front]: second,

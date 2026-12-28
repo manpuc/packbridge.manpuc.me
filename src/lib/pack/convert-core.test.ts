@@ -3078,7 +3078,7 @@ describe('convertBuffer', () => {
     expect(JSON.parse(strFromU8(bToS14['assets/minecraft/sounds.json']))['entity.zombie_pigman.ambient']).toBeDefined();
   });
 
-  it('preserves subpacks in bedrock-to-bedrock and merges richest subpack safely in bedrock-to-java (#1, #12)', async () => {
+  it('preserves subpacks in bedrock-to-bedrock and merges the selected subpack safely in bedrock-to-java (#1, #12)', async () => {
     const manifest = strToU8(JSON.stringify({
       format_version: 2,
       header: { name: 'SubpackPack', description: 'SP', uuid: '11111111-1111-4111-8111-111111111111', version: [1, 0, 0], min_engine_version: [1, 20, 0] },
@@ -3110,15 +3110,15 @@ describe('convertBuffer', () => {
     expect(b2b['subpacks/high_res/textures/blocks/stone.png']).toBeDefined();
     expect(b2b['textures/blocks/stone.png']).toBeDefined();
 
-    // bedrock-to-java: richest subpack ('high') overrides root stone.png, 'high_res' is skipped
+    // bedrock-to-java: selected subpack ('high') overrides root stone.png, 'high_res' is skipped
     const b2j = await convertBuffer(toArrayBuffer(inputZip), 'sp.mcpack', {
-      ...baseOptions,
+      ...baseOptions, selectedSubpackFolder: 'high',
       direction: 'bedrock-to-java',
       javaVersionId: '1.21.4',
     });
     const b2jOut = unzipSync(b2j.buffer);
     expect(decodePngToRgbaSync(b2jOut['assets/minecraft/textures/block/stone.png'])!.rgba[0]).toBe(200);
-    expect(b2j.report.details.some((d) => d.status === 'skipped' && d.reason?.includes('Inactive subpack tier (high_res)'))).toBe(true);
+    expect(b2j.report.details.some((d) => d.status === 'skipped' && d.subpackReason === 'subpackUnselected' && d.filename.startsWith('subpacks/high_res/'))).toBe(true);
   });
 
   it('keeps snow.png as snow.png and maps tallgrass/grass/short_grass across versions (#2, #3)', async () => {

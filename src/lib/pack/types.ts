@@ -1,3 +1,4 @@
+import type { AppliedSubpack, InvalidSubpack, SubpackSkip } from './subpacks';
 import type { InputWarning } from './pack-input';
 
 export type PackType = 'java' | 'bedrock';
@@ -7,6 +8,7 @@ export interface ConversionResult {
   status: 'converted' | 'skipped' | 'error';
   warning?: boolean;
   reason?: string;
+  subpackReason?: SubpackSkip;
   outputPath?: string;
 }
 
@@ -31,6 +33,8 @@ export type WorkerErrorFileCategory = 'worker_script' | 'app_asset' | 'other_scr
 
 export interface PackReport {
   inputWarnings?: InputWarning[];
+  subpack?: AppliedSubpack;
+  invalidSubpacks?: InvalidSubpack[];
   totalFiles: number;
   convertedCount: number;
   skippedCount: number;
@@ -50,6 +54,8 @@ export interface ConversionOptions {
   bedrockVersionId?: string;
   sourceJavaVersionId?: string;
   sourceBedrockVersionId?: string;
+  selectedSubpackFolder?: string | null;
+  extractBaseOnly?: boolean;
   enableGuiConversion: boolean;
   enableAudioReencode: boolean;
   enableModelConversion?: boolean;

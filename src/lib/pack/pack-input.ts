@@ -1,6 +1,7 @@
 import { strFromU8 } from 'fflate';
 import { detectAudioFormat } from './processors/audio';
 import { getPngDimensions } from './processors/image';
+import { inspectSubpacks } from './subpacks';
 import { parseJsonc } from './metadata';
 import type { PackType } from './types';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS, getBedrockVersionByEngineVersion, javaFormatRange } from './versions';
@@ -21,7 +22,7 @@ export function resourceEdition(path: string, declared = false): PackType | unde
         /^(?:font\/.+\.(?:ttf|otf|bin|zip)|shaders\/.+\.(?:json|fsh|vsh|glsl))$/i.test(asset)) return 'java';
     return;
   }
-  const be = path.replace(/^subpacks\/[^/]+\//, '');
+  const be = path.replace(/^subpacks\/[^/]+\//i, '');
   if (/^textures\/.+\.(?:png|tga|jpe?g|webp|texture_set\.json)$/i.test(be) &&
       (declared || /^textures\/(?:blocks?|items?|entity|gui|ui|models|environment|particle|painting|font|map|misc|trims|colormap|title|effects|persona)\//i.test(be)) ||
       /^(?:textures\/(?:terrain_texture|item_texture|flipbook_textures)|blocks|sounds|sounds\/sound_definitions|(?:texts\/)?splashes)\.json$/i.test(be) ||
@@ -83,11 +84,13 @@ export type InputWarning = 'warnInvalidMetadata' | 'warnMissingMetadata' | 'warn
 export interface PackIndex {
   root: string;
   fileKeys: string[];
+  directoryKeys?: string[];
   packMcmetaText: string | null;
   manifestText: string | null;
 }
 
-export function inspectPack({ root, fileKeys, packMcmetaText, manifestText }: PackIndex, files?: Record<string, Uint8Array>) {
+export function inspectPack(index: PackIndex, files?: Record<string, Uint8Array>) {
+  const { root, fileKeys, packMcmetaText, manifestText } = index;
   const je = decode(packMcmetaText);
   const be = decode(manifestText);
   const range = je?.pack != null && typeof je.pack === 'object' ? javaFormatRange(je.pack) : undefined;
@@ -183,6 +186,7 @@ export function inspectPack({ root, fileKeys, packMcmetaText, manifestText }: Pa
   });
   return {
     root, je, be, resource, engine, bedrockDeclared, range, editions, warnings, overlays,
+    subpacks: inspectSubpacks(index, be),
     javaDefault: choices[0], javaChoices: javaDeclared ? choices : JAVA_VERSIONS, bedrockChoices,
   };
 }

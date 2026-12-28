@@ -74,6 +74,7 @@ const IosSwitch = ({
 };
 
 interface TargetControlsProps {
+  children?: React.ReactNode;
   direction: ConversionDirection;
   setDirection: (d: ConversionDirection) => void;
   selectedJavaVersion: string;
@@ -90,6 +91,7 @@ interface TargetControlsProps {
 }
 
 export function TargetControls({
+  children,
   direction,
   setDirection,
   selectedJavaVersion,
@@ -203,11 +205,13 @@ export function TargetControls({
           </select>
         </div>
       </div>
+      {children}
     </div>
   );
 }
 
 interface BetaFeaturesSectionProps {
+  baseOnly?: { checked: boolean; onChange: (v: boolean) => void };
   direction: ConversionDirection;
   enableGuiConversion: boolean;
   setEnableGuiConversion: (v: boolean) => void;
@@ -223,6 +227,7 @@ interface BetaFeaturesSectionProps {
 }
 
 export function BetaFeaturesSection({
+  baseOnly,
   direction,
   enableGuiConversion,
   setEnableGuiConversion,
@@ -244,6 +249,7 @@ export function BetaFeaturesSection({
     enablePbrConversion,
     enableModelConversion,
     crossEdition && enableFontConversion,
+    baseOnly?.checked,
   ].filter(Boolean).length;
 
   return (
@@ -291,6 +297,15 @@ export function BetaFeaturesSection({
       <div className="t-acc-panel" data-open={isBetaExpanded ? "true" : "false"}>
         <div className="t-acc-panel-inner">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingTop: '8px' }}>
+            {baseOnly && (
+              <BetaOptionItem
+                id="base-only"
+                label={t.extractBaseOnly}
+                checked={baseOnly.checked}
+                onChange={baseOnly.onChange}
+                warningText={t.baseOnlyDescription}
+              />
+            )}
             <BetaOptionItem
               id="gui"
               label={t.enableGuiConversion || 'Enable GUI Conversion'}

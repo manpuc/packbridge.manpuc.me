@@ -2064,6 +2064,7 @@ footer {
 }
 
 .converter-story {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2088,6 +2089,7 @@ footer {
 }
 
 .converter-message {
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 1.5;
   font-weight: 600;
@@ -2140,6 +2142,11 @@ footer {
   background-color: var(--color-track-bg);
   min-height: 44px;
   font-weight: 600;
+}
+
+#subpack-select {
+  padding-right: 38px;
+  text-overflow: ellipsis;
 }
 
 .select-input.select-tonal:hover {

@@ -5,6 +5,7 @@ import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
+import { selectSubpack, type InvalidSubpack, type Subpack } from '@/lib/pack/subpacks';
 import { inspectPack, resolveBedrockSource, type PackInput } from '@/lib/pack/pack-input';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
@@ -49,6 +50,9 @@ interface ConverterProps {
 
 function packErrorMessage(code: string, t: Translation) {
   switch (code) {
+    case 'SUBPACK_REQUIRED':
+    case 'SUBPACK_INVALID': return t.subpackRequired;
+    case 'SUBPACK_MISSING': return t.subpackUnavailable;
     case 'INVALID_PACK_MULTIPLE': return t.errorMultiplePacks;
     case 'INVALID_PACK_JAVA': return t.errorJavaStructure;
     case 'INVALID_PACK_BEDROCK': return t.errorBedrockStructure;
@@ -56,6 +60,18 @@ function packErrorMessage(code: string, t: Translation) {
     case 'INVALID_PACK_EDITION':
     case 'INVALID_PACK': return t.errorInvalidPack;
   }
+}
+
+function subpackLabel({ name, folderName }: Subpack) {
+  return name === folderName ? name : name + ' (' + folderName + ')';
+}
+
+function subpackWarnings(t: Translation, invalid: InvalidSubpack[] = []) {
+  const reasons = new Set(invalid.map(item => item.reason));
+  return [...reasons].map(reason => {
+    const names = invalid.filter(item => item.reason === reason && item.folderName).map(item => item.folderName);
+    return t[reason] + (names.length ? ' ' + names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : '') : '');
+  });
 }
 
 export default function Converter({
@@ -70,6 +86,10 @@ export default function Converter({
   const [requestedDirection, setDirection] = useState<ConversionDirection>(initialDirection);
   const [file, setFile] = useState<File | null>(null);
   const [pack, setPack] = useState<PackInput | null>(null);
+  // Pack-specific decisions must never be applied to the next upload.
+  const [selectedSubpackFolder, setSelectedSubpackFolder] = useState<string | null>(null);
+  const [extractBaseOnly, setExtractBaseOnly] = useState(false);
+  const subpackSelect = useRef<HTMLSelectElement>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [report, setReport] = useState<(PackReport & { direction: ConversionDirection }) | null>(null);
   const [showReportDetails, setShowReportDetails] = useState(false);
@@ -128,6 +148,8 @@ export default function Converter({
   const clearInput = useCallback(() => {
     fileBufferRef.current = null;
     setPack(null);
+    setSelectedSubpackFolder(null);
+    setExtractBaseOnly(false);
     setFile(null);
     setReport(null);
     setShowReportDetails(false);
@@ -283,10 +305,18 @@ export default function Converter({
       bedrockTarget, manualBedrockVersionRef.current, initialBedrockVersion)
     : bedrockTarget;
   const javaMcpack = pack?.editions.length === 1 && fromJava && file?.name.toLowerCase().endsWith('.mcpack');
+  const subpacks = direction === 'bedrock-to-java' && (pack?.subpacks.declaredCount || pack?.subpacks.hasMismatch)
+    ? pack.subpacks : null;
+  const selection = subpacks ? selectSubpack(subpacks, { selectedSubpackFolder, extractBaseOnly }) : null;
+  const applied = report?.subpack ?? selection?.applied;
+  const subpackText = applied?.mode === 'base-only' ? t.extractBaseOnly
+    : applied ? t.subpack + ' · ' + subpackLabel(applied) : undefined;
   const inputWarnings = (report?.inputWarnings ?? []).map(code => t[code]);
+  inputWarnings.push(...subpackWarnings(t, report?.invalidSubpacks));
   if (javaMcpack) inputWarnings.push(t.warnJavaMcpack);
   const warning = [
     sizeWarning, ...(pack?.warnings.map(code => t[code]) ?? []),
+    ...subpackWarnings(t, subpacks?.invalidFolders),
     !fromJava && !unsupported && bedrockSource.unlisted && t.warnUnlistedBedrock,
     javaMcpack && t.warnJavaMcpack,
   ].filter(Boolean).join(' ') || null;
@@ -300,6 +330,11 @@ export default function Converter({
 
   const startConversion = async () => {
     if (!file || !pack || unsupported || isProcessing) return;
+    if (selection?.error) {
+      setError(packErrorMessage(selection.error, t) ?? t.errorInvalidPack);
+      subpackSelect.current?.focus();
+      return;
+    }
     setIsProcessing(true);
     setProgress(null);
     setError(null);
@@ -340,7 +375,8 @@ export default function Converter({
         enableAudioReencode,
         enablePbrConversion,
         enableModelConversion,
-        enableFontConversion
+        enableFontConversion,
+        ...(subpacks && { selectedSubpackFolder, extractBaseOnly }),
       };
       const preloadedBuffer = fileBufferRef.current;
       fileBufferRef.current = null;
@@ -517,14 +553,22 @@ export default function Converter({
     ? JAVA_VERSIONS.find(v => v.id === selectedJavaVersion)?.name
     : BEDROCK_VERSIONS.find(v => v.id === selectedBedrockVersion)?.name;
   const story = pack ? {
-    sourceText: [fromJava ? 'Java' : 'Bedrock', sourceName].filter(Boolean).join(' '),
+    sourceText: [fromJava ? 'Java' : 'Bedrock', sourceName].filter(Boolean).join(' ') +
+      (subpackText ? ' · ' + subpackText : ''),
     targetText: [targetJava ? 'Java' : 'Bedrock', targetName].filter(Boolean).join(' '),
   } : null;
 
   const targetControls = pack && (
     <TargetControls
       direction={direction}
-      setDirection={setDirection}
+      setDirection={next => {
+        if (next !== direction && subpacks) {
+          setSelectedSubpackFolder(null);
+          setExtractBaseOnly(false);
+          setError(null);
+        }
+        setDirection(next);
+      }}
       selectedJavaVersion={selectedJavaVersion}
       setSelectedJavaVersion={(v) => {
         manualJavaVersionRef.current = true;
@@ -544,12 +588,47 @@ export default function Converter({
       setSourceVersion={(v) => (fromJava ? setSourceJavaVersion : setSourceBedrockVersion)(v === sourceDefault || !v ? undefined : v)}
       isEditionDetected={pack.editions.length === 1}
       t={t}
-    />
+    >
+      {subpacks && subpacks.validSubpacks.length > 1 && (
+        <div className="converter-field">
+          <label htmlFor="subpack-select" className="converter-field-label">{t.subpack}</label>
+          <div className="select-wrapper">
+            <select
+              id="subpack-select"
+              ref={subpackSelect}
+              className="select-input select-tonal"
+              value={extractBaseOnly ? '' : selectedSubpackFolder ?? ''}
+              disabled={extractBaseOnly}
+              required={!extractBaseOnly}
+              aria-invalid={error === t.subpackRequired}
+              aria-describedby={error === t.subpackRequired ? 'converter-error' : undefined}
+              onChange={e => {
+                setSelectedSubpackFolder(e.target.value);
+                setError(null);
+              }}
+            >
+              <option disabled value="">{extractBaseOnly ? t.extractBaseOnly : t.subpackPrompt}</option>
+              {subpacks.validSubpacks.map(item => (
+                <option key={item.folderName} value={item.folderName}>{subpackLabel(item)}</option>
+              ))}
+              <option value="" disabled>{t.subpackAll}</option>
+            </select>
+          </div>
+        </div>
+      )}
+    </TargetControls>
   );
 
   const betaSection = (
     <BetaFeaturesSection
       direction={direction}
+      baseOnly={subpacks ? {
+        checked: extractBaseOnly,
+        onChange: checked => {
+          setExtractBaseOnly(checked);
+          setError(null);
+        },
+      } : undefined}
       enableGuiConversion={enableGuiConversion}
       setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
       enableAudioReencode={enableAudioReencode}
@@ -635,6 +714,7 @@ export default function Converter({
             completeDrawer={report ? (
               <ConversionReportDrawer
                 report={report}
+                subpackText={subpackText}
                 inputWarnings={inputWarnings}
                 fileName={file?.name || 'pack'}
                 direction={report.direction}

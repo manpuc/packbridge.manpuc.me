@@ -22,6 +22,7 @@ interface ConversionReportCardProps {
 }
 
 interface ConversionReportDrawerProps {
+  subpackText?: string;
   report: PackReport;
   inputWarnings: string[];
   fileName: string;
@@ -146,6 +147,7 @@ export function ConversionReportCard({
 }
 
 export function ConversionReportDrawer({
+  subpackText,
   report,
   inputWarnings,
   fileName,
@@ -163,8 +165,9 @@ export function ConversionReportDrawer({
   }, [showDetails, hasEverOpened]);
 
   const nonConvertedDetails = useMemo(() => {
-    return report.details.filter((d: ConversionResult) => d.status !== 'converted' || Boolean(d.warning));
-  }, [report.details]);
+    return report.details.filter(d => d.status !== 'converted' || d.warning)
+      .map(d => d.subpackReason ? { ...d, reason: t[d.subpackReason] } : d);
+  }, [report.details, t]);
 
   const warningCount = useMemo(() => {
     return nonConvertedDetails.filter((d) => d.warning).length;
@@ -202,6 +205,7 @@ export function ConversionReportDrawer({
       `Date: ${new Date().toLocaleString()}`,
       `Input files: ${report.totalFiles}`,
       `Results: Converted ${report.convertedCount} | Skipped ${report.skippedCount} | Errors ${report.errorCount}`,
+      ...(subpackText ? [subpackText, t.subpackResults] : []),
       ...inputWarnings.map(message => '[WARN] ' + message),
       `--------------------------------------------------`,
       '',
@@ -273,6 +277,7 @@ export function ConversionReportDrawer({
               </div>
             </div>
 
+            {subpackText && <p className="converter-pack-sub">{t.subpackResults}</p>}
             {hasIssues && hasEverOpened ? (
               <>
                 <div className="report-controls" style={{ marginTop: 0, marginBottom: 0 }}>
@@ -374,7 +379,7 @@ export function ConversionReportDrawer({
                 )}
               </>
             ) : null}
-            {!hasIssues && (inputWarnings.length ? exportButton : (
+            {!hasIssues && (inputWarnings.length || subpackText ? exportButton : (
               <p className="report-clean-note">{t.summaryTitle}</p>
             ))}
           </div>

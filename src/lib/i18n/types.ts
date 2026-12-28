@@ -35,6 +35,21 @@ export interface Translation {
 	dropzonePrivacyBadge?: string;
 	sourceVersion: string;
 	targetVersion: string;
+	subpack: string;
+	subpackPrompt: string;
+	subpackAll: string;
+	subpackRequired: string;
+	subpackUnavailable: string;
+	extractBaseOnly: string;
+	baseOnlyDescription: string;
+	subpackMissing: string;
+	subpackInvalid: string;
+	subpackAmbiguous: string;
+	subpackUndeclared: string;
+	subpackUnselected: string;
+	subpackBaseExcluded: string;
+	subpackOverridden: string;
+	subpackResults: string;
 	autoDetected: string;
 	uploadToAutoDetect: string;
 

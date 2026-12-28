@@ -108,7 +108,7 @@ describe('security utilities', () => {
   it('inspectZipPreview prioritizes root icons, skips oversized metadata text, and handles empty zips', () => {
     const emptyPreview = inspectZipPreview(toArrayBuffer(zipSync({})));
     expect(emptyPreview).toEqual({
-      root: '', fileKeys: [],
+      root: '', fileKeys: [], directoryKeys: [],
       packMcmetaText: null,
       manifestText: null,
       iconBytes: null,
@@ -116,7 +116,7 @@ describe('security utilities', () => {
 
     const dirOnlyPreview = inspectZipPreview(toArrayBuffer(zipSync({ 'assets/': new Uint8Array(0) })));
     expect(dirOnlyPreview).toEqual({
-      root: '', fileKeys: [],
+      root: '', fileKeys: [], directoryKeys: ['assets/'],
       packMcmetaText: null,
       manifestText: null,
       iconBytes: null,
@@ -152,5 +152,25 @@ describe('security utilities', () => {
     expect(oversizedPreview.fileKeys).toEqual(['pack.mcmeta', 'manifest.json']);
     expect(oversizedPreview.packMcmetaText).toBeNull();
     expect(oversizedPreview.manifestText).toBeNull();
+  });
+  it('checks directory names, duplicates, conflicts and total entries without extracting folders', () => {
+    const folders = new Set<string>();
+    const tracker = { fileCount: 0, totalUncompressedBytes: 0 };
+    const filter = createZipSafetyFilter(tracker, folders);
+    expect(filter({ name: 'subpacks\\empty\\' })).toBe(false);
+    expect(filter({ name: 'subpacks/no/../' })).toBe(false);
+    expect(filter({ name: 'subpacks/__proto__/' })).toBe(false);
+    expect([...folders]).toEqual(['subpacks/empty/']);
+    expect(tracker.fileCount).toBe(0);
+    expect(() => filter({ name: 'subpacks/empty/' })).toThrow(/duplicate path/);
+    for (const child of ['subpacks/empty/', 'subpacks/empty/file']) {
+      for (const pair of [[child, 'subpacks/empty'], ['subpacks/empty', child]]) {
+        const input = zipSync(Object.fromEntries(pair.map(name => [name, new Uint8Array()])));
+        expect(() => inspectZipPreview(toArrayBuffer(input))).toThrow(/duplicate path/);
+      }
+    }
+    const almostFull = createZipSafetyFilter({ fileCount: MAX_SAFE_FILE_COUNT - 1, totalUncompressedBytes: 0 });
+    expect(almostFull({ name: 'last/' })).toBe(false);
+    expect(() => almostFull({ name: 'more/' })).toThrow(/too many files/);
   });
 });

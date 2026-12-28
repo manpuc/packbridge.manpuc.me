@@ -565,7 +565,7 @@ export function DropZone({
             )}
 
             {error && (
-              <p role="alert" className="converter-message is-error">{error}</p>
+              <p id="converter-error" role="alert" className="converter-message is-error">{error}</p>
             )}
             <p role="status" aria-atomic="true" className={warning ? 'converter-message is-warning' : 'converter-announcement'}>
               {warning}

@@ -28,7 +28,7 @@ function image(width: number, height: number, tag: number, tga = false, alpha = 
 async function run(toBedrock: boolean, files: Files, engine = 70, model: boolean | null = true, pbr = true) {
   const pack = toBedrock
     ? { ...files, 'pack.mcmeta': json({ pack: { pack_format: 104, description: 'Test' } }) }
-    : { ...files, 'manifest.json': json({ format_version: 2, header: { name: 'Test', min_engine_version: [1, 26, engine] } }) };
+    : { 'manifest.json': json({ format_version: 2, header: { name: 'Test', min_engine_version: [1, 26, engine] } }), ...files };
   const { buffer, report } = await convertBuffer(zipSync(pack, { level: 0 }).slice().buffer, 'input.zip', {
     direction: toBedrock ? 'java-to-bedrock' : 'bedrock-to-java',
     javaVersionId: '26.4.0', bedrockVersionId: '1.26.' + engine,
@@ -296,6 +296,8 @@ it('selects active subpack colors without borrowing inactive definitions or a le
   const input = {
     [oldPig + '.png']: image(64, 32, 11),
     [oldPig + '_normal.png']: image(64, 64, 124),
+    'manifest.json': json({ format_version: 2, header: { min_engine_version: [1,26,70] },
+      modules: [{ type: 'resources' }], subpacks: [{ folder_name: 'default', name: 'Default' }] }),
     [inactive + bedrockPig + '.png']: image(64, 64, 16),
     [inactive + bedrockPig + '_normal.png']: image(64, 64, 131),
     [inactive + 'models/entity/custom.geo.json']: json({ 'geometry.piglin': {} }),

@@ -3,6 +3,7 @@ import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionRea
 import { bedrockBlockParticle, displayTextureFormat, unboundBlockParticle, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings, namedAtlasSprites } from './rules';
 import { unavailableSprite, unverifiedFallback } from './processors/texture-versions';
 import { expandCommandBlock, makeLegacyCommandModel, planLegacyCommandModel, planJavaPackReferences, planJavaSpriteAliases, unsupportedCommandState, validCommandFace } from './processors/java-pack-references';
+import { applySubpack, selectSubpack, subpackReasons } from './subpacks';
 import { resolveJavaOverlays } from './processors/java-overlays';
 import { planSceneSheets, SCENE_MATERIAL_WARNING } from './processors/scene-sheets';
 import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
@@ -201,10 +202,11 @@ export async function convertBuffer(
   }
 
   const tracker: ZipSafetyTracker = { totalUncompressedBytes: 0, fileCount: 0 };
+  const directoryKeys = new Set<string>();
   let sourceFiles: Record<string, Uint8Array>;
   try {
     sourceFiles = unzipSync(new Uint8Array(fileBuffer), {
-      filter: createZipSafetyFilter(tracker)
+      filter: createZipSafetyFilter(tracker, directoryKeys)
     });
   } catch (err) {
     if (err instanceof Error && (err as { isZipSafetyError?: boolean }).isZipSafetyError) {
@@ -318,12 +320,19 @@ export async function convertBuffer(
     return bytes && bytes.length <= MAX_PACK_METADATA_BYTES ? strFromU8(bytes) : null;
   };
   const packInput = inspectPack({
-    root: packRoot, fileKeys: filePaths,
+    root: packRoot, fileKeys: filePaths, directoryKeys: [...directoryKeys],
     packMcmetaText: readMetadata('pack.mcmeta'), manifestText: readMetadata('manifest.json'),
   }, sourceFiles);
   const fromJava = direction.startsWith('java');
   const sourceEdition = fromJava ? 'java' : 'bedrock';
   if (!packInput.editions.includes(sourceEdition)) throw new Error('INVALID_PACK_EDITION');
+
+  if (direction === 'bedrock-to-java') {
+    const { applied, error } = selectSubpack(packInput.subpacks, options);
+    if (error) throw new Error(error);
+    if (applied) report.subpack = applied;
+    if (packInput.subpacks.invalidFolders.length) report.invalidSubpacks = packInput.subpacks.invalidFolders;
+  }
 
   const detectedSourcePackFormat = fromJava ? packInput.range?.max ?? null : null;
   const detectedSourceMinPackFormat = fromJava ? packInput.range?.min : undefined;
@@ -388,10 +397,15 @@ export async function convertBuffer(
   }
   const changingJavaVersion = direction === 'java-to-java' && (sourceJavaVersion
     ? sourceJavaVersion.id !== targetJavaVersion.id : sourcePackFormat !== targetJavaVersion.packFormat);
-  const overlaySources = direction === 'java-to-bedrock' || changingJavaVersion
-    ? resolveJavaOverlays(overlayEntries, sourcePackFormat, changingJavaVersion ? targetJavaVersion.packFormat : undefined,
-      packRoot, filePaths, sourceFiles, (path, reason, conflict) => recordClassifiedSkip(path, reason, 'NON_RESOURCE', conflict))
-    : undefined;
+  const overlaySources = direction === 'bedrock-to-java'
+    ? applySubpack(packRoot, filePaths, sourceFiles, packInput.subpacks, report.subpack, (path, reason) => {
+        const detail = recordClassifiedSkip(path, subpackReasons[reason], 'NON_RESOURCE', reason === 'subpackInvalid');
+        detail.subpackReason = reason;
+      })
+    : direction === 'java-to-bedrock' || changingJavaVersion
+      ? resolveJavaOverlays(overlayEntries, sourcePackFormat, changingJavaVersion ? targetJavaVersion.packFormat : undefined,
+        packRoot, filePaths, sourceFiles, (path, reason, conflict) => recordClassifiedSkip(path, reason, 'NON_RESOURCE', conflict))
+      : undefined;
   if (overlaySources) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
   const layerSkips = report.details.length;
   const javaSourcePaths = direction === 'java-to-bedrock' || changingJavaVersion
@@ -445,43 +459,6 @@ export async function convertBuffer(
     return true;
   };
 
-  // Pre-scan Bedrock subpacks (`subpacks/<folder>/...`) so the richest subpack is merged into the main pack (bedrock-to-java only)
-  let activeSubpackFolder: string | null = null;
-  const activeSubpackPaths = new Set<string>();
-  if (direction === 'bedrock-to-java') {
-    const subpackCounts = new Map<string, number>();
-
-    for (const p of filePaths) {
-      if (!p.startsWith(packRoot)) continue;
-      const rel = p.substring(packRoot.length);
-      const spMatch = rel.match(/^subpacks\/([^/]+)\/(.+)$/);
-      if (spMatch) {
-        subpackCounts.set(spMatch[1], (subpackCounts.get(spMatch[1]) || 0) + 1);
-      }
-    }
-
-    if (subpackCounts.size > 0) {
-      let maxFiles = -1;
-      for (const [folder, count] of subpackCounts.entries()) {
-        if (count > maxFiles) {
-          maxFiles = count;
-          activeSubpackFolder = folder;
-        }
-      }
-    }
-
-    if (activeSubpackFolder) {
-      const spPrefix = `subpacks/${activeSubpackFolder}/`;
-      for (const p of filePaths) {
-        if (!p.startsWith(packRoot)) continue;
-        const rel = p.substring(packRoot.length);
-        if (rel.startsWith(spPrefix)) {
-          activeSubpackPaths.add(rel.substring(spPrefix.length).toLowerCase());
-        }
-      }
-    }
-  }
-
   const bedrockPbrSets = new Map<string, {
     baseName: string;
     dir: string;
@@ -507,14 +484,7 @@ export async function convertBuffer(
   const activeFiles = function* (excluded?: ReadonlySet<string>): IterableIterator<[string, Uint8Array]> {
     for (const path of filePaths) {
       if (!path.startsWith(packRoot)) continue;
-      let relative = path.slice(packRoot.length);
-      const subpack = direction === 'bedrock-to-java' ? relative.match(/^subpacks\/([^/]+)\/(.+)$/) : null;
-      if (subpack) {
-        if (subpack[1] !== activeSubpackFolder) continue;
-        relative = subpack[2];
-      } else if (activeSubpackPaths.has(relative.toLowerCase())) {
-        continue;
-      }
+      const relative = path.slice(packRoot.length);
       if (!excluded?.has(relative)) yield [relative, sourceFiles[path]];
     }
   };
@@ -753,14 +723,7 @@ export async function convertBuffer(
     const bedrockReadableFiles = new Map<string, { sourcePath: string; relPath: string; bytes: Uint8Array }>();
     for (const p of filePaths) {
       if (!isSafePath(p) || p.includes('__MACOSX') || p.split('/').pop()?.startsWith('.') || !p.startsWith(packRoot)) continue;
-      let rel = p.substring(packRoot.length);
-      const spMatch = rel.match(/^subpacks\/([^/]+)\/(.+)$/);
-      if (spMatch) {
-        if (spMatch[1] !== activeSubpackFolder) continue;
-        rel = spMatch[2];
-      } else if (activeSubpackPaths.has(rel.toLowerCase())) {
-        continue;
-      }
+      const rel = p.substring(packRoot.length);
       const lowerRel = rel.toLowerCase();
       if (options.enableFontConversion !== true && isFontAsset?.(rel)) continue;
       bedrockReadableFiles.set(lowerRel, { sourcePath: p, relPath: rel, bytes: sourceFiles[p] });
@@ -1162,43 +1125,15 @@ export async function convertBuffer(
   // Pre-load dirt texture for Bedrock -> Java conversion to composite transparent snowy grass
   let cachedBedrockDirtBytes: Uint8Array | null = null;
   if (direction === 'bedrock-to-java') {
-    const dirtCandidates = [
-      activeSubpackFolder ? `${packRoot}subpacks/${activeSubpackFolder}/textures/blocks/dirt.png` : null,
-      activeSubpackFolder ? `${packRoot}subpacks/${activeSubpackFolder}/textures/blocks/dirt.tga` : null,
-      activeSubpackFolder ? `${packRoot}subpacks/${activeSubpackFolder}/textures/block/dirt.png` : null,
-      activeSubpackFolder ? `${packRoot}subpacks/${activeSubpackFolder}/textures/block/dirt.tga` : null,
-      `${packRoot}textures/blocks/dirt.png`,
-      `${packRoot}textures/blocks/dirt.tga`,
-      `${packRoot}textures/block/dirt.png`,
-      `${packRoot}textures/block/dirt.tga`,
-      activeSubpackFolder ? `subpacks/${activeSubpackFolder}/textures/blocks/dirt.png` : null,
-      activeSubpackFolder ? `subpacks/${activeSubpackFolder}/textures/blocks/dirt.tga` : null,
-      'textures/blocks/dirt.png',
-      'textures/blocks/dirt.tga',
-      'textures/block/dirt.png',
-      'textures/block/dirt.tga'
-    ].filter((p): p is string => Boolean(p));
-
-    for (const c of dirtCandidates) {
-      if (sourceFiles[c]) {
-        cachedBedrockDirtBytes = sourceFiles[c];
-        break;
-      }
+    for (const key of ['blocks/dirt.png', 'blocks/dirt.tga', 'block/dirt.png', 'block/dirt.tga']) {
+      cachedBedrockDirtBytes = sourceFiles[packRoot + 'textures/' + key];
+      if (cachedBedrockDirtBytes) break;
     }
-
     if (!cachedBedrockDirtBytes) {
-      for (const [k, v] of Object.entries(sourceFiles)) {
-        if (!k.startsWith(packRoot)) continue;
-        const rel = k.substring(packRoot.length);
-        if (/textures\/blocks?\/dirt\.(png|tga)$/i.test(rel)) {
-          if (rel.startsWith('subpacks/')) {
-            if (activeSubpackFolder && rel.startsWith(`subpacks/${activeSubpackFolder}/`)) {
-              cachedBedrockDirtBytes = v;
-              break;
-            }
-          } else if (!cachedBedrockDirtBytes) {
-            cachedBedrockDirtBytes = v;
-          }
+      for (const [rel, bytes] of activeFiles()) {
+        if (/^textures\/blocks?\/dirt\.(png|tga)$/i.test(rel)) {
+          cachedBedrockDirtBytes = bytes;
+          break;
         }
       }
     }
@@ -1239,7 +1174,8 @@ export async function convertBuffer(
   }
 
   // Generated faces share physical inputs. Held files were already processed above.
-  let processedCount = command ? report.totalFiles - filePaths.length + command.extra.size : 0;
+  let processedCount = command || direction === 'bedrock-to-java'
+    ? report.totalFiles - filePaths.length + (command?.extra.size ?? 0) : 0;
   let lastProgressTime = performance.now();
 
   for (const path of filePaths) {
@@ -1344,21 +1280,7 @@ export async function convertBuffer(
       }
     }
 
-    // Resolve Bedrock subpack hierarchy (`subpacks/<folder>/...`) for bedrock-to-java only
     if (direction === 'bedrock-to-java') {
-      const spMatch = relativePath.match(/^subpacks\/([^/]+)\/(.+)$/);
-      if (spMatch) {
-        if (spMatch[1] !== activeSubpackFolder) {
-          report.skippedCount++;
-          report.details.push({ filename: path, status: 'skipped', reason: `Inactive subpack tier (${spMatch[1]})` });
-          continue;
-        }
-        relativePath = spMatch[2];
-      } else if (activeSubpackPaths.has(relativePath.toLowerCase())) {
-        report.skippedCount++;
-        report.details.push({ filename: path, status: 'skipped', reason: `Overridden by active subpack (${activeSubpackFolder})` });
-        continue;
-      }
       if (supersededGuiImages.has(relativePath.toLowerCase())) {
         skipGui(path, 'GUI PNG/TGA collision. Kept the valid PNG or the TGA fallback');
         continue;
@@ -1374,7 +1296,6 @@ export async function convertBuffer(
       }
     }
 
-    // Resolve subpacks before holding either the image or its companions.
     if (crossEdition && WEATHER.test(relativePath)) {
       holdOriginal(path, relativePath, content, WEATHER_WARNING);
       continue;
@@ -3827,7 +3748,7 @@ export async function convertBuffer(
         // sourceFiles may already have been released. Only the actual winner, including
         // its active subpack, can identify the material.
         const winner = atlasSlot || villager || flatCow || water ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
-          .replace(/^subpacks\/[^/]+\//, '').replace(/\.tga$/i, '.png').toLowerCase() : undefined;
+          .replace(/\.tga$/i, '.png').toLowerCase() : undefined;
         const otherModel = (villager || flatCow) && !producedAny && winner !== group.baseBedrockTexturePath.toLowerCase();
         const otherWater = water && (winner !== water.color || group.baseBedrockTexturePath.toLowerCase() !== water.material || water.noMaps);
         const otherAtlas = atlasSlot && !producedAny && winner !== material;
@@ -4777,6 +4698,14 @@ export async function convertBuffer(
 
   // Ensure all directories exist for fflate (Bedrock zip parser requires explicit directory entries)
   const directories = new Set<string>();
+  // Keep explicitly empty Bedrock variants selectable when the pack is re-opened.
+  if (direction === 'bedrock-to-bedrock' && report.convertedCount) {
+    for (const path of directoryKeys) {
+      if (path.startsWith(packRoot) && /^subpacks\/[^/]+\//i.test(path.slice(packRoot.length))) {
+        directories.add(path.slice(packRoot.length));
+      }
+    }
+  }
   for (const file of Object.keys(targetFiles)) {
     const parts = file.split('/');
     for (let i = 1; i < parts.length; i++) {
