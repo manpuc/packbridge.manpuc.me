@@ -1018,3 +1018,41 @@ it('blends uniform snow on the actual dirt grid unless an authored channel fixes
     expect(decodePngToRgbaSync(fixed.out[target + 'grass_block_snow_n.png'])?.width).toBe(64);
   }
 });
+
+it('applies an explicit uniform over direct colors at either layer and preserves unresolved actor sets', async () => {
+  for (const prefix of ['', selected]) for (const reverse of [false, true]) for (const enablePbrConversion of [false, true]) {
+    const files = {
+      [prefix + stone]: base, [prefix + 'textures/blocks/stone.texture_set.json']: material([91, 61, 72, 82]),
+      [prefix + 'textures/blocks/detail.png']: high,
+      [prefix + apple + '.png']: low, [prefix + apple + '.texture_set.json']: material('#52764146', {}),
+      [prefix + creeper + '.png']: base, [prefix + creeper + '.texture_set.json']: material([110, 33, 12, 0], {}),
+    };
+    const result = await run(archive(prefix ? [hi] : undefined, files, reverse),
+      { enableModelConversion: true, enablePbrConversion });
+    const rock = decodePngToRgbaSync(result.out[target + 'stone.png'])!;
+    expect(rock.width).toBe(64);
+    expect(Array.from(rock.rgba.slice(0, 4))).toEqual([91, 61, 72, 82]);
+    expect(!!result.out[target + 'stone_n.png']).toBe(enablePbrConversion);
+    expect(Array.from(decodePngToRgbaSync(result.out[java + 'item/apple.png'])!.rgba.slice(0, 4))).toEqual([118, 65, 70, 82]);
+    expect(result.out[java + 'entity/creeper/creeper.png']).toEqual(base);
+    for (const path of [stone, apple + '.png', creeper + '.texture_set.json']) expectPreserved(result, files, prefix + path);
+  }
+});
+
+it('keeps both physical fallbacks of a constant material without activating a single clock frame', async () => {
+  const tga = encodeRgbaToTgaSync(16, 16, new Uint8Array(16 * 16 * 4).fill(152));
+  for (const prefix of ['', selected]) for (const reverse of [false, true]) {
+    const dial = prefix + 'textures/items/clock_item';
+    const files = {
+      [prefix + stone]: low, [prefix + 'textures/blocks/stone.tga']: tga,
+      [prefix + 'textures/blocks/stone.texture_set.json']: material([83, 23, 45, 40], {}),
+      [dial + '.png']: high, [dial + '.texture_set.json']: material([83, 33, 74, 110], {}),
+    };
+    const result = await run(archive(prefix ? [hi] : undefined, files, reverse));
+    expect(Array.from(decodePngToRgbaSync(result.out[target + 'stone.png'])!.rgba.slice(0, 4))).toEqual([83, 23, 45, 40]);
+    expect(result.out[java + 'item/clock_item.png']).toBeUndefined();
+    for (const path of [prefix + stone, prefix + 'textures/blocks/stone.tga', dial + '.texture_set.json']) {
+      expectPreserved(result, files, path);
+    }
+  }
+});

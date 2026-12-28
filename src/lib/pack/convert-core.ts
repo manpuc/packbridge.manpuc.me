@@ -504,6 +504,7 @@ export async function convertBuffer(
     colorAliasFile?: { sourcePath: string; relPath: string; bytes: Uint8Array };
     colorAliasOwned?: boolean;
     colorUniform?: [number, number, number, number];
+    boundUniform?: boolean;
     merFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number; hasSubsurface: boolean };
     merUniform?: { values: [number, number, number, number]; hasSubsurface: boolean };
     normalFile?: { sourcePath: string; bytes: Uint8Array; isTga: boolean; priority: number };
@@ -847,7 +848,8 @@ export async function convertBuffer(
       const merHit = parsedTs?.mer ? resolveBedrockTextureRef(tsDir, parsedTs.mer) : undefined;
       const conflict = typeof parsedTs?.conflictingMer === 'string' ? parsedTs.conflictingMer : undefined;
       // A layer may replace a single channel referenced by a base definition.
-      const layerScope = layerImages && /^textures\/(?:blocks?|items?|entity|particle)\//.test(groupKey);
+      const materialPath = /^textures\/(?:blocks?|items?|entity|particle)\//.test(groupKey);
+      const layerScope = layerImages && materialPath;
       const channels = [colorHit, normHit, hHit, merHit, conflict && resolveBedrockTextureRef(tsDir, conflict)];
       if (layerScope && channels.some(hit => hit && (overlaySources?.has(hit.sourcePath) ||
           layerImages.excludeImplicit.has(hit.relPath.toLowerCase().replace(/\.tga$/, '.png'))))) {
@@ -863,7 +865,10 @@ export async function convertBuffer(
       // colors, even when the root also supplies a same-stem PNG.
       const snowSet = groupKey === SNOW_SIDE || (groupKey === 'textures/blocks/dirt.png' &&
         bedrockActiveFiles.has('textures/blocks/grass_side_snowed.texture_set.json'));
-      const layerMaterial = (modelSet || snowSet || layerScope && layerImages.materials.has(groupKey)) &&
+      // A declared constant competes with the same direct image in the
+      // root as in an overlay. Model layouts still require actual texels.
+      const directUniform = materialPath && direct && parsedTs?.colorUniform;
+      const layerMaterial = (modelSet || snowSet || directUniform || layerScope && layerImages.materials.has(groupKey)) &&
         !blockFace && !bedrockWater?.bindings.has(groupKey) && !bedrockAtlas?.held.has(groupKey) &&
         !bedrockAtlas?.hidden.has(groupKey);
       // An explicit set owns all channel choices. A suffix alone cannot add
@@ -892,7 +897,9 @@ export async function convertBuffer(
         : parsedTs.conflictingMer ? 'Invalid texture_set. MER and MERS cannot both be active'
         : unreadable ? 'Unreadable texture_set reference. No maps attached to the fallback'
         : badHeight ? 'Unsupported texture_set heightmap for this object or normal map'
+        : parsedTs?.colorUniform && classifyBedrockDialPath(groupKey) ? 'A constant color cannot supply clock or compass frames. Kept the dial input'
         : actor && parsedTs?.colorUniform ? 'Uniform actor color has no verified UV layout. Kept the fallback image'
+        : missing && directUniform && !layerScope ? 'Missing texture_set channel. No maps attached to the fallback'
         : missing ? 'Unmapped PBR texture_set reference. Missing subpack color or channel. No maps attached to the fallback'
         : undefined);
       if (invalidSet) bedrockAtlas?.held.set(lowerRel, invalidSet);
@@ -912,7 +919,9 @@ export async function convertBuffer(
         const alias = colorHit.relPath.toLowerCase();
         if (isOwnedBedrockColorAlias(alias) && !referenceFor?.(alias)) claimedBedrockColorAliases.set(alias, { face: true });
       } else if (direct && replacesColor && !actor) {
-        unsupportedMaterialMaps.set(direct.relPath.toLowerCase(), layerAliasWarning);
+        // The selected color overrides both formats of the same fallback.
+        unsupportedMaterialMaps.set(groupKey, layerAliasWarning);
+        unsupportedMaterialMaps.set(baseStem + '.tga', layerAliasWarning);
       }
       const hasDirectColor = !!routed || !!direct && !replacesColor;
 
@@ -1004,6 +1013,7 @@ export async function convertBuffer(
           }
         } else if (parsedTs.colorUniform) {
           group.colorUniform = parsedTs.colorUniform;
+          group.boundUniform = !!layerMaterial;
         }
 
         if (parsedTs.mer) {
@@ -3825,8 +3835,7 @@ export async function convertBuffer(
           (reference?.model === 'cow' || reference?.model === 'mooshroom');
         const entity = options.enableModelConversion && isVanillaEntityTexture(group.baseBedrockTexturePath.toLowerCase());
         const bed = isBedSheet(role);
-        const layerMaterial = layerImages?.materials.has(material) ||
-          material === SNOW_SIDE && !!group.colorUniform;
+        const layerMaterial = group.boundUniform || layerImages?.materials.has(material);
         const checkMaterial = !!atlasSlot || layerMaterial;
         const checkLayout = bed || checkMaterial || !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
