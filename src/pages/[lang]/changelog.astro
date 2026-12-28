@@ -24,7 +24,7 @@ const releases = getReleases(lang, APP_VERSION);
 >
 	<main class="container">
 		<header>
-			<a href={`/${lang}`} class="footer-link" data-astro-prefetch="tap">
+			<a href={`/${lang}`} class="footer-link" data-astro-reload data-astro-prefetch="tap">
 				<ArrowLeft size={16} />{t.backToHome}
 			</a>
 			<h1>{copy.title}</h1>

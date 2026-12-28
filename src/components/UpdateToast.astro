@@ -19,7 +19,7 @@ const copy = changelog[lang];
 			<strong>{copy.updated}</strong>
 			<div class="update-links">
 				<span>v{APP_VERSION}</span>
-				<a href={href} class="footer-link" data-astro-prefetch="tap">{copy.view}</a>
+				<a href={href} class="footer-link" data-astro-reload data-astro-prefetch="tap">{copy.view}</a>
 			</div>
 		</div>
 		<button type="button" aria-label={copy.close}><X size={20} /></button>

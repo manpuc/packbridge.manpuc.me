@@ -1992,7 +1992,9 @@ footer {
   transform: scaleY(-1);
 }
 @media (prefers-reduced-motion: reduce) {
-  .t-acc-panel, .t-acc-panel-inner, .t-acc-chevron {
+  /* A 0.01ms inherited visibility transition can make Tab skip the first switch. */
+  .t-acc-panel, .t-acc-panel-inner, .t-acc-chevron,
+  .converter-beta-section .t-acc-panel-inner * {
     transition: none !important;
   }
 }

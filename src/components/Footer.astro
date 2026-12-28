@@ -28,12 +28,14 @@ const historyHref = `/${lang}/changelog`;
 			{t.footer}
 		</div>
 
+		<!-- Native navigation avoids unmounting idle React islands during hydration. -->
 		<div class="footer-links">
-			<a href={termsHref} class="footer-link" data-astro-prefetch="tap">{t.terms}</a>
+			<a href={termsHref} class="footer-link" data-astro-reload data-astro-prefetch="tap">{t.terms}</a>
 			<a
 				href={reportHref(lang)}
 				class="footer-link"
 				data-astro-prefetch="tap"
+				data-astro-reload
 				data-footer-report
 			>{rs.link}</a>
 		</div>
@@ -56,7 +58,7 @@ const historyHref = `/${lang}/changelog`;
 			/>
 			<span class="developed-by">Developed by manpuc</span>
 		</a>
-		<a href={historyHref} class="app-version footer-link" data-astro-prefetch="tap">
+		<a href={historyHref} class="app-version footer-link" data-astro-reload data-astro-prefetch="tap">
 			v{APP_VERSION} · {changelog[lang].title}
 		</a>
 	</div>
