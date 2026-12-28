@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
+import { SPRING_SNAPPY } from '@/lib/motion';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -98,12 +99,7 @@ export function FluidSegmentedControl<T extends string>({
           transition={
             prefersReducedMotion
               ? { duration: 0.15 }
-              : {
-                  type: 'spring',
-                  stiffness: 420,
-                  damping: 30,
-                  mass: 0.85,
-                }
+              : SPRING_SNAPPY
           }
         >
           <motion.div
@@ -127,7 +123,7 @@ export function FluidSegmentedControl<T extends string>({
             }
             transition={
               pulseKey === 0 || prefersReducedMotion
-                ? { type: 'spring', stiffness: 520, damping: 28 }
+                ? SPRING_SNAPPY
                 : {
                     duration: 0.42,
                     times: [0, 0.36, 0.76, 1],
@@ -172,7 +168,7 @@ export function FluidSegmentedControl<T extends string>({
                     : isActive
                       ? 'scale(1.01)'
                       : 'scale(1)',
-                transition: 'transform 0.18s cubic-bezier(0.25, 1, 0.5, 1)'
+                transition: 'transform var(--duration-quick) var(--ease-smooth-out)'
               }}
             >
               {opt.label}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, AlertCircle } from '@/components/ui/Icons';
+import { AlertCircle } from '@/components/ui/Icons';
+import { SPRING_SNAPPY, SPRING_MORPH, FADE_FAST } from '@/lib/motion';
 
 const PACK_FALLBACK_COLORS = [
   '#5b9a3d', '#4f8c34', '#68ab45', '#529136',
@@ -82,9 +83,11 @@ interface DropZoneProps {
   t: Translation;
 }
 
-const springTransition = { type: "spring", stiffness: 400, damping: 30 } as const;
-const glideTransition = { type: "spring", stiffness: 360, damping: 34 } as const;
-const heightTransition = { type: "spring", stiffness: 280, damping: 30, mass: 0.9 } as const;
+const springTransition = SPRING_SNAPPY;
+const glideTransition = SPRING_MORPH;
+const heightTransition = SPRING_SNAPPY;
+const ctaMorphTransition = SPRING_MORPH;
+const ctaTextTransition = FADE_FAST;
 
 export function DropZone({
   file,
@@ -182,7 +185,7 @@ export function DropZone({
 
     const tile = document.createElement('div');
     tile.setAttribute('aria-hidden', 'true');
-    tile.style.cssText = 'position:fixed;left:0;top:0;width:52px;height:52px;border-radius:13px;overflow:hidden;box-shadow:0 12px 28px rgba(0,0,0,0.22);pointer-events:none;z-index:9999;';
+    tile.style.cssText = 'position:fixed;left:0;top:0;width:52px;height:52px;border-radius:12px;overflow:hidden;box-shadow:0 12px 28px rgba(0,0,0,0.22);pointer-events:none;z-index:9999;';
     tile.innerHTML = PACK_FALLBACK_SVG_HTML;
     document.body.appendChild(tile);
 
@@ -292,7 +295,11 @@ export function DropZone({
     }
   };
 
-  const fileSizeLabel = file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : '';
+  const fileSizeLabel = file
+    ? file.size < 1024 * 1024
+      ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+      : `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+    : '';
   const metaParts: string[] = [];
   if (fileSizeLabel) metaParts.push(fileSizeLabel);
   if (isAutoDetected) metaParts.push(t.autoDetected);
@@ -301,7 +308,7 @@ export function DropZone({
     <motion.div
       key="input"
       layout="position"
-      initial={{ opacity: 0 }}
+      initial={false}
       animate={
         error
           ? { opacity: 1, x: [0, -6, 6, -4, 4, 0] }
@@ -425,9 +432,24 @@ export function DropZone({
               </p>
             </div>
 
-            <span className="dropzone-select-pill" aria-hidden="true">
-              {t.btnSelectFile}
-            </span>
+            <motion.span
+              layoutId="pb-primary-cta"
+              transition={ctaMorphTransition}
+              style={{ borderRadius: 23 }}
+              className="dropzone-select-pill"
+              aria-hidden="true"
+            >
+              <motion.span
+                key="cta-select"
+                layout="position"
+                initial={{ opacity: 0, filter: 'blur(3px)' }}
+                animate={{ opacity: 1, filter: 'blur(0px)' }}
+                transition={ctaTextTransition}
+                className="cta-label-inner"
+              >
+                {t.btnSelectFile}
+              </motion.span>
+            </motion.span>
           </motion.div>
         </>
       ) : isProcessing ? (
@@ -526,7 +548,7 @@ export function DropZone({
                     src={iconUrl}
                     alt="Pack Icon"
                     className="converter-pack-icon-img converter-pack-icon-overlay"
-                    initial={{ opacity: 0 }}
+                    initial={false}
                     animate={{ opacity: showRealIcon ? 1 : 0 }}
                     transition={{ duration: 0.28, ease: "easeOut" }}
                     onLoad={() => setIconLoaded(true)}
@@ -551,9 +573,9 @@ export function DropZone({
 
           <motion.div
             key="loaded-body"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
             className="converter-loaded-body"
           >
             {story && (
@@ -578,18 +600,24 @@ export function DropZone({
 
             {targetControls}
 
+            {betaSection}
+
             <div className="converter-actions">
               <button
                 type="button"
-                className="converter-reset-square"
+                className="converter-reset-square converter-cancel-pill"
                 onClick={onReset}
                 aria-label={t.btnReset}
                 title={t.btnReset}
               >
-                <X size={18} aria-hidden="true" />
+                {t.btnCancel}
               </button>
-              <button
+              <motion.button
                 type="button"
+                layoutId="pb-primary-cta"
+                transition={ctaMorphTransition}
+                style={{ borderRadius: 23 }}
+                whileTap={canConvert ? { scale: 0.98 } : undefined}
                 className="primary converter-start-btn"
                 disabled={!canConvert}
                 onClick={(event) => {
@@ -600,8 +628,17 @@ export function DropZone({
                   onConvert();
                 }}
               >
-                {t.btnConvert}
-              </button>
+                <motion.span
+                  key="cta-convert"
+                  layout="position"
+                  initial={{ opacity: 0, filter: 'blur(3px)' }}
+                  animate={{ opacity: 1, filter: 'blur(0px)' }}
+                  transition={ctaTextTransition}
+                  className="cta-label-inner"
+                >
+                  {t.btnConvert}
+                </motion.span>
+              </motion.button>
             </div>
           </motion.div>
         </>
@@ -610,7 +647,7 @@ export function DropZone({
       </motion.div>
 
       <div>
-        {isComplete ? completeDrawer : !isProcessing && betaSection}
+        {isComplete ? completeDrawer : null}
       </div>
     </motion.div>
   );

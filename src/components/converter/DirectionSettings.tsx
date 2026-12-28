@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
+import { SPRING_SNAPPY } from '@/lib/motion';
 import { ChevronDown } from '@/components/ui/Icons';
 import type { ConversionDirection } from '@/lib/pack/types';
 import type { Translation } from '@/lib/i18n';
-import { JAVA_VERSIONS, BEDROCK_VERSIONS } from '@/lib/pack/versions';
+import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_BEDROCK_VERSION_ID } from '@/lib/pack/versions';
 import { FluidSegmentedControl } from '@/components/ui/FluidSegmentedControl';
+import { TonalSelect } from '@/components/ui/TonalSelect';
 
 const IosSwitch = ({
   checked,
@@ -36,13 +38,13 @@ const IosSwitch = ({
         width: '44px',
         height: '24px',
         borderRadius: '12px',
-        backgroundColor: checked ? 'var(--color-success)' : 'var(--color-border)',
+        backgroundColor: checked ? 'var(--color-primary)' : 'var(--color-border)',
         border: 'none',
         padding: '2px',
         display: 'block',
         position: 'relative',
         cursor: 'pointer',
-        transition: 'background-color 0.25s var(--spring-smooth)',
+        transition: 'background-color var(--duration-fast) var(--ease-smooth-out)',
         flexShrink: 0,
         transform: 'none',
         WebkitTapHighlightColor: 'transparent'
@@ -55,11 +57,7 @@ const IosSwitch = ({
           scaleX: isPressed ? 1.2 : 1,
           scaleY: isPressed ? 0.88 : 1,
         }}
-        transition={{
-          type: 'spring',
-          stiffness: 420,
-          damping: 30,
-        }}
+        transition={SPRING_SNAPPY}
         style={{
           width: '20px',
           height: '20px',
@@ -151,17 +149,17 @@ export function TargetControls({
           <label htmlFor="source-version-select" className="converter-field-label">
             {t.sourceVersion} ({sourceEdition === 'java' ? 'Java' : 'Bedrock'})
           </label>
-          <select
+          <TonalSelect
             id="source-version-select"
-            className="select-input select-tonal select-compact"
+            compact
             value={sourceVersion ?? ''}
-            onChange={(e) => setSourceVersion(e.target.value)}
+            onValueChange={setSourceVersion}
           >
             {includeDefault && <option value={sourceDefault ?? ''}>{sourceDefault ?? t.sourceUnknown}</option>}
             {sourceChoices.map((v) => (
               <option key={v.id} value={v.id}>{v.name}</option>
             ))}
-          </select>
+          </TonalSelect>
         </div>
       )}
 
@@ -187,23 +185,32 @@ export function TargetControls({
         <label htmlFor="target-version-select" className="converter-field-label">
           {t.targetVersion} ({targetEdition === 'java' ? 'Java' : 'Bedrock'})
         </label>
-        <div className="select-wrapper">
-          <select
-            id="target-version-select"
-            className="select-input select-tonal"
-            value={targetEdition === 'java' ? selectedJavaVersion : selectedBedrockVersion}
-            onChange={(e) =>
-              targetEdition === 'java'
-                ? setSelectedJavaVersion(e.target.value)
-                : setSelectedBedrockVersion(e.target.value)
-            }
-          >
-            {targetEdition === 'java'
-              ? JAVA_VERSIONS.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)
-              : BEDROCK_VERSIONS.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)
-            }
-          </select>
-        </div>
+        <TonalSelect
+          id="target-version-select"
+          value={targetEdition === 'java' ? selectedJavaVersion : selectedBedrockVersion}
+          onValueChange={(v) =>
+            targetEdition === 'java'
+              ? setSelectedJavaVersion(v)
+              : setSelectedBedrockVersion(v)
+          }
+        >
+          {targetEdition === 'java'
+            ? JAVA_VERSIONS.map((v, i) => (
+                <option key={v.id} value={v.id}>
+                  {i === 0 ? `${v.name} (${t.versionLatest})` : v.name}
+                </option>
+              ))
+            : BEDROCK_VERSIONS.map((v, i) => (
+                <option key={v.id} value={v.id}>
+                  {i === 0
+                    ? `${v.name} (${t.versionLatest})`
+                    : v.id === DEFAULT_BEDROCK_VERSION_ID
+                      ? `${v.name} (${t.versionRecommended})`
+                      : v.name}
+                </option>
+              ))
+          }
+        </TonalSelect>
       </div>
       {children}
     </div>
@@ -261,16 +268,6 @@ export function BetaFeaturesSection({
         aria-expanded={isBetaExpanded}
       >
         <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{
-            display: 'inline-block',
-            fontSize: '11px',
-            fontWeight: 700,
-            padding: '2px 8px',
-            borderRadius: '4px',
-            backgroundColor: 'var(--color-border)',
-            color: 'var(--color-text-muted)',
-            letterSpacing: '0.02em'
-          }}>BETA</span>
           <span style={{ color: 'var(--color-text)', fontWeight: 600 }}>{t.betaFeatures || 'Beta Features'}</span>
         </span>
         <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

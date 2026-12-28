@@ -1,6 +1,8 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, MotionConfig, LayoutGroup } from 'framer-motion';
+import { SPRING_MORPH } from '@/lib/motion';
+import { TonalSelect } from '@/components/ui/TonalSelect';
 import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
@@ -89,7 +91,9 @@ export default function Converter({
   // Pack-specific decisions must never be applied to the next upload.
   const [selectedSubpackFolder, setSelectedSubpackFolder] = useState<string | null>(null);
   const [extractBaseOnly, setExtractBaseOnly] = useState(false);
+  const autoBaseOnlyForMismatchRef = useRef<File | null>(null);
   const subpackSelect = useRef<HTMLSelectElement>(null);
+  const subpackWrapRef = useRef<HTMLDivElement>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [report, setReport] = useState<(PackReport & { direction: ConversionDirection }) | null>(null);
   const [showReportDetails, setShowReportDetails] = useState(false);
@@ -150,6 +154,7 @@ export default function Converter({
     setPack(null);
     setSelectedSubpackFolder(null);
     setExtractBaseOnly(false);
+    autoBaseOnlyForMismatchRef.current = null;
     setFile(null);
     setReport(null);
     setShowReportDetails(false);
@@ -307,6 +312,17 @@ export default function Converter({
   const javaMcpack = pack?.editions.length === 1 && fromJava && file?.name.toLowerCase().endsWith('.mcpack');
   const subpacks = direction === 'bedrock-to-java' && (pack?.subpacks.declaredCount || pack?.subpacks.hasMismatch)
     ? pack.subpacks : null;
+  const isMismatchOnly = Boolean(subpacks && subpacks.hasMismatch && subpacks.validSubpacks.length === 0);
+
+  // Auto-enable beta "extract base only" once per mismatched pack so users aren't stuck.
+  useEffect(() => {
+    if (!file || !isMismatchOnly) return;
+    if (autoBaseOnlyForMismatchRef.current === file) return;
+    autoBaseOnlyForMismatchRef.current = file;
+    setExtractBaseOnly(true);
+    setError(null);
+  }, [file, isMismatchOnly]);
+
   const selection = subpacks ? selectSubpack(subpacks, { selectedSubpackFolder, extractBaseOnly }) : null;
   const applied = report?.subpack ?? selection?.applied;
   const subpackText = applied?.mode === 'base-only' ? t.extractBaseOnly
@@ -314,12 +330,35 @@ export default function Converter({
   const inputWarnings = (report?.inputWarnings ?? []).map(code => t[code]);
   inputWarnings.push(...subpackWarnings(t, report?.invalidSubpacks));
   if (javaMcpack) inputWarnings.push(t.warnJavaMcpack);
+  const mismatchWarning = isMismatchOnly
+    ? (extractBaseOnly ? t.subpackAutoBaseOnly : t.subpackUnavailable)
+    : null;
   const warning = [
     sizeWarning, ...(pack?.warnings.map(code => t[code]) ?? []),
+    mismatchWarning,
     ...subpackWarnings(t, subpacks?.invalidFolders),
     !fromJava && !unsupported && bedrockSource.unlisted && t.warnUnlistedBedrock,
     javaMcpack && t.warnJavaMcpack,
   ].filter(Boolean).join(' ') || null;
+
+  const triggerSubpackShake = useCallback(() => {
+    const wrap = subpackWrapRef.current;
+    if (!wrap) return;
+    const input = wrap.querySelector<HTMLElement>('.t-input');
+    wrap.classList.add('is-error');
+    if (!input) return;
+    input.classList.add('is-error');
+    input.classList.remove('is-shaking');
+    void input.offsetWidth;
+    input.classList.add('is-shaking');
+    const cs = getComputedStyle(wrap);
+    const ms = (name: string, fb: number) => {
+      const v = parseFloat(cs.getPropertyValue(name));
+      return Number.isFinite(v) ? v : fb;
+    };
+    const shakeMs = ms('--shake-dur-a', 80) * 2 + ms('--shake-dur-b', 60) * 2;
+    window.setTimeout(() => input.classList.remove('is-shaking'), shakeMs + 20);
+  }, []);
 
   // Revoke previous download Blob URL when replaced or on unmount
   useEffect(() => {
@@ -332,6 +371,7 @@ export default function Converter({
     if (!file || !pack || unsupported || isProcessing) return;
     if (selection?.error) {
       setError(packErrorMessage(selection.error, t) ?? t.errorInvalidPack);
+      triggerSubpackShake();
       subpackSelect.current?.focus();
       return;
     }
@@ -546,6 +586,15 @@ export default function Converter({
     setDirection(initialDirection);
   };
 
+  const reconvert = () => {
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    setDownloadUrl(null);
+    setReport(null);
+    setShowReportDetails(false);
+    setError(null);
+    setProgress(null);
+  };
+
   const targetJava = direction.endsWith('java');
   const sourceVersion = fromJava ? sourceJavaVersion : sourceBedrockVersion;
   const sourceName = sourceChoices.find(v => v.id === sourceVersion)?.name ?? sourceVersion;
@@ -589,21 +638,29 @@ export default function Converter({
       isEditionDetected={pack.editions.length === 1}
       t={t}
     >
-      {subpacks && subpacks.validSubpacks.length > 1 && (
-        <div className="converter-field">
-          <label htmlFor="subpack-select" className="converter-field-label">{t.subpack}</label>
-          <div className="select-wrapper">
-            <select
+      {subpacks && subpacks.validSubpacks.length > 1 && (() => {
+        const hasSubpackErr = !extractBaseOnly && (error === t.subpackRequired || error === t.subpackUnavailable);
+        return (
+          <div
+            ref={subpackWrapRef}
+            className={`converter-field t-input-wrap${hasSubpackErr ? ' is-error' : ''}`}
+            style={extractBaseOnly ? { opacity: 0.45 } : undefined}
+          >
+            <label htmlFor="subpack-select" className="converter-field-label subpack-field-label">
+              <span className="pb-req-mark" aria-hidden="true">*</span>
+              <span>{t.subpack}</span>
+            </label>
+            <TonalSelect
               id="subpack-select"
-              ref={subpackSelect}
-              className="select-input select-tonal"
+              selectRef={subpackSelect}
+              wrapperClassName={`t-input${hasSubpackErr ? ' is-error' : ''}`}
               value={extractBaseOnly ? '' : selectedSubpackFolder ?? ''}
               disabled={extractBaseOnly}
               required={!extractBaseOnly}
-              aria-invalid={error === t.subpackRequired}
-              aria-describedby={error === t.subpackRequired ? 'converter-error' : undefined}
-              onChange={e => {
-                setSelectedSubpackFolder(e.target.value);
+              aria-invalid={hasSubpackErr}
+              aria-describedby={hasSubpackErr ? 'converter-error' : undefined}
+              onValueChange={(v) => {
+                setSelectedSubpackFolder(v);
                 setError(null);
               }}
             >
@@ -612,10 +669,10 @@ export default function Converter({
                 <option key={item.folderName} value={item.folderName}>{subpackLabel(item)}</option>
               ))}
               <option value="" disabled>{t.subpackAll}</option>
-            </select>
+            </TonalSelect>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </TargetControls>
   );
 
@@ -662,7 +719,7 @@ export default function Converter({
                 initial={{ scale: 0.92, opacity: 0, y: 16 }}
                 animate={{ scale: 1, opacity: 1, y: 0 }}
                 exit={{ scale: 0.95, opacity: 0, y: 10 }}
-                transition={{ type: "spring", stiffness: 350, damping: 28 }}
+                transition={SPRING_MORPH}
                 className="drag-content"
               >
                 <motion.div
@@ -707,6 +764,7 @@ export default function Converter({
                 story={story}
                 showDetails={showReportDetails}
                 onToggleDetails={() => setShowReportDetails((v) => !v)}
+                onReconvert={reconvert}
                 onReset={reset}
                 t={t}
               />
