@@ -139,8 +139,12 @@ export function TonalSelect({
       if (!enhanced) return;
       if (sc) {
         const rect = sel.getBoundingClientRect();
-        const avail = Math.floor(window.innerHeight - rect.bottom - 24);
-        sc.style.maxHeight = `${Math.max(180, Math.min(480, avail))}px`;
+        const availBelow = Math.floor(window.innerHeight - rect.bottom - 24);
+        const availAbove = Math.floor(rect.top - 24);
+        const openUp = availBelow < 160 && availAbove > availBelow;
+        sel.dataset.pickerSide = openUp ? 'top' : 'bottom';
+        const avail = openUp ? availAbove : availBelow;
+        sc.style.maxHeight = `${Math.max(48, Math.min(480, avail))}px`;
       }
       requestAnimationFrame(() => {
         movePillTo(sel.options[sel.selectedIndex], true);

@@ -845,7 +845,7 @@ button.icon-btn.active {
       left: anchor(left);
       margin-top: 6px;
       margin-bottom: 0;
-      position-try-fallbacks: none;
+      position-try-fallbacks: flip-block;
       padding: 0;
       border-radius: calc(var(--radius-sm) + 8px);
       background: #ffffff;
@@ -880,6 +880,26 @@ button.icon-btn.active {
       .select-input:open::picker(select) {
         opacity: 0;
         transform: translateY(-4px) scale(0.97);
+      }
+    }
+
+    .select-input[data-picker-side='top']::picker(select) {
+      top: auto;
+      bottom: anchor(top);
+      margin-top: 0;
+      margin-bottom: 6px;
+      transform-origin: bottom center;
+      transform: translateY(4px) scale(0.97);
+    }
+
+    .select-input[data-picker-side='top']:open::picker(select) {
+      transform: translateY(0) scale(1);
+    }
+
+    @starting-style {
+      .select-input[data-picker-side='top']:open::picker(select) {
+        opacity: 0;
+        transform: translateY(4px) scale(0.97);
       }
     }
 
