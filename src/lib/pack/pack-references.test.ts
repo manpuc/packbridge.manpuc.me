@@ -2702,3 +2702,29 @@ it('does not activate a static fletching fallback on an ambiguous or missing str
     expect(report.details.some(d => d.warning && d.reason?.includes(tile))).toBe(true);
   }
 });
+
+it('archives single-face fletching strips, their channels and idle defaults before Java 1.14', async () => {
+  const tile = 'fletching_table_top', stem = blocks + 'fletcher_table_top';
+  for (const strip of [blocks + 'anim_top', stem]) {
+    const images: Files = {
+      [stem + '.png']: first, [strip + '.png']: image(16, 48, 67),
+      [strip + '_normal.png']: image(16, 48, 97), [strip + '_mer.png']: image(16, 48, 131),
+    };
+    const files = {
+      [commandBook]: json([{ atlas_tile: tile, flipbook_texture: strip, ticks_per_frame: 7 }]),
+      [blocks + 'stone.png']: second, ...images,
+    };
+    for (const reverse of [false, true]) {
+      const { out, report } = await run('BE:1.26.70', reverse ? '1.13.0' : '1.12.2', files,
+        { enablePbrConversion: reverse }, reverse);
+      for (const [path, bytes] of Object.entries(images)) {
+        expect(out['packbridge-originals/' + path], path).toEqual(bytes);
+        expect(report.details.filter(d => d.filename === path)).toMatchObject([{ status: 'skipped', warning: true }]);
+      }
+      expect(Object.keys(out).filter(p => p.startsWith(tex) && !p.endsWith('/'))).toEqual([tex + (reverse ? 'block/' : 'blocks/') + 'stone.png']);
+    }
+    const { out } = await run('BE:1.26.70', '1.14.0', files, { enablePbrConversion: true });
+    expect(out[tex + 'block/fletching_table_top.png']).toEqual(images[strip + '.png']);
+    expect(read(out[tex + 'block/fletching_table_top_n.png.mcmeta']).animation.frametime).toBe(7);
+  }
+});

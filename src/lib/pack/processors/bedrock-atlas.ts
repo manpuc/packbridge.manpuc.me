@@ -205,7 +205,7 @@ export function planBedrockAtlas(
   const changed = new Map<string, Uint8Array>();
   const flipbooks = new Map<string, Slot>();
   const bound = new Map<string, {
-    canonical: string; tile: string; index?: number; face?: boolean;
+    canonical: string; tile: string; index?: number; face?: boolean; strip?: boolean;
     peers?: { canonical: string; tile: string }[];
   }>();
   const hidden = new Set<string>();
@@ -456,7 +456,7 @@ export function planBedrockAtlas(
     }
     // Resolve before PBR and flipbooks, including an alias selected with an
     // otherwise inactive filename. Never use an inactive default as fallback.
-    function bindFace(block: string, role: string, canonical: string, key: string, value: unknown, errorFile?: string) {
+    function bindFace(block: string, role: string, canonical: string, key: string, value: unknown, errorFile?: string, strip = false) {
       const path = readPath(Array.isArray(value) && value.length === 1 ? value[0] : value);
       const label = block === 'stonecutter' ? 'stonecutter workstation' : block;
       held.set(canonical, 'Inactive or unresolved Bedrock ' + label + (block === 'item' ? ': ' : ' face: ') + role);
@@ -475,7 +475,7 @@ export function planBedrockAtlas(
         warn(path, 'Shared ' + block + ' alias. Kept the independent material instead of assigning it to one face');
         return;
       }
-      bound.set(path, { canonical, tile: key, index: 0, face: true });
+      bound.set(path, { canonical, tile: key, index: 0, face: true, strip });
     }
     for (const role of ['top', 'bottom', 'side', 'other_side']) {
       held.set('textures/blocks/stonecutter_' + role + '.png', src
@@ -597,7 +597,7 @@ export function planBedrockAtlas(
         }
         if (material(stem)) warn(canonical, reason);
       }
-      bindFace(block ?? 'item', tile, canonical, valid ? key : tile, selected, errorFile);
+      bindFace(block ?? 'item', tile, canonical, valid ? key : tile, selected, errorFile, !!entries);
     }
     for (const name of commands) {
       const desc = blocks?.[name] ?? blocks?.['minecraft:' + name];
