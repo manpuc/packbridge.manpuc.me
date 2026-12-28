@@ -104,10 +104,8 @@ export function ConversionReportCard({
             {outputFileName}
           </h2>
           <p className="converter-pack-sub" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {t.countTotal} {report.totalFiles} · {t.countConverted} {report.convertedCount}
-            {story ? ` · ${story.sourceText} → ${story.targetText}` : ''}
+            {story ? `${story.sourceText} → ${story.targetText}` : outputFileName}
           </p>
-          <p className="converter-pack-sub">{t.conversionCountNote}</p>
         </div>
       </div>
 

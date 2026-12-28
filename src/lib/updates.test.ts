@@ -81,7 +81,8 @@ describe('public release notes', () => {
     const published = getReleases(lang, '1.6.10');
     expect(published.map(entry => entry.version)).toEqual(versions.slice(versions.indexOf('1.6.10')));
     expect(getReleases(lang, '1.6.9')[0].version).toBe('1.6.9');
-    expect(getReleases(lang, APP_VERSION)[0].version).toBe(APP_VERSION);
+    expect(versions[0]).toBe(APP_VERSION);
+    expect(getReleases(lang, APP_VERSION).map(entry => entry.version)).toEqual(versions);
     const next = getReleases(lang, '1.7.0');
     expect(next[0].version).toBe('1.7.0');
     expect(next.slice(1)).toEqual(published);
