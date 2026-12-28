@@ -2790,3 +2790,54 @@ it('keeps custom references to items/trident independent of the vanilla item/tri
     for (const [k, bytes] of Object.entries(files)) if (k.endsWith('.png')) expect(out[k]).toEqual(bytes);
   }
 });
+
+it('uses an inactive trident path only for a unique custom sprite when Java can load it', async () => {
+  const art = tex + 'items/trident';
+  const icon = image(32, 32, 205);
+  for (const [from, atlas, active] of [
+    ['1.19.0', '', true], ['1.19.3', '', false], ['1.19.3', 'blocks', true],
+    ['1.21.11', 'items', true], ['26.4.0', 'items', true],
+  ] as const) {
+    const renamed = atlas === 'items';
+    const layer0 = renamed ? 'item/blade' : 'items/trident';
+    const pack: Files = {
+      [item + 'diamond_sword.json']: json({ parent: 'item/handheld', textures: { layer0 } }),
+      [tex + 'item/diamond_sword.png']: second, [tex + 'item/trident.png']: icon,
+      [art + '.png']: first, [art + '_n.png']: second,
+    };
+    if (renamed) pack[root + 'items/diamond_sword.json'] = json(definition('minecraft:item/diamond_sword'));
+    if (atlas) pack[root + 'atlases/' + atlas + '.json'] = json({ sources: [
+      { type: 'single', resource: 'minecraft:items/trident', sprite: renamed ? layer0 : undefined },
+    ] });
+    for (const reverse of [false, true]) {
+      const { out } = await run(from, '1.26.70', pack, { enablePbrConversion: true }, reverse);
+      expect(out['textures/items/trident.png']).toEqual(icon);
+      expect(out['textures/items/trident.texture_set.json']).toBeUndefined();
+      expect(out['textures/items/diamond_sword.png']).toEqual(active ? first : second);
+      if (active) expect(out['textures/items/diamond_sword.texture_set.json']).toBeDefined();
+      else expect(out['packbridge-originals/' + art + '.png']).toEqual(first);
+    }
+  }
+});
+
+it('keeps ambiguous, filtered and shared custom trident sprites out of the active sword and icon', async () => {
+  const old = tex + 'items/trident.png';
+  const model = json({ parent: 'item/handheld', textures: { layer0: 'item/blade' } });
+  const sprite = { type: 'single', resource: 'items/trident', sprite: 'item/blade' };
+  for (const mode of ['filter', 'overlap', 'shared']) {
+    const sources = mode === 'filter' ? [sprite, { type: 'filter', pattern: { path: 'item/blade' } }]
+      : mode === 'overlap' ? [{ ...sprite, resource: 'item/other' }, sprite] : [sprite];
+    const pack: Files = {
+      [item + 'diamond_sword.json']: model, [tex + 'item/diamond_sword.png']: second,
+      [root + 'atlases/blocks.json']: json({ sources }), [old]: first,
+    };
+    if (mode === 'shared') pack[item + 'iron_sword.json'] = model;
+    for (const reverse of [false, true]) {
+      const { out, report } = await run('1.19.3', '1.26.70', pack, {}, reverse);
+      expect(out['textures/items/diamond_sword.png'], mode).toEqual(second);
+      expect(out['textures/items/trident.png']).toBeUndefined();
+      expect(out['packbridge-originals/' + old]).toEqual(first);
+      expect(report.details.find(d => d.filename === item + 'diamond_sword.json')?.warning).toBe(true);
+    }
+  }
+});

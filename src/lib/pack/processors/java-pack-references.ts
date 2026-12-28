@@ -26,15 +26,24 @@ const prefix = 'assets/minecraft/textures/';
 function spriteBindings() {
   const singles = new Map<string, string>();
   const directories: { prefix: string; source: string }[] = [];
+  let uncertain = false;
   return {
     add(entry: RecordJson) {
-      if (typeof entry.type !== 'string') return;
-      if (plain(entry.type) === 'single' && typeof entry.sprite === 'string' && typeof entry.resource === 'string') {
-        singles.set(plain(entry.sprite), entry.resource);
+      if (typeof entry.type !== 'string') { uncertain = true; return; }
+      if (plain(entry.type) === 'single' && typeof entry.resource === 'string' &&
+          (entry.sprite === undefined || typeof entry.sprite === 'string')) {
+        const id = plain(entry.sprite ?? entry.resource);
+        if (singles.has(id) && singles.get(id) !== entry.resource) uncertain = true;
+        singles.set(id, entry.resource);
       } else if (plain(entry.type) === 'directory' && typeof entry.source === 'string' &&
           typeof entry.prefix === 'string' && entry.prefix) {
         directories.unshift({ prefix: entry.prefix, source: entry.source });
-      }
+      } else uncertain = true;
+    },
+    hasUniqueSource(id: string) {
+      const name = plain(id);
+      return !uncertain && Number(singles.has(name)) +
+        directories.filter(d => name.startsWith(d.prefix)).length === 1;
     },
     resolve(id: string) {
       const direct = singles.get(plain(id));
@@ -498,8 +507,11 @@ export function planJavaSpriteAliases(files: Iterable<[string, Uint8Array]>, for
     let ref = textures.get(item ? 'layer0' : 'all');
     for (let n = 0; ref?.startsWith('#') && n < textures.size; n++) ref = textures.get(ref.slice(1));
     if (!ref || !/^(?:[a-z0-9_.-]+:)?(?:items?|blocks?)\//.test(ref)) return;
-    const m = resource.exec((item ? items : blocks).resolve(ref));
+    const sprites = item ? items : blocks;
+    const m = resource.exec(sprites.resolve(ref));
     if (!m || /^(?:entity|font|gui|models|environment|painting|particle)\//.test(m[2])) return;
+    // Since 1.19.3 a model alone cannot load an icon in the obsolete plural folder.
+    if (format >= 12 && (!m[1] || m[1] === 'minecraft') && m[2] === 'items/trident' && !sprites.hasUniqueSource(ref)) return;
     return 'assets/' + (m[1] ?? 'minecraft') + '/textures/' + m[2] + '.png';
   }
 
@@ -519,8 +531,10 @@ export function planJavaSpriteAliases(files: Iterable<[string, Uint8Array]>, for
     const source = old ? downgradeLegacyPath(dest, format) : dest;
     if (file === source && list.length === 1) continue;
     const normalized = normalizeLegacyPath(file, format);
-    if (list.length > 1 || Object.hasOwn(getActiveMappings().java_to_bedrock, file) ||
-        Object.hasOwn(getFallbackMappings().java_to_bedrock, normalized.replace(/^assets\/minecraft\//, 'assets/'))) {
+    // A fallback spelling is not a second, vanilla consumer of this custom sprite.
+    const customTrident = format >= 4 && file === prefix + 'items/trident.png';
+    if (list.length > 1 || !customTrident && (Object.hasOwn(getActiveMappings().java_to_bedrock, file) ||
+        Object.hasOwn(getFallbackMappings().java_to_bedrock, normalized.replace(/^assets\/minecraft\//, 'assets/')))) {
       for (const id of list) warnings.set(roles.get(id)!, 'Shared Java texture. The original material is preserved');
       continue;
     }

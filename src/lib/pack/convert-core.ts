@@ -1317,7 +1317,10 @@ export async function convertBuffer(
 
     // Resolve the winning color before processing its animations or LabPBR
     // maps. The file index remains available after earlier bytes are released.
-    const customIcon = customTridentIcon(relativePath) && javaReferences?.referenced.has('assets/minecraft/textures/items/trident.png');
+    const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
+    const spriteRole = spriteBase && (javaSprites?.aliases.get(spriteBase) ?? equipment?.aliases.get(spriteBase));
+    const customIcon = (customTridentIcon(relativePath) && javaReferences?.referenced.has('assets/minecraft/textures/items/trident.png')) ||
+      (spriteBase === 'assets/minecraft/textures/items/trident.png' && !!spriteRole);
     const unavailable = (crossEdition || changingJavaVersion) && !customIcon &&
       unavailableEntityRole(relativePath, fromJava ? sourcePackFormat : undefined, toBedrock ? undefined : targetJavaVersion.packFormat);
     if (unavailable) {
@@ -1330,8 +1333,6 @@ export async function convertBuffer(
       if (mob.archive) heldOriginals.push([content, detail, relativePath.replace(/^assets\/minecraft\/textures\/entity\//, '')]);
       continue;
     }
-    const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
-    const spriteRole = spriteBase && (javaSprites?.aliases.get(spriteBase) ?? equipment?.aliases.get(spriteBase));
     if (spriteRole) {
       relativePath = spriteRole.slice(0, -4) + relativePath.slice(spriteBase.length - 4);
     } else if (spriteBase && javaSprites?.hidden.has(spriteBase)) {
