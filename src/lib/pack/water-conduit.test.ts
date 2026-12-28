@@ -578,7 +578,11 @@ it('keeps the active subpack and a shared PBR map through another material witho
     const { out, report } = await convert(files, { ...legacy, enablePbrConversion: true }, reverse);
     expect(out[java + 'blocks/stone_n.png']).toBeDefined();
     expect(out[java + 'environment/rain.png']).toBeUndefined();
-    expect(out['packbridge-originals/' + weather + '.png']).toEqual(falling);
+    const selected = 'subpacks/dense/' + weather + '.png';
+    const retained = 'packbridge-originals/' + selected;
+    expect(out[retained]).toEqual(falling);
+    expect(report.details.find(d => d.filename === selected)).toMatchObject({ status: 'skipped', outputPath: retained });
+    expect(out['packbridge-originals/' + weather + '.png']).toBeUndefined();
     expect(report.details.filter(d => d.filename === map + '.tga').some(d => d.status === 'skipped')).toBe(false);
   }
 });
