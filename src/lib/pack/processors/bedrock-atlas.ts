@@ -4,10 +4,13 @@ import { decodeImageToRgbaSync } from './image';
 import { getBedrockAtlasTile } from './animation';
 import type { BedrockSource } from '../pack-input';
 import { isSafePath, isUnsafeObjectKey } from '../security';
-import { BEDROCK_VERSIONS } from '../versions';
+import { BEDROCK_VERSIONS, type JavaVersion } from '../versions';
 import { blockParticleTiles, displayTextureFormat, driedGhastTiles, getActiveMappings, getFallbackMappings, namedAtlasSprites } from '../rules';
 import { unavailableSprite } from './texture-versions';
 import { classifyBedrockPbrPath, parseTextureSetJson } from './pbr';
+import { PARTICLE_SHEET } from './particle-cells';
+import { getBedrockModelBindings } from './model-texture-scope';
+import { mobVersions, visitMobSheets } from './mob-sheets';
 
 type Slot = {
   key: string;
@@ -166,22 +169,82 @@ const fileKey = (path: string) => path.toLowerCase().replace(/\.tga$/, '.png');
 export function resolveSubpackImages(
   files: Record<string, Uint8Array>, root: string, originals: ReadonlyMap<string, string>,
   hold: (path: string, relative: string, bytes: Uint8Array, reason: string) => void,
+  sourceId: string | undefined, target: JavaVersion, supportsSets: boolean,
 ) {
   const materials = new Set<string>();
   const excludeImplicit = new Map<string, 'base' | 'selected' | 'both'>();
   const images = new Map<string, string>();
+  const references = new Set<string>();
+  const channels = new Set<string>();
+  const actors: [string, Uint8Array][] = [];
   for (const path of Object.keys(files).sort()) {
     if (!path.startsWith(root)) continue;
     const rel = path.slice(root.length).toLowerCase();
-    if (rel !== terrain && rel !== 'blocks.json' && !/^textures\/(?:blocks?|items?|gui|ui)\//.test(rel)) continue;
+    if (/^(?:entity|attachables)\/.+\.json$/.test(rel)) actors.push([rel, files[path]]);
+    if (/^particles\/.+\.json$/.test(rel)) {
+      try {
+        const emitter = parseJsonc(strFromU8(files[path])) as {
+          particle_effect?: { description?: { basic_render_parameters?: { texture?: unknown } } }
+        } | null;
+        const texture = readPath(emitter?.particle_effect?.description?.basic_render_parameters?.texture, 'particle');
+        if (texture) references.add(texture);
+      } catch { /* Invalid emitters do not prove a binding. */ }
+    }
+    if (rel !== terrain && rel !== items && rel !== 'blocks.json' && !/^textures\/(?:blocks?|items?|gui|ui|entity|particle)\//.test(rel)) continue;
+    if (supportsSets && /^textures\/(?:blocks?|items?|entity|particle)\/.+\.texture_set\.json$/.test(rel)) {
+      const set = parseTextureSetJson(strFromU8(files[path]));
+      const dir = rel.slice(0, rel.lastIndexOf('/') + 1);
+      for (const name of [set?.color, set?.normal, set?.mer, set?.heightmap]) {
+        if (name) channels.add((name.startsWith('textures/') ? name : dir + name).toLowerCase() + '.png');
+      }
+    }
     if (/\.(?:png|tga)$/.test(rel)) images.set(rel, path);
     if (originals.has(path)) materials.add(classifyBedrockPbrPath(rel)?.baseBedrockTexturePath ?? fileKey(rel));
+  }
+  for (const name of getBedrockModelBindings(actors).textures) references.add(name + '.png');
+  let actorSheets: Set<string> | undefined;
+  function actorReference(role: string) {
+    if (!actorSheets) {
+      actorSheets = new Set<string>();
+      const versions = mobVersions(target, sourceId);
+      if (versions && !versions.horseOnly) {
+        // Unchanged slots in the pinned eight releases (cross-edition-mob-slots.tsv)
+        // do not necessarily require a converter entry.
+        for (const name of ['creeper/creeper', 'creeper/creeper_armor', 'zombie/zombie', 'zombie/husk',
+          'zombie/drowned', 'sheep/sheep', versions.babies ? 'cow/cow_v2' : 'cow/cow']) {
+          actorSheets.add('textures/entity/' + name + '.png');
+        }
+        visitMobSheets(versions, false, (_role, _java, bedrock) => {
+          if (bedrock) actorSheets!.add('textures/entity/' + bedrock + '.png');
+        });
+      }
+    }
+    return actorSheets.has(role);
   }
   for (const [key, png] of images) {
     if (!key.endsWith('.png')) continue;
     const tga = images.get(key.slice(0, -4) + '.tga');
     if (!tga || !(originals.has(tga) || originals.has(png))) continue;
-    const valid = decodeImageToRgbaSync(files[tga]);
+    // Determine the image format for one known reference only. A guessed
+    // Java fallback name is not evidence of a Bedrock emitter or actor.
+    const role = classifyBedrockPbrPath(key)?.baseBedrockTexturePath ?? key;
+    const actor = role.startsWith('textures/entity/');
+    const particle = role.startsWith('textures/particle/');
+    const known = actor ? actorReference(role) : particle && sampledLayout(sourceId) &&
+      (role === PARTICLE_SHEET + '.png' || sourceId?.startsWith('1.26.') && blockParticleTiles.has(role.slice('textures/particle/'.length, -4)));
+    const unbound = (actor || particle) && !known && !references.has(role) && !channels.has(key);
+    const valid = !unbound && decodeImageToRgbaSync(files[tga]);
+    if (unbound || (!valid && !decodeImageToRgbaSync(files[png]))) {
+      const reason = unbound ? 'Unverified subpack actor or particle reference. Neither image selected'
+        : 'Neither subpack image could be decoded';
+      excludeImplicit.set(role, 'both');
+      for (const file of [png, tga]) {
+        const physical = originals.get(file) ?? file;
+        hold(physical, physical.slice(root.length), files[file], reason);
+        delete files[file];
+      }
+      continue;
+    }
     const winner = valid ? tga : png;
     const other = valid ? png : tga;
     // Implicit suffix maps from a competing color cannot be attributed to
@@ -193,7 +256,7 @@ export function resolveSubpackImages(
     hold(physical, physical.slice(root.length), files[other], reason + '. Using ' + (originals.get(winner) ?? winner));
     delete files[other];
   }
-  return { materials, excludeImplicit };
+  return { materials, excludeImplicit, references, channels };
 }
 
 function readPath(value: unknown, extra?: 'particle' | 'entity' | 'block'): string | undefined {
@@ -226,9 +289,10 @@ function sampledLayout(id?: string) {
  * Do not assign a shared or malformed alias to whichever slot was seen last. */
 export function planBedrockAtlas(
   files: Iterable<[string, Uint8Array]>, input?: BedrockSource, target?: BedrockSlots,
-  targetId?: string, layered?: ReadonlySet<string>,
+  targetId?: string, layered?: ReadonlySet<string>, channels?: ReadonlySet<string>,
 ) {
   const source = bedrockSlots(input?.schemaId, input?.engine);
+  const src = input?.unlisted ? undefined : sampledLayout(input?.id);
   const docs = new Map<string, Record<string, any>>();
   const present = new Set<string>();
   const sets = new Map<string, Uint8Array>();
@@ -278,6 +342,34 @@ export function planBedrockAtlas(
       if (targetId && lower.endsWith('.texture_set.json')) sets.set(lower, bytes);
     }
   }
+  const material = (stem: string) => present.has(stem + '.png') ? stem + '.png'
+    : present.has(stem + '.texture_set.json') ? stem + '.texture_set.json' : undefined;
+  // An engine minimum with no sample must not inherit a particular vanilla
+  // tile or array index from the preceding schema. Collect competing images
+  // first, so a binding is never picked by map iteration order.
+  const uncertain = new Map<string, Set<string>>();
+  const blocks = docs.get('blocks.json');
+  if (layered && !src) {
+    const atlas = docs.get(terrain)?.texture_data;
+    for (const id of ['stone', 'dirt']) {
+      const canonical = 'textures/blocks/' + id + '.png';
+      const alternate = 'textures/block/' + id + '.png';
+      const candidates = new Set([canonical, alternate]);
+      for (const tile of [id, 'flattened_' + id, blocks?.[id]?.textures, blocks?.['minecraft:' + id]?.textures]) {
+        if (typeof tile !== 'string' || isUnsafeObjectKey(tile)) continue;
+        const value = atlas?.[tile]?.textures;
+        for (const entry of Array.isArray(value) ? value : [value]) {
+          const path = readPath(entry, 'block');
+          if (path && /^textures\/blocks?\//.test(path)) candidates.add(path);
+        }
+      }
+      const supplied = [...candidates].filter(key => material(key.slice(0, -4)));
+      if (supplied.some(key => key !== canonical) &&
+          (layered.has(terrain) || layered.has('blocks.json') || supplied.some(key => layered.has(key)))) {
+        uncertain.set(canonical, new Set(supplied));
+      }
+    }
+  }
   const output = new Map<string, Record<string, any>>();
   for (const file of [terrain, items]) {
     const table = docs.get(file)?.texture_data;
@@ -311,6 +403,7 @@ export function planBedrockAtlas(
       const alt = canonical.replace('textures/blocks/', 'textures/block/');
       const layerSlot = layered && file === terrain && (layered.has(canonical) || layered.has(alt) ||
         layered.has(terrain) || layered.has('blocks.json'));
+      if (uncertain.has(canonical) || !src && layerSlot && material(alt.slice(0, -4))) continue;
       const standard = slot.block && definitions?.[slot.block];
       const qualified = layerSlot && slot.block && definitions?.['minecraft:' + slot.block];
       const block = (standard ?? qualified)?.textures;
@@ -421,7 +514,23 @@ export function planBedrockAtlas(
   // Bedrock: egg_bee is also a member of an independent atlas array.
   const newItems: Record<string, string> = {};
   const itemData = docs.get(items)?.texture_data;
-  const src = input?.unlisted ? undefined : sampledLayout(input?.id);
+  // Single-image keys confirmed in v1.26.70.3. A texture_set can use one
+  // of these icons as a channel without owning its independent item output.
+  if (layered && channels?.size && itemData && input?.id === '1.26.70') {
+    for (const key of ['apple', 'diamond', 'iron_ingot', 'stick']) {
+      const path = readPath(itemData[key]?.textures);
+      const canonical = 'textures/items/' + key + '.png';
+      if (!path?.startsWith('textures/items/') || path === canonical || !channels.has(path) || !present.has(path)) continue;
+      const prior = bound.get(path);
+      if (prior?.canonical.startsWith('textures/items/') && !prior.face) {
+        (prior.peers ??= []).push({ canonical, tile: key });
+      } else if (prior || Object.hasOwn(getActiveMappings().bedrock_to_java, path)) {
+        warn(path, 'Shared item material. Independent item atlas alias needs verification');
+        continue;
+      } else bound.set(path, { canonical, tile: key });
+      if (present.has(canonical)) held.set(canonical, 'Item atlas selects another color in this layer');
+    }
+  }
   const dst = sampledLayout(targetId);
   const sourceEggs = src?.eggs, targetEggs = dst?.eggs;
   function hasColor(stem: string) {
@@ -487,9 +596,6 @@ export function planBedrockAtlas(
   const newTerrain: Record<string, string> = {};
   let newBlocks: Uint8Array | undefined;
   const quartz = 'textures/blocks/quartz_block_';
-  const material = (stem: string) => present.has(stem + '.png') ? stem + '.png'
-    : present.has(stem + '.texture_set.json') ? stem + '.texture_set.json' : undefined;
-  const blocks = docs.get('blocks.json');
   // Bedrock's stonecutter (legacy cube) and stonecutter_block (workstation)
   // coexist. Only the latter drives Java's stonecutter. Resolve before PBR.
   if (!targetId) {
@@ -698,20 +804,44 @@ export function planBedrockAtlas(
     }
     // A Java path alias does not establish a second Bedrock reference. Keep the
     // declared terrain binding, otherwise use only a verified vanilla slot.
-    if (layered) for (const path of layered) {
+    // Overlaying just the definition can activate an alternate base path.
+    const unresolved = 'Unverified subpack block/blocks binding. No active terrain reference confirmed';
+    for (const [canonical, candidates] of uncertain) {
+      const id = canonical.slice('textures/blocks/'.length, -4);
+      const bare = blocks?.[id], scoped = blocks?.['minecraft:' + id];
+      const tile = (bare ?? scoped)?.textures;
+      const path = !invalidAtlas && !(bare && scoped) && typeof tile === 'string' && !isUnsafeObjectKey(tile) &&
+        readPath(atlas?.[tile]?.textures, 'block');
+      // Only a unique, single-image chain entirely supplied by the pack
+      // can establish the role here. Never take another role's own image.
+      const explicit = path && candidates.has(path) && (path === canonical || !reserved(path)) &&
+        ![...uncertain].some(([other, paths]) => other !== canonical && paths.has(path)) ? path : undefined;
+      if (explicit) {
+        if (explicit !== canonical) bound.set(explicit, { canonical, tile });
+        warn(explicit, 'Using the pack’s blocks.json and terrain_texture.json binding. Vanilla layout unverified');
+      }
+      for (const candidate of candidates) {
+        if (candidate === explicit || candidate !== canonical && reserved(candidate)) continue;
+        held.set(candidate, explicit ? 'Inactive image. The pack supplies an explicit blocks.json binding' : unresolved);
+      }
+    }
+    const layerPaths = layered && new Set(layered);
+    if (layerPaths && (layerPaths.has(terrain) || layerPaths.has('blocks.json'))) {
+      for (const key of present) if (key.startsWith('textures/block/')) layerPaths.add(key);
+    }
+    if (layerPaths) for (const path of layerPaths) {
       if (!/^textures\/blocks?\//.test(path)) continue;
-      const alt = path.replace(/^textures\/blocks\//, 'textures/block/');
+      const alt = path.replace(/^textures\/blocks\//, 'textures/block/').replace(/\.texture_set\.json$/, '.png');
       const canonical = alt.replace(/^textures\/block\//, 'textures/blocks/');
       const stem = canonical.slice(0, -4);
-      if (!material(alt.slice(0, -4)) && !layered.has(alt)) continue;
+      if (uncertain.has(canonical) || (!material(alt.slice(0, -4)) && !layerPaths.has(alt))) continue;
       if (bound.has(alt)) {
         if (hidden.has(canonical)) held.set(canonical, 'Bedrock atlas selects a different material for this role');
       } else if (src && source?.has(stem) && !invalidAtlas && !hidden.has(canonical)) {
         held.set(alt, 'Inactive path. This Bedrock terrain slot references ' + stem);
       } else if (material(stem) || (!src && material(alt.slice(0, -4)))) {
-        const reason = 'Unverified subpack block/blocks binding. No active terrain reference confirmed';
-        held.set(alt, reason);
-        held.set(canonical, reason);
+        held.set(alt, unresolved);
+        held.set(canonical, unresolved);
       }
     }
     for (const path of held.keys()) {

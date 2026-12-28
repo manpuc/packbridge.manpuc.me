@@ -358,6 +358,7 @@ export interface ParsedTextureSet {
   color?: string;
   colorUniform?: [number, number, number, number];
   mer?: string;
+  conflictingMer?: string | true;
   merUniform?: [number, number, number, number];
   normal?: string;
   heightmap?: string;
@@ -429,6 +430,9 @@ export function parseTextureSetJson(jsonStr: string): ParsedTextureSet | null {
     if (colorField.uniform) result.colorUniform = colorField.uniform;
 
     if (ts.metalness_emissive_roughness_subsurface !== undefined) {
+      if (ts.metalness_emissive_roughness !== undefined) {
+        result.conflictingMer = parseTextureSetField(ts.metalness_emissive_roughness, 255).ref ?? true;
+      }
       const mersField = parseTextureSetField(ts.metalness_emissive_roughness_subsurface, 0);
       if (mersField.ref) result.mer = mersField.ref;
       if (mersField.uniform) result.merUniform = mersField.uniform;

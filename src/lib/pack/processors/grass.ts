@@ -16,7 +16,8 @@ import { decodeImageToRgba, decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRg
  */
 export async function compositeSnowyGrassSide(
   snowBytes: Uint8Array,
-  dirtBytes?: Uint8Array | null
+  dirtBytes?: Uint8Array | null,
+  onFallback?: () => void
 ): Promise<Uint8Array | null> {
   const snowImg = await decodeImageToRgba(snowBytes);
   if (!snowImg) return null;
@@ -38,6 +39,7 @@ export async function compositeSnowyGrassSide(
   // 2. Decode pack's dirt texture, or generate fallback dirt
   let dirtImg = dirtBytes ? await decodeImageToRgba(dirtBytes) : null;
   if (!dirtImg) {
+    onFallback?.();
     dirtImg = generateFallbackDirtRgba(snowImg.width, snowImg.height);
   }
 

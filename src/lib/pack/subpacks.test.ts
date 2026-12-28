@@ -520,3 +520,291 @@ it.each([false, true])('does not fill a selected explicit set with unrelated suf
     expect(shared.report.details.filter(d=>d.filename===root+path).map(d=>d.status)).toEqual(['converted']);
   }
 });
+
+const item = 'textures/items/';
+const actor = 'textures/entity/creeper/';
+const apple = item + 'apple';
+const creeper = actor + 'creeper';
+const java = 'assets/minecraft/textures/';
+const material = (color: string | number[], maps: Record<string, unknown> = { normal: 'detail' }) =>
+  json({ format_version: '1.16.100', 'minecraft:texture_set': { color, ...maps } });
+
+function expectPreserved(result: Awaited<ReturnType<typeof run>>, files: Files, path: string) {
+  const details = result.report.details.filter(d => d.filename === root + path);
+  expect(details).toHaveLength(1);
+  expect(details[0]).toMatchObject({status:'skipped', warning:true});
+  expect(details[0].outputPath).toBe('packbridge-originals/'+path);
+  expect(result.out[details[0].outputPath!]).toEqual(files[path]);
+}
+
+it.each([false, true])('binds layered item and actor colors and their channels as a unit (PBR %s)', async enablePbrConversion => {
+  for (const [dir, stem, dest] of [[item,apple,'item/apple'],[actor,creeper,'entity/creeper/creeper']]) {
+    const direct = stem+'.png', set = selected+stem+'.texture_set.json', alias = selected+dir+'albedo.png';
+    const normal = selected+dir+'detail.png', mer = dir+'metric.png', output = java+dest;
+    const files = { [dirt]:base, [direct]:base, [normal]:mark(69), [mer]:mark(93),
+      [set]:material('albedo',{normal:'detail',metalness_emissive_roughness:'metric'}) };
+    for (const reverse of [true,false]) {
+      const options = {enablePbrConversion,enableModelConversion:true};
+      const good = await run(archive([hi],{...files,[alias]:mark(48)},reverse),options);
+      expect(red(good.out[output+'.png'])).toBe(48);
+      expect(Object.keys(good.out).some(p=>p.endsWith('/albedo.png'))).toBe(false);
+      expectPreserved(good,files,direct);
+      for (const [suffix,n] of [['_n',69],['_s',162]] as const) {
+        const map = good.out[output+suffix+'.png'];
+        if (enablePbrConversion) expect(red(map)).toBe(n);
+        else expect(map).toBeUndefined();
+      }
+      const broken = await run(archive([hi],files,reverse),options);
+      expect(broken.out[output+'.png']).toEqual(base);
+      expect(broken.out[output+'_n.png']).toBeUndefined();
+      expect(broken.out[output+'_s.png']).toBeUndefined();
+      for (const file of [set,normal,mer]) expectPreserved(broken,files,file);
+    }
+  }
+});
+
+it.each([true,false])('uses shared item references, selected channels and clamped RGBA even with PBR %s', async enablePbrConversion => {
+  const shared = item+'diamond.png', source = selected+item+'detail.png';
+  const files = { [apple+'.png']:base, [shared]:low, [item+'detail.png']:base, [source]:mark(65),
+    [apple+'.texture_set.json']:material('diamond') };
+  const {out} = await run(archive([hi],files),{enablePbrConversion});
+  expect(out[java+'item/diamond.png']).toEqual(low);
+  expect(out[java+'item/apple.png']).toEqual(low);
+  if (enablePbrConversion) expect(red(out[java+'item/apple_n.png'])).toBe(65);
+  const uniform = await run(archive([hi],{...files,[apple+'.texture_set.json']:material([300,31,-1,170])}),{enablePbrConversion});
+  expect([...decodePngToRgbaSync(uniform.out[java+'item/apple.png'])!.rgba.slice(0,4)]).toEqual([255,31,0,170]);
+});
+
+it.each([false,true])('resolves duplicate referenced actor and particle images before the sheet readers (reverse %s)', async reverse => {
+  for (const [stem,dest,w,h] of [
+    [creeper,'entity/creeper/creeper',64,32], ['textures/particle/particles','particle/heart',128,128],
+    ['textures/particle/straw_bed_particle','block/straw_bed_particle',16,16],
+  ] as const) {
+    const png = stem+'.png', source = selected+stem+'.tga';
+    for (const broken of [false,true]) {
+      const files = { [dirt]:base,[png]:encodeRgbaToPngSync(w,h,new Uint8Array(w*h*4).fill(11)),
+        [source]:broken ? strToU8('unreadable') : tga(69,w,h) };
+      const result = await run(archive([hi],files,reverse), {enableModelConversion:true});
+      expect(red(result.out[java+dest+'.png'])).toBe(broken?11:69);
+      expectPreserved(result,files,broken?source:png);
+    }
+  }
+  const ghost = 'textures/particle/mystery';
+  const files = { [dirt]:base, [ghost+'.png']:base, [selected+ghost+'.tga']:tga(43) };
+  const unknown = await run(archive([hi],files,reverse));
+  for (const name of [ghost+'.png',selected+ghost+'.tga']) expectPreserved(unknown,files,name);
+  expect(unknown.out[java+'particle/mystery.png']).toBeUndefined();
+});
+
+it('does not activate an actor when models are disabled or append a losing implicit map', async () => {
+  const normal = creeper+'_normal.png', files = {[stone]:base,[creeper+'.png']:base,[selected+creeper+'.tga']:tga(56),[normal]:low};
+  for (const on of [undefined,false,true]) {
+    const result = await run(archive([hi],files),{enableModelConversion:on,enablePbrConversion:true});
+    expect(!!result.out[java+'entity/creeper/creeper.png']).toBe(!!on);
+    expect(result.out[java+'entity/creeper/creeper_n.png']).toBeUndefined();
+    if (on) expectPreserved(result,files,normal);
+  }
+});
+
+function withEngine(version: string, files: Files, reverse = false) {
+  return archive([hi], { ...files, 'manifest.json':json({ format_version:2,
+    header:{ name:'Probe',min_engine_version:version.split('.').map(Number) },modules:[{type:'resources'}],subpacks:[hi] }) }, reverse);
+}
+
+it.each(['1.16.0','1.16.99','1.16.100','1.16.200'])('does not activate later texture sets or mix fallback maps on %s', async version => {
+  const set = selected+tile+'.texture_set.json', map = selected+'textures/blocks/detail.png';
+  for (const supplied of [false,true]) {
+    const alias = selected+'textures/blocks/paint.png';
+    const files = {[stone]:base, [map]:low, [set]:material('paint'), ...supplied && {[alias]:mark(73)}};
+    const result = await run(withEngine(version,files),{enablePbrConversion:true});
+    const valid = supplied && Number(version.split('.')[2])>=100;
+    expect(red(result.out[target+'stone.png'])).toBe(valid?73:11);
+    expect(!!result.out[target+'stone_n.png']).toBe(valid);
+    if (!valid) {
+      for (const file of [set,map,...supplied?[alias]:[]]) expectPreserved(result,files,file);
+      if (supplied) expect(result.report.details.find(d=>d.filename===root+set)?.reason).toContain('1.16.100');
+    }
+  }
+});
+
+it.each(['1.21.30','1.21.60','1.17.0','1.26.71'])('requires a complete input binding on unsampled %s', async version => {
+  const key = version==='1.21.60' || version==='1.26.71'?'flattened_stone':'stone';
+  const table = selected+'textures/terrain_texture.json', path = selected+alt+'.png';
+  const files = {[stone]:base,[dirt]:base,[path]:low,[table]:json({texture_data:{[key]:{textures:alt}}})};
+  for (const reverse of [true,false]) {
+    const held = await run(withEngine(version,files,reverse));
+    expect(held.out[target+'stone.png']).toBeUndefined();
+    for (const file of [stone,path]) expectPreserved(held,files,file);
+    const bound = await run(withEngine(version,{...files,[selected+'blocks.json']:json({'minecraft:stone':{textures:key}})},reverse));
+    expect(bound.out[target+'stone.png']).toEqual(low);
+    expectPreserved(bound,files,stone);
+    expect(bound.report.details.find(d=>d.filename===root+path)?.reason).toContain('blocks.json');
+  }
+});
+
+it.each(['26.4.0','1.12.2'])('composites snow against the actual Java dirt winner for %s', async javaVersionId => {
+  const dir = java+(javaVersionId==='1.12.2'?'blocks/':'block/');
+  const snow = 'textures/blocks/grass_side_snowed.png';
+  const path = dir+(javaVersionId==='1.12.2'?'grass_side_snowed':'grass_block_snow')+'.png';
+  const files = { [dirt]:base,[snow]:mark(0) };
+  for (const variant of [
+    { [selected+'textures/block/dirt.png']:low, [selected+'textures/terrain_texture.json']:json({texture_data:{flattened_dirt:{textures:'textures/block/dirt'}}}) },
+    { [selected+'textures/blocks/paint.png']:low, [selected+'textures/blocks/dirt.texture_set.json']:material('paint',{}) },
+  ]) for (const reverse of [false,true]) {
+    const {out} = await run(archive([hi],{...files,...variant},reverse),{javaVersionId});
+    expect(out[dir+'dirt.png']).toEqual(low);
+    expect(red(out[path])).toBe(99);
+  }
+});
+
+it.each([false,true])('uses the layered alias before padding the zombie and its maps (PBR %s)', async enablePbrConversion => {
+  const dir = 'textures/entity/zombie/', slot = dir+'zombie.png', alias = selected+dir+'paint.tga';
+  const set = selected+dir+'zombie.texture_set.json', normal = dir+'detail.png';
+  for (const withDirect of [true,false]) {
+    const files: Files = {
+      [dirt]:base, [alias]:tga(82,64,32), [set]:material('paint'), [normal]:encodeRgbaToPngSync(64,32,new Uint8Array(64*32*4).fill(91)),
+      ...withDirect && { [slot]:base },
+    };
+    const result = await run(archive([hi],files),{enablePbrConversion,enableModelConversion:true});
+    const dest = java+'entity/zombie/zombie';
+    const up = decodePngToRgbaSync(result.out[dest+'.png'])!;
+    expect([up.width,up.height,up.rgba[0],up.rgba.at(-1)]).toEqual([64,64,82,0]);
+    const map = result.out[dest+'_n.png'];
+    if (enablePbrConversion) expect(red(map)).toBe(91);
+    else expect(map).toBeUndefined();
+    if (withDirect) expectPreserved(result,files,slot);
+    expect(result.report.details.find(d=>d.outputPath===dest+'.png')?.filename).toBe(root+alias);
+    expect(result.out[java+'entity/zombie/paint.png']).toBeUndefined();
+  }
+});
+
+it('keeps the original set and maps on a broken alias, unsupported item height, or old implicit map', async () => {
+  const role = apple+'.png', set = selected+apple+'.texture_set.json', detail = selected+item+'detail.png';
+  const alias = selected+item+'tint.tga';
+  for (const [image, fields] of [
+    [strToU8('unreadable'),{normal:'detail'}], [tga(46),{heightmap:'detail'}],
+  ] as const) {
+    const files = { [role]:base, [set]:material('tint',fields), [detail]:low, [alias]:image };
+    const result = await run(archive([hi],files),{enablePbrConversion:true});
+    expect(result.out[java+'item/apple.png']).toEqual(base);
+    expect(result.out[java+'item/apple_n.png']).toBeUndefined();
+    for (const f of [set,detail,alias]) expectPreserved(result,files,f);
+  }
+  const map = selected+apple+'_normal.png', files = {[role]:base,[map]:low};
+  const result = await run(withEngine('1.16.0',files),{enablePbrConversion:true});
+  expectPreserved(result,files,map);
+  expect(result.out[java+'item/apple_n.png']).toBeUndefined();
+});
+
+it('does not treat a channel shared with another valid set as lost', async () => {
+  const channel = selected+item+'detail.png';
+  const files = { [item+'diamond.png']:low, [channel]:mark(77), [apple+'.png']:base,
+    [selected+item+'diamond.texture_set.json']:material('diamond'),
+    [selected+apple+'.texture_set.json']:material('absent') };
+  const {out,report} = await run(archive([hi],files),{enablePbrConversion:true});
+  expect(red(out[java+'item/diamond_n.png'])).toBe(77);
+  expect(out[java+'item/apple_n.png']).toBeUndefined();
+  expect(report.details.filter(d=>d.filename===root+channel).map(d=>d.status)).toEqual(['converted']);
+});
+
+it('uses a matching channel only, retaining an incompatible normal without claiming its application', async () => {
+  const channel = selected+item+'detail.png', set = selected+apple+'.texture_set.json';
+  const files = {[apple+'.png']:base, [channel]:high, [selected+item+'paint.png']:low,[set]:material('paint')};
+  const result = await run(archive([hi],files),{enablePbrConversion:true});
+  expect(result.out[java+'item/apple.png']).toEqual(low);
+  expect(result.out[java+'item/apple_n.png']).toBeUndefined();
+  expectPreserved(result,files,channel);
+  expect(result.report.details.find(d=>d.filename===root+set)?.reason).not.toContain('applied to _s/_n');
+});
+
+it('requires a unique terrain reference, and does not composite against a held or missing dirt candidate', async () => {
+  const name = selected+'textures/blocks/paint.png', table = selected+'textures/terrain_texture.json';
+  const snow = 'textures/blocks/grass_side_snowed.png';
+  const both = { dirt:{textures:'tile'}, 'minecraft:dirt':{textures:'tile'} };
+  const path = 'textures/blocks/paint';
+  for (const [key,value,blocks] of [
+    ['flattened_dirt',path,{}], ['tile',[path,'textures/blocks/dirt'],{dirt:{textures:'tile'}}], ['tile',path,both],
+  ] as const) {
+    const files = { [stone]:mark(38), [dirt]:base, [snow]:mark(0), [name]:low,
+      [table]:json({texture_data:{[key]:{textures:value}}}), 'blocks.json':json(blocks) };
+    const result = await run(withEngine('1.21.60',files));
+    expect(result.out[target+'dirt.png']).toBeUndefined();
+    for (const file of [dirt,name]) expectPreserved(result,files,file);
+    const detail = result.report.details.find(d=>d.filename===root+snow);
+    expect(detail).toMatchObject({warning:true});
+    expect(detail?.reason).toContain('Approximate fallback');
+    expect(result.out['packbridge-originals/'+snow]).toEqual(files[snow]);
+  }
+});
+
+it('keeps a shared material image reachable under each explicitly bound item name', async () => {
+  const path = item+'detail', color = selected+item+'tint.png';
+  const files = {
+    [selected+'textures/item_texture.json']:json({ texture_data:{diamond:{textures:path},iron_ingot:{textures:path}} }),
+    [apple+'.png']:base, [selected+apple+'.texture_set.json']:material('tint'),
+    [color]:mark(45), [selected+path+'.png']:low,
+  };
+  for (const enablePbrConversion of [true,false]) {
+    const {out} = await run(archive([hi],files),{enablePbrConversion});
+    expect(red(out[java+'item/apple.png'])).toBe(45);
+    for (const id of ['diamond','iron_ingot']) expect(out[java+'item/'+id+'.png']).toEqual(low);
+    for (const id of ['detail','tint']) expect(out[java+'item/'+id+'.png']).toBeUndefined();
+    expect(!!out[java+'item/apple_n.png']).toBe(enablePbrConversion);
+  }
+});
+
+it('resolves a channel-only overlay before selecting an actor color, even if the base TGA wins', async () => {
+  const map = selected+actor+'detail.png', direct = creeper+'.png';
+  const files = { [direct]:base, [creeper+'.texture_set.json']:material('paint'),
+    [actor+'paint.png']:low, [map]:mark(43), [actor+'detail.tga']:tga(71) };
+  const result = await run(archive([hi],files),{enablePbrConversion:true,enableModelConversion:true});
+  expect(result.out[java+'entity/creeper/creeper.png']).toEqual(low);
+  expect(red(result.out[java+'entity/creeper/creeper_n.png'])).toBe(71);
+  for (const key of [direct,map]) expectPreserved(result,files,key);
+});
+
+it('preserves incompatible MER and MERS definitions instead of assigning either to a fallback', async () => {
+  const stem = selected+item, set = selected+apple+'.texture_set.json';
+  const files = { [apple+'.png']:base, [stem+'tint.png']:low, [stem+'a.png']:mark(81), [stem+'b.png']:mark(82),
+    [set]:material('tint',{metalness_emissive_roughness:'a',metalness_emissive_roughness_subsurface:'b'}) };
+  const result = await run(archive([hi],files),{enablePbrConversion:true});
+  expect(result.out[java+'item/apple.png']).toEqual(base);
+  expect(result.out[java+'item/apple_s.png']).toBeUndefined();
+  for (const name of Object.keys(files).filter(name=>name.startsWith(selected))) expectPreserved(result,files,name);
+});
+
+it('checks the input actor reference before deciding between two formats of an unknown image', async () => {
+  const role = 'textures/entity/custom/animal', direct = role+'.png', other = selected+role+'.tga';
+  const images = { [stone]:base, [direct]:base, [other]:tga(59) };
+  const options = {enableModelConversion:true};
+  const held = await run(archive([hi],images),options);
+  for (const key of [direct,other]) expectPreserved(held,images,key);
+  const metadata = { 'minecraft:client_entity':{ description:{ identifier:'custom:animal',textures:{default:role} } } };
+  const bound = await run(archive([hi],{...images,'entity/animal.entity.json':json(metadata)}),options);
+  expect(red(bound.out[java+'entity/custom/animal.png'])).toBe(59);
+  expectPreserved(bound,images,direct);
+});
+
+it('warns and preserves both dirt originals if the selected terrain alias is unreadable', async () => {
+  const name = selected+'textures/block/dirt.tga', snow = 'textures/blocks/grass_side_snowed.png';
+  const files = { [stone]:low, [dirt]:base, [snow]:mark(0), [name]:new Uint8Array([2,3,4]),
+    [selected+'textures/terrain_texture.json']:json({texture_data:{flattened_dirt:{textures:'textures/block/dirt'}}}) };
+  const result = await run(archive([hi],files));
+  expect(result.out[target+'dirt.png']).toBeUndefined();
+  for (const key of [dirt,name]) expectPreserved(result,files,key);
+  expect(result.report.details.find(d=>d.filename===root+snow)?.reason).toContain('Approximate fallback');
+  expect(result.out['packbridge-originals/'+snow]).toEqual(files[snow]);
+});
+
+it('finishes progress at the physical input count for a virtual actor color', async () => {
+  const alias = selected+actor+'paint.png';
+  const pack = archive([hi],{[stone]:base, [alias]:low, [selected+creeper+'.texture_set.json']:material('paint',{})});
+  const samples: number[][] = [];
+  const {report} = await convertBuffer(pack,'alias.mcpack',{
+    direction:'bedrock-to-java',javaVersionId:'26.4.0',bedrockVersionId:'1.26.70',
+    enableGuiConversion:false,enableAudioReencode:false,enableModelConversion:true,
+  },(n,total)=>samples.push([n,total]));
+  expect(report.totalFiles).toBe(4);
+  expect(report.details.find(d=>d.outputPath===java+'entity/creeper/creeper.png')?.filename).toBe(root+alias);
+  expect(samples.at(-1)).toEqual([4,4]);
+});
