@@ -8,7 +8,7 @@ import { resolveJavaOverlays } from './processors/java-overlays';
 import { planSceneSheets, SCENE_MATERIAL_WARNING } from './processors/scene-sheets';
 import { bedrockSlots, planBedrockAtlas, resolveSubpackImages } from './processors/bedrock-atlas';
 import { alignBedSheet, isBedSheet, javaBedPath, planBedSheets, unverifiedBedrockBed, usesBedSheet } from './processors/bed';
-import { javaTextureForFormat } from './java-texture-aliases';
+import { javaTextureForFormat, unavailableEntityRole } from './java-texture-aliases';
 import { javaOceanAppearance, legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
 import { extractEmbeddedOggFromFsb5 } from './fsb';
 import {
@@ -56,7 +56,7 @@ import {
   isBedrockPaintingColor, isPackedPainting, packPaintings, PAINTING_ATLAS, PAINTING_MAP_WARNING, unpackPaintings,
 } from './processors/paintings';
 import { planJavaEquipment } from './processors/java-equipment';
-import { convertMobLayer, mobVersions } from './processors/mob-sheets';
+import { convertMobLayer, hasIndexedBedrockSheet, mobVersions } from './processors/mob-sheets';
 import { alignVanillaSheet, bundledMobDefinitions, createVanillaReferences } from './processors/vanilla-references';
 import { createFontAssetFilter } from './processors/font-scope';
 import { normalizeLegacyPath, downgradeLegacyPath, migrateJavaPath } from './legacy';
@@ -104,7 +104,7 @@ import {
   JAVA_DROWNED_BODY,
   JAVA_DROWNED_OUTER,
 } from './processors/drowned-textures';
-import { convertTgaToPng, decodeImageToRgbaSync, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, getPngDimensions, normalizeJavaBlockAtlasPng } from './processors/image';
+import { convertTgaToPng, decodeImageToRgbaSync, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, getPngDimensions, isValidPngHeader, normalizeJavaBlockAtlasPng } from './processors/image';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
   javaToBedrockGeometryDetailed,
@@ -407,9 +407,11 @@ export async function convertBuffer(
         packRoot, filePaths, sourceFiles, (path, reason, conflict) => recordClassifiedSkip(path, reason, 'NON_RESOURCE', conflict))
       : undefined;
   const oldLayer = direction === 'bedrock-to-java' && compareBedrockVersion(sourceBedrockMinEngine, [1, 16, 100]) < 0;
-  const layerImages = direction === 'bedrock-to-java' && overlaySources?.size
-    ? resolveSubpackImages(sourceFiles, packRoot, overlaySources, holdOriginal, sourceBedrockId, targetJavaVersion, !oldLayer) : undefined;
-  if (overlaySources) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
+  const images = direction === 'bedrock-to-java'
+    ? resolveSubpackImages(sourceFiles, packRoot, overlaySources ?? new Map(), holdOriginal, sourceBedrockId,
+      targetJavaVersion, !oldLayer, options.enableModelConversion === true) : undefined;
+  const layerImages = overlaySources?.size ? images : undefined;
+  if (overlaySources || images) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
   const layerSkips = report.details.length;
   const javaSourcePaths = direction === 'java-to-bedrock' || changingJavaVersion
     ? new Set(filePaths) : undefined;
@@ -623,10 +625,13 @@ export async function convertBuffer(
     : planSameEditionMobs('bedrock', bedrockSource, targetBedrockVersion.id, activeFiles, options.enableModelConversion === true);
   // These adult nets are shared across the sampled renderers. Keep unrelated gates narrow.
   const sharedAdultSheets = !!mobPair || isBedrock26ZombieSheepToJava264;
+  const indexedSheet = hasIndexedBedrockSheet(referenceEngine);
+  const indexedSheep = crossEdition && options.enableModelConversion && indexedSheet &&
+    (!toBedrock || !!sourceJavaVersion) && filePaths.some(p => p.includes('textures/entity/sheep/sheep'));
   const bundled = !toBedrock && mobPair?.babies
     ? await bundledMobDefinitions(activeFiles(), mobPair.bedrock) : undefined;
-  const sheetBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair || sheetPair) && options.enableModelConversion
-    ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles(bundled)))
+  const sheetBindings = (vanillaPair || isBedrock26ZombieSheepToJava264 || referencePair || sheetPair || indexedSheep) && options.enableModelConversion
+    ? (toBedrock ? getJavaCemBindings(activeFiles()) : getBedrockModelBindings(activeFiles(bundled), indexedSheep))
     : undefined;
   const modelBindings = sheetPair?.horseOnly ? undefined : sheetBindings;
   const readReferences = () => (referencePair || sheetPair) && sheetBindings
@@ -698,7 +703,8 @@ export async function convertBuffer(
   const supersededGuiImages = new Set<string>();
   const incompatibleUiImages = new Set<string>();
   const unsupportedMaterialMaps = new Map<string, string>();
-  const layerAliasWarning = 'Subpack texture_set selects another color';
+  const layerAliasWarning = 'The active texture_set selects another color';
+  const excludeImplicit = layerImages?.excludeImplicit ?? new Map<string, 'both'>();
   const javaPaintings = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
   let unpackedPaintingAtlas = false;
   const MAGMA_PBR_WARNING = 'Cannot align the magma cube PBR map to the shared target UV faces';
@@ -804,6 +810,8 @@ export async function convertBuffer(
       if (!/\.texture_set\.json(?:\.json)?$/i.test(lowerRel)) continue;
       const baseBedrockTexturePath = entry.relPath.replace(/\.texture_set\.json(?:\.json)?$/i, '.png');
       const groupKey = baseBedrockTexturePath.toLowerCase();
+      const absent = unavailableEntityRole(groupKey, undefined, targetJavaVersion.packFormat);
+      if (absent) bedrockAtlas?.held.set(groupKey, absent);
       const lastSlash = entry.relPath.lastIndexOf('/');
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
@@ -823,13 +831,17 @@ export async function convertBuffer(
       }
       const slot = bedrockAtlas?.bound.get(groupKey);
       const blockFace = slot?.face;
-      const layerMaterial = layerScope && layerImages.materials.has(groupKey) &&
+      // A declared sheep or trident color must reach the same renderer path
+      // whether it came from a root texture_set or a selected subpack.
+      const modelSet = indexedSheet && options.enableModelConversion &&
+        /^textures\/entity\/(?:sheep\/sheep|trident(?:_riptide)?)\.png$/.test(groupKey);
+      const layerMaterial = (modelSet || layerScope && layerImages.materials.has(groupKey)) &&
         !blockFace && !bedrockWater?.bindings.has(groupKey) && !bedrockAtlas?.held.has(groupKey) &&
         !bedrockAtlas?.hidden.has(groupKey);
       // An explicit set owns all channel choices. A suffix alone cannot add
       // a map to it, or replace a missing reference with an unrelated one.
       if (layerMaterial) {
-        layerImages.excludeImplicit.set(groupKey, 'both');
+        excludeImplicit.set(groupKey, 'both');
         for (const file of [entry, ...channels]) {
           if (file) layerOriginals.set(overlaySources?.get(file.sourcePath) ?? file.sourcePath, file.bytes);
         }
@@ -1272,6 +1284,12 @@ export async function convertBuffer(
 
     // Resolve the winning color before processing its animations or LabPBR
     // maps. The file index remains available after earlier bytes are released.
+    const unavailable = (crossEdition || changingJavaVersion) &&
+      unavailableEntityRole(relativePath, fromJava ? sourcePackFormat : undefined, toBedrock ? undefined : targetJavaVersion.packFormat);
+    if (unavailable) {
+      holdOriginal(path, reportSource(path).slice(packRoot.length), content, unavailable);
+      continue;
+    }
     const mob = sameEditionMobs?.get(relativePath);
     if (mob?.skip) {
       const detail = recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
@@ -1515,8 +1533,9 @@ export async function convertBuffer(
         recordClassifiedSkip(path, vanillaTextureWarning, 'UNSUPPORTED_TARGET', true);
         continue;
       }
-      if (crossEdition && options.enableModelConversion && !mobPair &&
-          /^(?:assets\/minecraft\/)?textures\/entity\/(?:blaze|dolphin|slime|frostbite|cow|horse2?|(?:zombie_)?villager2?|phantom|zombie\/(?:drowned|frostbite|zombie_baby))[./_]/i.test(relativePath)) {
+      if (crossEdition && options.enableModelConversion && (
+          !mobPair && /^(?:assets\/minecraft\/)?textures\/entity\/(?:blaze|dolphin|slime|frostbite|cow|horse2?|(?:zombie_)?villager2?|phantom|zombie\/(?:drowned|frostbite|zombie_baby))[./_]/i.test(relativePath) ||
+          !indexedSheet && /^(?:assets\/minecraft\/)?textures\/entity\/(?:sheep|trident|armor_?stand)[./_]/i.test(relativePath))) {
         vanillaTextureWarning = 'Unverified renderer for this version pair. The fallback path and UVs may not be used in game';
       }
       if (/^(?:assets\/minecraft\/)?textures\/entity\/chest\/(?:double_normal|ender|(?:normal|trapped)(?:_double|_left|_right)?)\.(?:png|tga)$/i.test(relativePath) &&
@@ -1538,8 +1557,15 @@ export async function convertBuffer(
         recordTrackedSkip(path, 'Preferred Bedrock model TGA is present', 'UNSUPPORTED_TARGET', true);
         continue;
       }
-      const adultSheet = sharedAdultSheets &&
-        /^(?:assets\/minecraft\/)?textures\/entity\/(?:zombie\/(?:zombie|husk)|sheep\/sheep(?:_wool(?:_undercoat)?|_fur)?)\.(?:png|tga)$/i.test(relativePath);
+      const adultSheep = /^(?:assets\/minecraft\/)?textures\/entity\/sheep\/sheep(?:_wool(?:_undercoat)?|_fur)?\.(?:png|tga)$/i.test(relativePath);
+      const adultSheet = adultSheep ? indexedSheep || sharedAdultSheets : sharedAdultSheets &&
+        /^(?:assets\/minecraft\/)?textures\/entity\/zombie\/(?:zombie|husk)\.(?:png|tga)$/i.test(relativePath);
+      if (direction === 'bedrock-to-java' && options.enableModelConversion && adultSheep && !adultSheet) {
+        const source = reportSource(path);
+        holdOriginal(path, source.slice(packRoot.length), layerOriginals.get(source) ?? content,
+          'Unverified Bedrock sheep layout. A combined body and wool sheet cannot be used as the Java body');
+        continue;
+      }
       const adultDrowned = (adultDrownedPair || legacyDrownedPbr) && isAdultDrownedTexturePath(relativePath, toBedrock);
       if (adultDrowned && legacyDrownedPbr) {
         vanillaTextureWarning = 'Legacy drowned PBR bundle retained without remapping its inner and outer UVs';
@@ -1594,11 +1620,16 @@ export async function convertBuffer(
         const special = foxAsset ? convertFox(relativePath) : leather ?? drowned ?? layered ?? (allowVanillaEntity && !reference?.blocked && options.enableModelConversion &&
           reference?.model !== 'pig' && reference?.model !== 'nautilus' && !reference?.companion ? convertVanillaEntityTexture(
           relativePath, content, toBedrock, readPeer,
-          (entity, texture) => !!modelBindings?.identifiers.has(entity) ||
-            !!modelBindings?.identifiers.has(entity + '_baby') || !!modelBindings?.identifiers.has(entity + '_wool') ||
-            !!modelBindings?.identifiers.has('minecraft:' + entity) ||
-            !!modelBindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase()),
-          !!mobPair && mobPair.java.packFormat < 55,
+          (entity, texture) => {
+            const bindings = adultSheep ? sheetBindings : modelBindings;
+            return !!bindings?.identifiers.has(entity) || !!bindings?.identifiers.has(entity + '_baby') ||
+              !!bindings?.identifiers.has(entity + '_wool') || !!bindings?.identifiers.has('minecraft:' + entity) ||
+              !!bindings?.textures.has(texture.replace(/\.(?:tga|png)$/i, '').toLowerCase());
+          },
+          targetJavaVersion.packFormat < 55,
+          indexedSheep && adultSheep && !toBedrock
+            ? /\.tga$/i.test(reportSource(path)) && !isValidPngHeader(layerOriginals.get(reportSource(path)) ?? content) ? 'tga' : 'png'
+            : undefined,
         ) : undefined);
         if (special?.preserve) {
           vanillaTextureWarning = special.warning;
@@ -1713,7 +1744,7 @@ export async function convertBuffer(
         const pbrInfo = classifyBedrockPbrPath(relativePath);
         const held = bedrockAtlas?.held.get(lowerRel) ?? bedrockAtlas?.held.get(pbrInfo?.baseBedrockTexturePath.toLowerCase() ?? atlasPath);
         const excluded = !pbrClaim && !colorClaim && pbrInfo && pbrInfo.type !== 'texture_set' &&
-          layerImages?.excludeImplicit.get(pbrInfo.baseBedrockTexturePath.toLowerCase());
+          excludeImplicit.get(pbrInfo.baseBedrockTexturePath.toLowerCase());
         const inactive = excluded === 'both' ? 'Map not referenced by the active texture_set'
           : excluded === (overlaySources?.has(path) ? 'selected' : 'base')
             ? 'Implicit map belongs to the layer whose competing color was not selected' : undefined;
@@ -2427,19 +2458,6 @@ export async function convertBuffer(
         recordClassifiedSkip(
           path,
           'Per-effect Bedrock potion textures cannot be restored in Java (base bottle + tinted potion overlay); potion colors come from the Java tint',
-          'UNSUPPORTED_TARGET',
-          true,
-        );
-        continue;
-      }
-
-      if (
-        direction === 'java-to-bedrock' &&
-        /(?:^|\/)assets\/minecraft\/textures\/entity\/projectiles\/spectral_arrow\.png$/i.test(path)
-      ) {
-        recordClassifiedSkip(
-          path,
-          'Bedrock has no separate spectral arrow entity texture; skipped so the normal arrow texture is not overwritten',
           'UNSUPPORTED_TARGET',
           true,
         );
@@ -4768,7 +4786,7 @@ export async function convertBuffer(
       }
     }
   }
-  if (overlaySources?.size || command?.originals.size) {
+  if (overlaySources?.size || command?.originals.size || layerColors.size) {
     for (let i = layerSkips; i < report.details.length; i++) {
       const detail = report.details[i];
       const cube = command?.originals.get(detail.filename);

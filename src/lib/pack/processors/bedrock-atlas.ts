@@ -10,7 +10,7 @@ import { unavailableSprite } from './texture-versions';
 import { classifyBedrockPbrPath, parseTextureSetJson } from './pbr';
 import { PARTICLE_SHEET } from './particle-cells';
 import { getBedrockModelBindings } from './model-texture-scope';
-import { mobVersions, visitMobSheets } from './mob-sheets';
+import { hasIndexedBedrockSheet, mobVersions, visitMobSheets } from './mob-sheets';
 
 type Slot = {
   key: string;
@@ -169,8 +169,14 @@ const fileKey = (path: string) => path.toLowerCase().replace(/\.tga$/, '.png');
 export function resolveSubpackImages(
   files: Record<string, Uint8Array>, root: string, originals: ReadonlyMap<string, string>,
   hold: (path: string, relative: string, bytes: Uint8Array, reason: string) => void,
-  sourceId: string | undefined, target: JavaVersion, supportsSets: boolean,
+  sourceId: string | undefined, target: JavaVersion, supportsSets: boolean, models: boolean,
 ) {
+  const indexedActors = hasIndexedBedrockSheet(sourceId)
+    ? ['textures/entity/trident.png', 'textures/entity/sheep/sheep.png'] : [];
+  // The same reference can be supplied twice in the root alone. Resolve it
+  // before splitting the sheet, not once for each Java output.
+  const rootActors = supportsSets && models ? indexedActors : [];
+  if (!originals.size && !rootActors.some(key => files[root + key] && files[root + key.slice(0, -4) + '.tga'])) return;
   const materials = new Set<string>();
   const excludeImplicit = new Map<string, 'base' | 'selected' | 'both'>();
   const images = new Map<string, string>();
@@ -205,13 +211,15 @@ export function resolveSubpackImages(
   let actorSheets: Set<string> | undefined;
   function actorReference(role: string) {
     if (!actorSheets) {
-      actorSheets = new Set<string>();
+      // The thrown-trident client entity and the adult sheep renderer use
+      // these stems in both generations of the indexed Bedrock definitions.
+      actorSheets = new Set(indexedActors);
       const versions = mobVersions(target, sourceId);
       if (versions && !versions.horseOnly) {
         // Unchanged slots in the pinned eight releases (cross-edition-mob-slots.tsv)
         // do not necessarily require a converter entry.
         for (const name of ['creeper/creeper', 'creeper/creeper_armor', 'zombie/zombie', 'zombie/husk',
-          'zombie/drowned', 'sheep/sheep', versions.babies ? 'cow/cow_v2' : 'cow/cow']) {
+          'zombie/drowned', versions.babies ? 'cow/cow_v2' : 'cow/cow']) {
           actorSheets.add('textures/entity/' + name + '.png');
         }
         visitMobSheets(versions, false, (_role, _java, bedrock) => {
@@ -224,7 +232,9 @@ export function resolveSubpackImages(
   for (const [key, png] of images) {
     if (!key.endsWith('.png')) continue;
     const tga = images.get(key.slice(0, -4) + '.tga');
-    if (!tga || !(originals.has(tga) || originals.has(png))) continue;
+    if (!tga) continue;
+    const layered = originals.has(tga) || originals.has(png);
+    if (!layered && !rootActors.includes(key)) continue;
     // Determine the image format for one known reference only. A guessed
     // Java fallback name is not evidence of a Bedrock emitter or actor.
     const role = classifyBedrockPbrPath(key)?.baseBedrockTexturePath ?? key;
@@ -251,8 +261,9 @@ export function resolveSubpackImages(
     // the winner. Explicit texture_set references are resolved separately.
     if (originals.has(png) !== originals.has(tga)) excludeImplicit.set(key, originals.has(other) ? 'selected' : 'base');
     const physical = originals.get(other) ?? other;
-    const reason = valid ? 'Duplicate Bedrock reference (TGA before PNG after subpack overlay)'
-      : 'Unreadable TGA in subpack overlay. Falling back to PNG';
+    const reason = layered
+      ? valid ? 'Duplicate Bedrock reference (TGA before PNG after subpack overlay)' : 'Unreadable TGA in subpack overlay. Falling back to PNG'
+      : valid ? 'Duplicate Bedrock actor reference (TGA before PNG)' : 'Unreadable actor TGA. Falling back to PNG';
     hold(physical, physical.slice(root.length), files[other], reason + '. Using ' + (originals.get(winner) ?? winner));
     delete files[other];
   }

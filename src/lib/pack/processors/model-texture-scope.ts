@@ -13,7 +13,7 @@ const mobFamilies = new Set((
   'ghast glow_squid goat guardian happy_ghast harness hoglin horse horse2 illager iron_golem llama nautilus ' +
   'npc panda parched parrot phantom pig piglin player polarbear polar_bear rabbit sheep shulker silverfish ' +
   'skeleton slime sniffer snow_golem snowman spider spider_eyes phantom_eyes squid strider sulfur_cube tadpole turtle vex villager villager2 ' +
-  'wandering_trader warden witch wither wither_boss wolf zoglin zombie zombie_villager zombie_villager2 zombie_pigman'
+  'trident trident_riptide wandering_trader warden witch wither wither_boss wolf zoglin zombie zombie_villager zombie_villager2 zombie_pigman'
 ).split(' '));
 const bedrockMobFiles = new Set('saddle saddle_v2 agent alex bat_v2 char dummy guardian_elder pillager sea_turtle steve vindicator'.split(' '));
 
@@ -41,13 +41,19 @@ function isOrdinaryTexture(path: string): boolean {
 }
 
 /** Collect explicit source-model bindings before the converter releases source bytes. */
-export function getBedrockModelBindings(entries: Iterable<[string, Uint8Array]>): {
+export function getBedrockModelBindings(entries: Iterable<[string, Uint8Array]>, checkAdultSheep = false): {
   textures: Set<string>;
   identifiers: Set<string>;
 } {
   const textures = new Set<string>();
   const identifiers = new Set<string>();
   for (const [path, bytes] of entries) {
+    // A geometry or controller can override the vanilla sheep without a
+    // replacement client_entity. Its atlas need not use the skin mask.
+    if (checkAdultSheep && /^(?:models|render_controllers)\/.+\.json$/i.test(path) &&
+        /"(?:geometry|controller\.render)\.sheep(?!\.baby[.":])[.":]/i.test(strFromU8(bytes))) {
+      identifiers.add('minecraft:sheep');
+    }
     const match = /^(subpacks\/[^/]+\/)?(?:entity|attachables)\/.+\.json$/i.exec(path);
     if (!match) continue;
     try {

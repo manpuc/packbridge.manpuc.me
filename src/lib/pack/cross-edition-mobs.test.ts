@@ -381,6 +381,219 @@ it('never projects a baby onto an older adult or creates a free-standing map', a
   expect(report.details.find(d => d.filename === s + '.png')).toMatchObject({ status: 'skipped', warning: true });
 });
 
+const sheepSheet = be + 'sheep/sheep.tga';
+const sheepBody = je + 'sheep/sheep';
+
+// Independent face nets: the head, a leg reused four times and the torso.
+function markedSheep(scale: number, skin = 2, tga = true) {
+  return sheet(64 * scale, 64 * scale, 37, (px, py) => {
+    const x = Math.floor(px / scale), y = Math.floor(py / scale);
+    if (y < 8 && x >= 8 && x < 20 || y >= 8 && y < 14 && x < 28 ||
+        y >= 16 && y < 20 && x >= 4 && x < 12 || y >= 20 && y < 32 && x < 16) return skin;
+    if (y >= 8 && y < 14 && x >= 34 && x < 50 || y >= 14 && y < 30 && x >= 28 && x < 56) return 255;
+    return y >= 38 && y < 44 && x < 24 ? 255 : 0;
+  }, tga);
+}
+
+it.each([1, 2, 3, 4, 8, 16])('recovers adult sheep mask 2 on the head and feet, not the tint layer at %ix', async s => {
+  const src = markedSheep(s);
+  const { out, report } = await convert(false, { [sheepSheet]: src }, { java: s % 2 ? '1.8.0' : '26.4.0', auto: true });
+  const base = decodeImageToRgbaSync(out[sheepBody + '.png'])!;
+  const expected = decodeImageToRgbaSync(markedSheep(s, 255))!.rgba.subarray(0, 64 * 32 * s * s * 4);
+  expect([base.width, base.height]).toEqual([64 * s, 32 * s]);
+  expect(Buffer.from(base.rgba).equals(Buffer.from(expected))).toBe(true);
+  expect(report.details.some(d => d.warning && d.reason?.includes('alpha 2'))).toBe(true);
+  const coat = decodeImageToRgbaSync(out[sheepBody + (s % 2 ? '_fur' : '_wool') + '.png'])!;
+  expect(coat.rgba[4 * (7 * s * coat.width + s) + 3]).toBe(255);
+  if (s % 2 === 0) {
+    const under = decodeImageToRgbaSync(out[sheepBody + '_wool_undercoat.png'])!;
+    const alpha = (x: number, y: number) => under.rgba[(y * s * under.width + x * s) * 4 + 3];
+    expect([alpha(9, 9), alpha(6, 25), alpha(39, 18)]).toEqual([0, 0, 255]);
+  }
+});
+
+it('does not reinterpret PNG, nonstandard adult sheep alpha or a custom sheep renderer', async () => {
+  for (const [src, mask] of [
+    [markedSheep(1, 2, false), 2], [markedSheep(1, 1), 1], [markedSheep(1, 4), 4],
+    [sheet(64, 64, 18, 2, true), 2],
+  ] as const) {
+    const path = src[0] === 137 ? sheepSheet.replace('.tga', '.png') : sheepSheet;
+    const { out, report } = await convert(false, { [path]: src }, { java: '1.8.0' });
+    const base = decodeImageToRgbaSync(out[sheepBody + '.png'])!;
+    expect(base.rgba[4 * (9 * 64 + 9) + 3]).toBe(mask);
+    expect(report.details.some(d => d.warning && /mask/i.test(d.reason ?? ''))).toBe(true);
+  }
+  const src = markedSheep(1);
+  const { out, report } = await convert(false, { [sheepSheet]: src,
+    'models/entity/test.geo.json': json({ 'geometry.sheep.sheared.v1.8': { bones: [] } }) });
+  same(out, sheepBody + '.png', src);
+  expect(report.details.find(d => d.filename === sheepSheet)?.warning).toBe(true);
+});
+
+it('keeps an independent baby geometry from disabling the adult sheep mask', async () => {
+  const { out } = await convert(false, { [sheepSheet]: markedSheep(1),
+    'models/entity/baby_sheep.geo.json': json({ 'geometry.sheep.baby': { bones: [{ name: 'custom' }] } }) });
+  const body = decodeImageToRgbaSync(out[sheepBody + '.png'])!;
+  expect([body.height, body.rgba[(9 * 64 + 9) * 4 + 3]]).toEqual([32, 255]);
+});
+
+it('reads the actual sheep color format when a PNG replaces a TGA, without decoding alpha as dye', async () => {
+  for (const alias of [false, true]) {
+    const png = markedSheep(1, 2, false);
+    const data = { [sheepSheet]: alias ? markedSheep(1) : png, ...(alias && {
+      [be + 'sheep/body.png']: png,
+      [be + 'sheep/sheep.texture_set.json']: json({ 'minecraft:texture_set': { color: 'body' } }),
+    }) };
+    const { out, report } = await convert(false, data);
+    const body = decodeImageToRgbaSync(out[sheepBody + '.png'])!;
+    expect([body.height, body.rgba[(9 * 64 + 9) * 4 + 3]]).toEqual([32, 2]);
+    expect(report.details.find(d => d.outputPath === sheepBody + '.png')?.reason).toContain('mask');
+  }
+});
+
+it.each(['1.12.0', '1.14.0', '1.16.0', '1.18.0', '1.19.0'])('uses the same adult sheep nets for Bedrock %s without enabling unrelated models', async bedrock => {
+  const options = { java: '1.16.2', bedrock };
+  const { out } = await convert(false, { [sheepSheet]: markedSheep(1) }, options);
+  const body = decodeImageToRgbaSync(out[sheepBody + '.png'])!;
+  expect([body.width, body.height, body.rgba[(9 * 64 + 9) * 4 + 3]]).toEqual([64, 32, 255]);
+  const packed = await convert(true, { [sheepBody + '.png']: out[sheepBody + '.png'], [sheepBody + '_fur.png']: out[sheepBody + '_fur.png'] }, options);
+  expect(decodeImageToRgbaSync(packed.out[sheepSheet])!.height).toBe(64);
+});
+
+it.each(['1.17.0', '1.21.30', '1.26.71'])('keeps an unverified combined Bedrock %s atlas out of the active Java body slot', async bedrock => {
+  const original = markedSheep(2);
+  const { out, report } = await convert(false, { [sheepSheet]: original, 'textures/blocks/stone.png': sheet(16, 16, 61) },
+    { java: '1.16.2', bedrock, auto: true });
+  expect(out[sheepBody + '.png']).toBeUndefined();
+  const detail = report.details.find(d => d.filename === sheepSheet)!;
+  expect(detail).toMatchObject({ status: 'skipped', warning: true });
+  expect(out[detail.outputPath!]).toEqual(original);
+});
+
+it.each(['1.13.0', '1.16.2', '1.21.11', '26.1.0', '26.4.0'])('resolves trident icon, held/thrown body and riptide separately for Java %s', async java => {
+  const flat = !java.startsWith('26.');
+  const prefix = je + (flat ? '' : 'trident/');
+  const input = { 'textures/items/trident.png': sheet(16, 16, 10), [be + 'trident.tga']: sheet(32, 32, 77, 111, true),
+    [be + 'trident_riptide.png']: sheet(64, 64, 55, 86), [be + 'trident_normal.png']: sheet(32, 32, 17) };
+  for (const files of orders(input)) {
+    const { out } = await convert(false, files, { java });
+    same(out, 'assets/minecraft/textures/item/trident.png', input['textures/items/trident.png']);
+    same(out, prefix + 'trident.png', input[be + 'trident.tga']);
+    same(out, prefix + 'trident_riptide.png', input[be + 'trident_riptide.png']);
+    expect(out[prefix + 'trident_n.png']).toBeDefined();
+    expect(out[je + (flat ? 'trident/' : '') + 'trident.png']).toBeUndefined();
+    const back = await convert(true, { [prefix + 'trident.png']: out[prefix + 'trident.png'],
+      [prefix + 'trident_riptide.png']: out[prefix + 'trident_riptide.png'] }, { java });
+    same(back.out, be + 'trident.png', input[be + 'trident.tga']);
+    same(back.out, be + 'trident_riptide.png', input[be + 'trident_riptide.png']);
+  }
+});
+
+it('does not turn an unavailable trident or its material into a successful Java 1.12 replacement', async () => {
+  const input = { [be + 'trident.png']: sheet(32, 32, 11), [be + 'trident_riptide.png']: sheet(64, 64, 12),
+    [be + 'trident.texture_set.json']: json({ 'minecraft:texture_set': { color: 'trident', normal: 'trident_normal' } }),
+    [be + 'trident_normal.png']: sheet(32, 32, 4), 'textures/items/trident.png': sheet(16, 16, 13) };
+  const { out, report } = await convert(false, { ...input, 'textures/blocks/stone.png': sheet(16, 16, 5) }, { java: '1.12.2' });
+  expect(Object.keys(out).some(p => p.startsWith('assets/') && p.includes('trident'))).toBe(false);
+  for (const [name, bytes] of Object.entries(input)) {
+    expect(report.details.find(d => d.filename === name)).toMatchObject({ status: 'skipped', warning: true });
+    expect(out['packbridge-originals/' + name]).toEqual(bytes);
+  }
+});
+
+it('uses the thrown trident reference to select the layered TGA, not the icon or an unrelated PNG', async () => {
+  const png = be + 'trident.png', tga = 'subpacks/a/' + be + 'trident.tga';
+  const files = { [png]: sheet(32, 32, 27), [tga]: sheet(64, 64, 67, 107, true),
+    'textures/items/trident.png': sheet(16, 16, 86), 'manifest.json': json({ format_version: 2, header: {
+      name: 'sample', min_engine_version: [1, 26, 70] }, modules: [{ type: 'resources' }], subpacks: [{ name: 'A', folder_name: 'a' }] }) };
+  for (const f of orders(files)) {
+    const { buffer } = await convertBuffer(zipSync(f).slice().buffer, 'a.mcpack', {
+      direction: 'bedrock-to-java', javaVersionId: '1.16.2', bedrockVersionId: '1.26.70', enableModelConversion: true,
+      enablePbrConversion: true, enableGuiConversion: false, enableAudioReencode: false,
+    });
+    const out = unzipSync(buffer);
+    same(out, je + 'trident.png', files[tga]);
+    expect(out['packbridge-originals/' + png]).toEqual(files[png]);
+  }
+});
+
+it('resolves competing formats of one verified actor before any material or layer is split', async () => {
+  const spear = be + 'trident', png = sheepSheet.replace('.tga', '.png');
+  for (const bad of [false, true]) {
+    const input = { [png]: markedSheep(1, 1, false), [sheepSheet]: bad ? new Uint8Array(2) : markedSheep(1),
+      [spear + '.png']: sheet(32, 32, 11), [spear + '.tga']: bad ? new Uint8Array(2) : sheet(32, 32, 52, 255, true) };
+    for (const files of orders(input)) {
+      const { out, report } = await convert(false, files, { java: '1.16.2' });
+      same(out, je + 'trident.png', input[spear + (bad ? '.png' : '.tga')]);
+      expect(decodeImageToRgbaSync(out[sheepBody + '.png'])!.rgba[(9 * 64 + 9) * 4 + 3]).toBe(bad ? 1 : 255);
+      for (const file of [bad ? sheepSheet : png, spear + (bad ? '.tga' : '.png')]) {
+        expect(out['packbridge-originals/' + file]).toEqual(input[file]);
+        expect(report.details.filter(d => d.filename === file && d.warning && d.status === 'skipped')).toHaveLength(1);
+      }
+    }
+  }
+});
+
+it('keeps the declared sheep and trident colors on their own roles even with PBR disabled', async () => {
+  const set = (color: string, normal: string) => json({
+    format_version: '1.16.100', 'minecraft:texture_set': { color, normal },
+  });
+  const input = {
+    [be + 'sheep/sheep.texture_set.json']: set('skin', 'crease'),
+    [be + 'sheep/skin.tga']: markedSheep(1),
+    [be + 'sheep/crease.png']: sheet(64, 64, 34),
+    [be + 'trident.texture_set.json']: set('haft', 'groove'),
+    [be + 'haft.png']: sheet(32, 32, 70),
+    [be + 'groove.png']: sheet(32, 32, 130),
+    [be + 'trident.png']: sheet(32, 32, 52),
+  };
+  for (const pbr of [false, true]) for (const files of orders(input)) {
+    const { out, report } = await convert(false, files, { java: '1.16.2', pbr });
+    const skin = decodeImageToRgbaSync(out[sheepBody + '.png'])!;
+    expect([skin.height, skin.rgba[4 * (64 * 10 + 9) + 3]]).toEqual([32, 255]);
+    expect(out[sheepBody + '_fur.png']).toBeDefined();
+    same(out, je + 'trident.png', input[be + 'haft.png']);
+    expect(out[je + 'trident_n.png'] !== undefined).toBe(pbr);
+    expect(Object.keys(out).filter(k => k.startsWith(je) && /(?:skin|crease|haft|groove)\.png$/.test(k))).toEqual([]);
+    expect(report.details.some(d => d.filename === be + 'sheep/skin.tga' && d.status === 'converted')).toBe(true);
+  }
+});
+
+it('does not use an inactive model name or a disabled trident as a replacement, even when the icon is valid', async () => {
+  for (const beta of [false, null]) {
+    const icon = sheet(16, 16, 3);
+    const input = { [be + 'trident.tga']: sheet(32, 32, 27, 255, true),
+      [be + 'trident_normal.png']: sheet(32, 32, 98),
+      [be + 'trident_riptide.png']: sheet(64, 64, 99), 'textures/items/trident.png': icon };
+    const { out, report } = await convert(false, input, { java: '1.16.2', beta });
+    same(out, 'assets/minecraft/textures/item/trident.png', icon);
+    expect(Object.keys(out).some(p => p.startsWith(je) && p.includes('trident'))).toBe(false);
+    expect(report.details.filter(d => d.filename.startsWith(be) && /disabled/i.test(d.reason ?? ''))).toHaveLength(3);
+  }
+  for (const [java, invalid] of [['1.16.2', 'trident/trident'], ['26.4.0', 'trident']]) {
+    const { out, report } = await convert(true, {
+      [je + invalid + '.png']: sheet(32, 32, 40), [je + invalid + '_n.png']: sheet(32, 32, 44),
+      'assets/minecraft/textures/item/trident.png': sheet(16, 16, 3),
+    }, { java });
+    expect(Object.keys(out).filter(k => k.startsWith(be) && k.includes('trident'))).toEqual([]);
+    expect(report.details.some(d => d.filename === je + invalid + '.png' && d.status === 'skipped' && d.warning)).toBe(true);
+  }
+});
+
+it.each(['1.8.0', '1.9.0', '1.21.11', '26.1.0'])('binds armor stands and common projectiles to distinct %s entity roles', async java => {
+  const data = {
+    [be + 'armor_stand.png']: sheet(64, 64, 51), [be + 'arrows.png']: sheet(32, 32, 29),
+    [be + 'guardian_beam.png']: sheet(16, 16, 65),
+  };
+  const paths = [je + (java.startsWith('26.') ? 'armorstand/armorstand' : 'armorstand/wood') + '.png',
+    je + (java === '1.8.0' ? 'arrow.png' : 'projectiles/arrow.png'),
+    je + (java.startsWith('26.') ? 'guardian/' : '') + 'guardian_beam.png'];
+  const j = await convert(false, data, { java });
+  paths.forEach((path, i) => same(j.out, path, Object.values(data)[i]));
+  const b = await convert(true, Object.fromEntries(paths.map(p => [p, j.out[p]])), { java });
+  for (const [p, bytes] of Object.entries(data)) same(b.out, p, bytes);
+});
+
 const lamb = je + 'sheep/sheep_baby.png';
 const fleece = je + 'sheep/sheep_wool_baby.png';
 const lambTga = be + 'sheep/sheep_baby.tga';

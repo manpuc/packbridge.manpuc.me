@@ -7,6 +7,12 @@ import { type DecodedRgbaImage, decodeImageToRgbaSync, encodeRgbaToPngSync, enco
 // The Java and Bedrock folder/layout transitions are independent.
 export const bedrockMobReleases = ['1.20.0', '1.20.50', '1.20.80', '1.21.0', '1.21.50', '1.26.50', '1.26.60', '1.26.70'];
 
+// Only for roles checked against both the release samples and the five
+// historical indices. Do not opt other models into the legacy layouts.
+export function hasIndexedBedrockSheet(id: string | undefined) {
+  return !!id && (bedrockMobReleases.includes(id) || ['1.12.0', '1.14.0', '1.16.0', '1.18.0', '1.19.0'].includes(id));
+}
+
 export function mobVersions(java: JavaVersion | null | undefined, bedrock: string | undefined) {
   if (!java || !bedrock) return;
   // The seven horse2 coats use the same saddle nets in v2 and v3.

@@ -1,4 +1,4 @@
-import { type DecodedRgbaImage, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_PIXELS } from './image';
+import { type DecodedRgbaImage, decodeImageToRgbaSync, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, encodeRgbaToTgaSync, MAX_IMAGE_PIXELS } from './image';
 
 export interface TextureConversion {
   files: Array<{ path: string; bytes: Uint8Array }>;
@@ -142,6 +142,7 @@ export function convertVanillaEntityTexture(
   readPeer: (path: string) => Uint8Array | undefined,
   usesCustomModel: (entity: string, texture: string) => boolean,
   legacyFur: boolean,
+  sheepSource?: 'png' | 'tga',
 ): TextureConversion | undefined {
   if (isUnsupportedSaddlePath(path, toBedrock)) {
     return unsupported(toBedrock ? UNSUPPORTED_JAVA_SADDLE_WARNING : LEGACY_BEDROCK_SADDLE_WARNING);
@@ -201,7 +202,7 @@ export function convertVanillaEntityTexture(
   }
 
   if (name === sheep + '_baby') return unsupported('Baby sheep has a separate model; its face mapping is not verified');
-  return toBedrock ? packSheep(path, bytes, readPeer, legacyFur) : unpackSheep(path, bytes, legacyFur);
+  return toBedrock ? packSheep(path, bytes, readPeer, legacyFur) : unpackSheep(path, bytes, legacyFur, sheepSource);
 }
 
 function packSheep(
@@ -246,8 +247,32 @@ function packSheep(
   };
 }
 
-function unpackSheep(path: string, bytes: Uint8Array, legacyFur: boolean): TextureConversion {
-  const image = readTexture(path, bytes);
+// Some adult sheep packs encode the untinted face and feet at 2/255 instead
+// of 3/255. Require both nets, a dyed torso and a discrete TGA mask. Never
+// use a low-alpha threshold on arbitrary artwork or on the wool half.
+function hasSheepSkinMask2(body: Uint8Array, width: number): boolean {
+  const scale = width / 64;
+  let head = false, feet = false, torso = false;
+  for (let i = 3; i < body.length; i += 4) {
+    const alpha = body[i];
+    if (alpha === 0 || alpha === 3) continue;
+    const pixel = (i - 3) / 4;
+    const x = Math.floor(pixel % width / scale);
+    const y = Math.floor(pixel / width / scale);
+    if (alpha === 255) {
+      if (x >= 28 && x < 56 && y >= 14 && y < 30) torso = true;
+      continue;
+    }
+    if (alpha !== 2) return false;
+    if (y < 8 ? x >= 8 && x < 20 : y < 14 && x < 28) head = true;
+    else if (y >= 16 && (y < 20 ? x >= 4 && x < 12 : x < 16)) feet = true;
+    else return false;
+  }
+  return head && feet && torso;
+}
+
+function unpackSheep(path: string, bytes: Uint8Array, legacyFur: boolean, source?: 'png' | 'tga'): TextureConversion {
+  const image = decodeImageToRgbaSync(bytes);
   if (!image || !hasScale(image.width, image.height, 64, 64)) {
     return unsupported('Sheep texture does not match the combined vanilla body and wool atlas');
   }
@@ -255,10 +280,12 @@ function unpackSheep(path: string, bytes: Uint8Array, legacyFur: boolean): Textu
   const body = image.rgba.slice(0, half);
   const wool = image.rgba.slice(half);
   const undercoat = new Uint8Array(half);
-  const isTga = /\.tga$/i.test(path);
+  // An explicitly referenced TGA can arrive as a virtual PNG after layer resolution.
+  const isTga = source ? source === 'tga' : /\.tga$/i.test(path);
+  const skin2 = source === 'tga' && hasSheepSkinMask2(body, image.width);
   let ambiguous = !isTga;
   for (let i = 0; i < half; i += 4) {
-    if (isTga && body[i + 3] === 3) body[i + 3] = 255;
+    if (isTga && (body[i + 3] === 3 || (skin2 && body[i + 3] === 2))) body[i + 3] = 255;
     else if (isTga && body[i + 3] === 255) undercoat.set(body.subarray(i, i + 4), i);
     else if (body[i + 3] !== 0) ambiguous = true;
   }
@@ -268,7 +295,10 @@ function unpackSheep(path: string, bytes: Uint8Array, legacyFur: boolean): Textu
   });
   return {
     files: [make('', body), make(legacyFur ? '_fur' : '_wool', wool), ...(legacyFur || ambiguous ? [] : [make('_wool_undercoat', undercoat)])],
-    warning: legacyFur ? 'This Java version uses sheep_fur without a separate dyed undercoat'
-      : ambiguous ? 'Sheep texture has no unambiguous Bedrock TGA undercoat mask; body and wool were preserved' : undefined,
+    warning: [
+      skin2 && 'Interpreted adult sheep TGA alpha 2 on the head and feet as untinted skin',
+      ambiguous && 'Sheep texture has no unambiguous Bedrock TGA undercoat mask; body and wool were preserved',
+      legacyFur && 'This Java version uses sheep_fur without a separate dyed undercoat',
+    ].filter(Boolean).join('. ') || undefined,
   };
 }

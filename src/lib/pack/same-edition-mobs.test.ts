@@ -36,6 +36,17 @@ it.each([
   ['1.13.0', '1.14.0', 'entity/sign', 'entity/signs/oak'],
   ['1.13.0', '1.14.0', 'entity/cow/mooshroom', 'entity/cow/red_mooshroom'],
   ['1.21.11', '26.1.0', 'entity/enchanting_table_book', 'entity/enchantment/enchanting_table_book'],
+  ['1.21.11', '26.1.0', 'entity/projectiles/spectral_arrow', 'entity/projectiles/arrow_spectral'],
+  ['1.21.11', '26.1.0', 'entity/projectiles/tipped_arrow', 'entity/projectiles/arrow_tipped'],
+  ['1.21.11', '26.1.0', 'entity/banner_base', 'entity/banner/banner_base'],
+  ['1.21.11', '26.1.0', 'entity/beacon_beam', 'entity/beacon/beacon_beam'],
+  ['1.21.11', '26.1.0', 'entity/end_gateway_beam', 'entity/end_portal/end_gateway_beam'],
+  ['1.21.11', '26.1.0', 'entity/end_portal', 'entity/end_portal/end_portal'],
+  ['1.21.11', '26.1.0', 'entity/experience_orb', 'entity/experience/experience_orb'],
+  ['1.21.11', '26.1.0', 'entity/lead_knot', 'entity/lead_knot/lead_knot'],
+  ['1.21.11', '26.1.0', 'entity/minecart', 'entity/minecart/minecart'],
+  ['1.21.11', '26.1.0', 'entity/trident', 'entity/trident/trident'],
+  ['1.21.11', '26.1.0', 'entity/trident_riptide', 'entity/trident/trident_riptide'],
   ['1.12.2', '1.13.0', 'entity/llama/llama_white', 'entity/llama/white'],
   ['1.12.2', '26.4.0', 'entity/llama/decor/decor_silver', 'entity/equipment/llama_body/light_gray'],
   ['1.8.0', '26.4.0', 'entity/snowman', 'entity/snow_golem/snow_golem'],
@@ -64,6 +75,22 @@ it.each([
       expect(out[second + '_s.png']).toBeUndefined();
     }
   }
+});
+
+it('keeps post-Aquatic trident roles outside pre-Aquatic assets and leaves custom namespaces alone', async () => {
+  const custom = 'assets/example/textures/entity/trident.png';
+  const files = { [je + 'entity/trident/trident.png']: png, [je + 'entity/trident/trident_n.png']: alt,
+    [je + 'entity/trident/trident_riptide.png']: alt, [je + 'item/trident.png']: png, [custom]: alt };
+  const { out, report } = await run('je', '26.4.0', '1.12.2', files, true, true);
+  expect(out[custom]).toEqual(alt);
+  for (const [path, bytes] of Object.entries(files)) {
+    if (path === custom) continue;
+    const detail = report.details.find(d => d.filename === path)!;
+    expect(detail).toMatchObject({ status: 'skipped', warning: true });
+    expect(detail.reason).toContain('1.13');
+    expect(out[detail.outputPath!]).toEqual(bytes);
+  }
+  expect(Object.keys(out).some(p => p.startsWith(je) && p.includes('trident'))).toBe(false);
 });
 
 it.each(['1.12.2', '1.21.11', '26.4.0', '1.26.70'])('keeps a same-version %s pack and custom paths intact', async version => {

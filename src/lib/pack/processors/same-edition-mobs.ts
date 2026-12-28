@@ -3,7 +3,7 @@ import { parseJsonc } from '../metadata';
 import type { BedrockSource } from '../pack-input';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../versions';
 import { decodePngToRgbaSync, decodeTgaToRgba, encodeGrayscaleToPngSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS } from './image';
-import { bedrockMobReleases, copyDragonUnderside, hasPigOverlay, pigSaddleFace, projectCowMuzzle } from './mob-sheets';
+import { bedrockMobReleases, copyDragonUnderside, hasIndexedBedrockSheet, hasPigOverlay, pigSaddleFace, projectCowMuzzle } from './mob-sheets';
 import type { planJavaEquipment } from './java-equipment';
 import { getBedrockModelBindings, getJavaCemBindings } from './model-texture-scope';
 import { projectLegacyHorse } from './legacy-horse';
@@ -517,8 +517,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
   // Only the cow head and magma sheet contracts include the five historical samples.
-  const sheetRelease = (id: string) => bedrockMobReleases.includes(id) || ['1.12.0', '1.14.0', '1.16.0', '1.18.0', '1.19.0'].includes(id);
-  const knownSheets = !java && !unlisted && sheetRelease(source) && sheetRelease(target);
+  const knownSheets = !java && !unlisted && hasIndexedBedrockSheet(source) && hasIndexedBedrockSheet(target);
   const olderMagmaMaterial = knownSheets && src < dst && crosses('1.17.0');
   const flattenCows = enableModelConversion && src < dst && (java || knownSheets) && crosses(java ? '1.21.5' : '1.26.50');
   const inactiveBrown = !java && !unlisted && source === '1.12.0';
