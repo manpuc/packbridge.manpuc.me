@@ -348,36 +348,47 @@ export function planBedrockAtlas(
         warnings.set(lower, 'Invalid Bedrock atlas metadata. No aliases resolved');
       }
     } else if (/^textures\/(?:items|blocks|particle)\//.test(lower) ||
-        layered && lower.startsWith('textures/block/') || targetId && lower.startsWith('textures/entity/')) {
+        (layered || !targetId && !src) && lower.startsWith('textures/block/') || targetId && lower.startsWith('textures/entity/')) {
       present.add(fileKey(lower));
       if (targetId && lower.endsWith('.texture_set.json')) sets.set(lower, bytes);
     }
   }
   const material = (stem: string) => present.has(stem + '.png') ? stem + '.png'
     : present.has(stem + '.texture_set.json') ? stem + '.texture_set.json' : undefined;
-  // An engine minimum with no sample must not inherit a particular vanilla
-  // tile or array index from the preceding schema. Collect competing images
-  // first, so a binding is never picked by map iteration order.
+  // A minimum engine version does not establish a vanilla atlas. Use the
+  // union of known layouts only to locate possible conflicts. No generation
+  // or array position in that union can authorize a conversion.
   const uncertain = new Map<string, Set<string>>();
+  const singleBlocks = new Map<string, string>();
   const blocks = docs.get('blocks.json');
-  if (layered && !src) {
-    const atlas = docs.get(terrain)?.texture_data;
-    for (const id of ['stone', 'dirt']) {
-      const canonical = 'textures/blocks/' + id + '.png';
-      const alternate = 'textures/block/' + id + '.png';
-      const candidates = new Set([canonical, alternate]);
-      for (const tile of [id, 'flattened_' + id, blocks?.[id]?.textures, blocks?.['minecraft:' + id]?.textures]) {
-        if (typeof tile !== 'string' || isUnsafeObjectKey(tile)) continue;
-        const value = atlas?.[tile]?.textures;
-        for (const entry of Array.isArray(value) ? value : [value]) {
-          const path = readPath(entry, 'block');
-          if (path && /^textures\/blocks?\//.test(path)) candidates.add(path);
+  if (!targetId && !src && (layered || docs.has(terrain) || docs.has(items))) {
+    for (const version of BEDROCK_VERSIONS) {
+      for (const [stem, slot] of bedrockSlots(version.id) ?? []) {
+        if (Object.hasOwn(pistonTiles, slot.key) || named.has(stem)) continue;
+        const canonical = stem + '.png', file = atlasFile(stem);
+        const id = !slot.face && slot.index === undefined && slot.block;
+        if (id) singleBlocks.set(canonical, id);
+        const consider = (path?: string) => {
+          if (!path || path === canonical || atlasFile(path) !== file || !material(path.slice(0, -4))) return;
+          const set = uncertain.get(canonical) ?? new Set<string>();
+          if (material(stem)) set.add(canonical);
+          set.add(path);
+          uncertain.set(canonical, set);
+        };
+        if (layered && file === terrain) consider(canonical.replace('textures/blocks/', 'textures/block/'));
+        const table = docs.get(file)?.texture_data;
+        if (!table) continue;
+        const keys = id ? [slot.key, blocks?.[id]?.textures, blocks?.['minecraft:' + id]?.textures] : [slot.key];
+        for (const tile of keys) {
+          if (typeof tile !== 'string' || isUnsafeObjectKey(tile)) continue;
+          const value = table[tile]?.textures;
+          if (Array.isArray(value) && id) {
+            for (const entry of value) consider(readPath(entry, 'block'));
+          } else {
+            const raw = Array.isArray(value) ? value[slot.index ?? 0] : slot.index ? undefined : value;
+            consider(readPath(raw, 'block'));
+          }
         }
-      }
-      const supplied = [...candidates].filter(key => material(key.slice(0, -4)));
-      if (supplied.some(key => key !== canonical) &&
-          (layered.has(terrain) || layered.has('blocks.json') || supplied.some(key => layered.has(key)))) {
-        uncertain.set(canonical, new Set(supplied));
       }
     }
   }
@@ -405,7 +416,7 @@ export function planBedrockAtlas(
     }
   }
   const blockChanges = new Map<string, string>();
-  if (source && docs.size) {
+  if (source && (targetId || src) && docs.size) {
     for (const [stem, slot] of source) {
       if (Object.hasOwn(pistonTiles, slot.key) || named.has(stem)) continue; // Shared bindings resolved together below.
       const file = atlasFile(stem), table = docs.get(file)?.texture_data;
@@ -414,7 +425,6 @@ export function planBedrockAtlas(
       const alt = canonical.replace('textures/blocks/', 'textures/block/');
       const layerSlot = layered && file === terrain && (layered.has(canonical) || layered.has(alt) ||
         layered.has(terrain) || layered.has('blocks.json'));
-      if (uncertain.has(canonical) || !src && layerSlot && material(alt.slice(0, -4))) continue;
       const standard = slot.block && definitions?.[slot.block];
       const qualified = layerSlot && slot.block && definitions?.['minecraft:' + slot.block];
       const block = (standard ?? qualified)?.textures;
@@ -818,8 +828,8 @@ export function planBedrockAtlas(
     // Overlaying just the definition can activate an alternate base path.
     const unresolved = 'Unverified subpack block/blocks binding. No active terrain reference confirmed';
     for (const [canonical, candidates] of uncertain) {
-      const id = canonical.slice('textures/blocks/'.length, -4);
-      const bare = blocks?.[id], scoped = blocks?.['minecraft:' + id];
+      const id = singleBlocks.get(canonical);
+      const bare = id && blocks?.[id], scoped = id && blocks?.['minecraft:' + id];
       const tile = (bare ?? scoped)?.textures;
       const path = !invalidAtlas && !(bare && scoped) && typeof tile === 'string' && !isUnsafeObjectKey(tile) &&
         readPath(atlas?.[tile]?.textures, 'block');
@@ -833,7 +843,9 @@ export function planBedrockAtlas(
       }
       for (const candidate of candidates) {
         if (candidate === explicit || candidate !== canonical && reserved(candidate)) continue;
-        held.set(candidate, explicit ? 'Inactive image. The pack supplies an explicit blocks.json binding' : unresolved);
+        held.set(candidate, explicit ? 'Inactive image. The pack supplies an explicit blocks.json binding'
+          : layered && (id === 'stone' || id === 'dirt') ? unresolved
+          : 'Unverified atlas binding. Cannot infer the active image or slot from a different Bedrock version');
       }
     }
     const layerPaths = layered && new Set(layered);

@@ -835,7 +835,8 @@ export async function convertBuffer(
       // whether it came from a root texture_set or a selected subpack.
       const modelSet = indexedSheet && options.enableModelConversion &&
         /^textures\/entity\/(?:sheep\/sheep|trident(?:_riptide)?)\.png$/.test(groupKey);
-      const layerMaterial = (modelSet || layerScope && layerImages.materials.has(groupKey)) &&
+      const snowSet = groupKey === 'textures/blocks/grass_side_snowed.png' && !direct;
+      const layerMaterial = (modelSet || snowSet || layerScope && layerImages.materials.has(groupKey)) &&
         !blockFace && !bedrockWater?.bindings.has(groupKey) && !bedrockAtlas?.held.has(groupKey) &&
         !bedrockAtlas?.hidden.has(groupKey);
       // An explicit set owns all channel choices. A suffix alone cannot add
@@ -1379,12 +1380,12 @@ export async function convertBuffer(
     }
 
     if (crossEdition && WEATHER.test(relativePath)) {
-      holdOriginal(path, relativePath, content, WEATHER_WARNING);
+      holdOriginal(path, reportSource(path).slice(packRoot.length), content, WEATHER_WARNING);
       continue;
     }
     const scene = scenes.get(relativePath);
     if (scene) {
-      if ('hold' in scene) holdOriginal(path, relativePath, content, scene.hold);
+      if ('hold' in scene) holdOriginal(path, reportSource(path).slice(packRoot.length), content, scene.hold);
       else if ('mergedInto' in scene) {
         report.details.push({ filename: path, status: 'converted', outputPath: scene.mergedInto, reason: 'Merged into a shared sheet' });
       } else {
@@ -3828,8 +3829,15 @@ export async function convertBuffer(
               allTargetTextures.add(formattedBase);
               javaOutputPngDims.set(formattedBase, { width, height });
               report.convertedCount++;
-              recordTrackedConverted({ filename: group.textureSetSourcePath || formattedBase, status: 'converted', outputPath: formattedBase,
-                ...(atlasWarning && { warning: true, reason: atlasWarning }) });
+              const detail: ConversionResult = { filename: group.textureSetSourcePath || formattedBase, status: 'converted', outputPath: formattedBase,
+                ...(atlasWarning && { warning: true, reason: atlasWarning }) };
+              recordTrackedConverted(detail);
+              if (group.textureSetSourcePath && /\/(?:grass_block_snow|grass_side_snowed)\.png$/.test(formattedBase)) {
+                // The uniform is generated. Only the supplying texture_set
+                // is an original file that can be backed up on approximation.
+                targetFileDetails.set(formattedBase, detail);
+                snowSource = layerOriginals.get(reportSource(group.textureSetSourcePath));
+              }
               producedAny = true;
             }
           }
@@ -3980,7 +3988,7 @@ export async function convertBuffer(
           }
         }
 
-        const uniformSource = group.colorUniform && layerImages?.materials.has(material) && group.textureSetSourcePath;
+        const uniformSource = group.colorUniform && group.textureSetSourcePath;
         if (group.textureSetSourcePath && !(uniformSource && trackedConvertedSources.has(uniformSource))) {
           if (group.parsedTs && producedAny) {
             recordTrackedConverted({
@@ -4050,7 +4058,7 @@ export async function convertBuffer(
       const pixels = Array.isArray(dirt) && dirt[0] instanceof Uint8Array ? dirt[0] : null;
       const detail = targetFileDetails.get(snowPath);
       const warnSnow = (reason: string) => {
-        if (!layerImages || !detail || !snowSource) return;
+        if (!detail || !snowSource) return;
         detail.warning = true;
         detail.reason = (detail.reason ? detail.reason + '. ' : '') + reason;
         heldOriginals.push([reportSource(detail.filename).slice(packRoot.length), snowSource, detail]);

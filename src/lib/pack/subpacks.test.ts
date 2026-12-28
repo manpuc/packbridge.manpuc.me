@@ -529,6 +529,86 @@ const java = 'assets/minecraft/textures/';
 const material = (color: string | number[], maps: Record<string, unknown> = { normal: 'detail' }) =>
   json({ format_version: '1.16.100', 'minecraft:texture_set': { color, ...maps } });
 
+it.each([false, true])('keeps the physical snow definition when uniform snow needs a dirt fallback (PBR %s)', async enablePbrConversion => {
+  for (const prefix of ['', selected]) for (const soil of [false, true]) {
+    const path = prefix + 'textures/blocks/grass_side_snowed.texture_set.json';
+    const input: Files = { [path]: material([230, 241, 255, 96], {}), [stone]: base, ...(soil && { [dirt]: low }) };
+    const { out, report } = await run(archive(prefix ? [hi] : undefined, input, soil), { enablePbrConversion });
+    const details = report.details.filter(d => d.filename === root + path);
+    expect(details).toHaveLength(1);
+    expect(details[0]).toMatchObject({ status: 'converted', outputPath: target + 'grass_block_snow.png' });
+    expect(out[target + 'grass_block_snow.png']).toBeDefined();
+    if (soil) {
+      expect(details[0].warning).toBeFalsy();
+      expect(out['packbridge-originals/' + path]).toBeUndefined();
+    } else {
+      expect(details[0].warning).toBe(true);
+      expect(details[0].reason).toContain('Approximate fallback');
+      expect(out['packbridge-originals/' + path]).toEqual(input[path]);
+      expect(Object.keys(out).filter(k => k.startsWith('packbridge-originals/') && k.endsWith('.png'))).toEqual([]);
+    }
+  }
+});
+
+it.each(['1.21.30', '1.21.60'])('does not infer atlas aliases from the preceding schema for %s', async version => {
+  for (const reverse of [false, true]) for (const [folder, key, stem, result] of [
+    ['blocks', 'planks', 'planks_oak', 'block/oak_planks'],
+    ['blocks', 'fern', 'fern', 'block/fern'],
+    ['items', 'sword', 'wood_sword', 'item/wooden_sword'],
+  ]) {
+    const dir = 'textures/' + folder + '/';
+    const table = selected + 'textures/' + (folder === 'blocks' ? 'terrain' : 'item') + '_texture.json';
+    const original = dir + stem + '.png', paint = selected + dir + 'test_color.png';
+    const files = { [stone]: high, [original]: base, [paint]: low,
+      [table]: json({ texture_data: { [key]: { textures: [dir + 'test_color'] } } }) };
+    const unknown = await run(withEngine(version, files, reverse));
+    expect(unknown.out[java + result + '.png']).toBeUndefined();
+    for (const path of [original, paint]) expectPreserved(unknown, files, path);
+    const known = await run(withEngine(version, files, reverse), { sourceBedrockVersionId: version === '1.21.30' ? '1.21.50' : '1.26.70' });
+    if (key === 'fern' || version === '1.21.30') expect(known.out[java + result + '.png']).toEqual(low);
+  }
+});
+
+it('uses an unlisted pack’s unique block reference with a warning instead of guessing an array index', async () => {
+  const name = selected + 'textures/blocks/mint.png';
+  const files = { [stone]: base, 'textures/blocks/fern.png': high, [name]: low,
+    [selected + 'blocks.json']: json({ 'minecraft:fern': { textures: 'herb' } }),
+    [selected + 'textures/terrain_texture.json']: json({ texture_data: { herb: { textures: 'textures/blocks/mint' } } }) };
+  const { out, report } = await run(withEngine('1.21.60', files));
+  expect(out[target + 'fern.png']).toEqual(low);
+  expect(report.details.find(d => d.filename === root + name)?.reason).toContain('blocks.json');
+});
+
+it.each(['1.21.30', '1.21.60', '1.17.0', '1.26.71'])('separates a supplied oak block from an inferred planks index on %s', async version => {
+  const wood = 'textures/blocks/planks_oak.png', paint = 'textures/blocks/oak_finish';
+  for (const reverse of [true, false]) for (const layer of ['', selected]) {
+    const image = layer + paint + '.png';
+    const input = { [stone]: high, [wood]: base, [image]: low, [selected]: new Uint8Array(),
+      [layer + 'textures/terrain_texture.json']: json({ texture_data: { oak_planks: { textures: paint } } }) };
+    const unknown = await run(withEngine(version, input, reverse));
+    for (const path of [image, wood]) expectPreserved(unknown, input, path);
+    expect(unknown.out[target + 'oak_planks.png']).toBeUndefined();
+    const supplied = await run(withEngine(version, {
+      ...input, [layer + 'blocks.json']: json({ oak_planks: { textures: 'oak_planks' } }),
+    }, reverse));
+    expect(supplied.out[target + 'oak_planks.png']).toEqual(low);
+    expect(supplied.report.details.find(d => d.filename === root + image)?.reason).toContain('blocks.json');
+    expectPreserved(supplied, input, wood);
+    expect(supplied.out[target + 'stone.png']).toEqual(high);
+  }
+});
+
+it.each(['textures/particle/particles', 'textures/environment/weather'])('archives scene materials under the physical layer path for %s', async role => {
+  const path = role + '.texture_set.json';
+  for (const reverse of [true, false]) {
+    const files = { [stone]: base, [path]: material('inactive', {}), [selected + path]: material('selected', {}),
+      [selected + role + '.png']: mark(39, 128) };
+    const result = await run(archive([hi], files, reverse), { enablePbrConversion: true });
+    for (const key of [selected + path, selected + role + '.png']) expectPreserved(result, files, key);
+    expect(result.out['packbridge-originals/' + path]).toBeUndefined();
+  }
+});
+
 function expectPreserved(result: Awaited<ReturnType<typeof run>>, files: Files, path: string) {
   const details = result.report.details.filter(d => d.filename === root + path);
   expect(details).toHaveLength(1);
