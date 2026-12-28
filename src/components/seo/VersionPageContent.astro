@@ -5,12 +5,11 @@ import Footer from "@/components/Footer.astro";
 import { getTranslation, type Language } from "@/lib/i18n";
 import {
 	getConvertHubHref,
-	getMappingCounts,
 	getRelatedVersionPages,
 	getVersionPageHref,
 	type VersionPageSpec,
 } from "@/lib/seo/version-pages";
-import { getVersionPageCopy } from "@/lib/seo/version-pages-i18n";
+import { getVersionPageCopy, getVersionPageLabel } from "@/lib/seo/version-pages-i18n";
 
 interface Props {
 	lang: Language;
@@ -19,8 +18,8 @@ interface Props {
 
 const { lang, spec } = Astro.props;
 const t = getTranslation(lang);
-const counts = getMappingCounts(spec);
-const copy = getVersionPageCopy(lang, spec, counts);
+const copy = getVersionPageCopy(lang, spec);
+const versions = [spec.to, spec.from];
 const { reversePair, sameDirectionPairs } = getRelatedVersionPages(spec);
 
 const homeHref = `/${lang}`;
@@ -64,10 +63,10 @@ const currentHref = getVersionPageHref(lang, spec);
 			t={t}
 			lang={lang}
 			initialDirection={spec.direction}
-			initialJavaVersion={spec.javaVersionId}
-			initialBedrockVersion={spec.bedrockVersionId}
-			initialSourceJavaVersion={spec.sourceJavaVersionId}
-			initialSourceBedrockVersion={spec.sourceBedrockVersionId}
+			initialJavaVersion={versions.find((v) => v.edition === "java")?.id}
+			initialBedrockVersion={versions.find((v) => v.edition === "bedrock")?.id}
+			initialSourceJavaVersion={spec.direction === "java-to-java" ? spec.from.id : undefined}
+			initialSourceBedrockVersion={spec.direction === "bedrock-to-bedrock" ? spec.from.id : undefined}
 		/>
 
 		<div class="flat-details">
@@ -97,7 +96,7 @@ const currentHref = getVersionPageHref(lang, spec);
 						class="flat-link-row reverse-row"
 						data-astro-prefetch="tap"
 					>
-						<span>⇄ {copy.reverseLinkLabel}</span>
+						<span>⇄ {getVersionPageLabel(lang, reversePair)}</span>
 						<span class="arrow" aria-hidden="true">→</span>
 					</a>
 				)}
@@ -111,15 +110,7 @@ const currentHref = getVersionPageHref(lang, spec);
 								class="flat-link-row"
 								data-astro-prefetch="tap"
 							>
-								<span>
-									{other.direction === "java-to-bedrock"
-										? `Java ${other.slugFrom} → Bedrock ${other.slugTo}`
-										: other.direction === "bedrock-to-java"
-											? `Bedrock ${other.slugFrom} → Java ${other.slugTo}`
-											: other.direction === "java-to-java"
-												? `Java ${other.slugFrom} → Java ${other.slugTo}`
-												: `Bedrock ${other.slugFrom} → Bedrock ${other.slugTo}`}
-								</span>
+								<span>{getVersionPageLabel(lang, other)}</span>
 								<span class="arrow" aria-hidden="true">→</span>
 							</a>
 						))}

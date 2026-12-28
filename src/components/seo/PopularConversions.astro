@@ -5,7 +5,7 @@ import {
 	getConvertHubHref,
 	getVersionPageHref,
 } from "@/lib/seo/version-pages";
-import { getConvertHubCopy } from "@/lib/seo/version-pages-i18n";
+import { getConvertHubCopy, getVersionPageLabel } from "@/lib/seo/version-pages-i18n";
 
 interface Props {
 	lang: Language;
@@ -36,7 +36,7 @@ const hubHref = getConvertHubHref(lang);
 					data-astro-prefetch="tap"
 				>
 					<span class="pill-main">
-						{spec.direction.startsWith("java") ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction.endsWith("java") ? "Java" : "Bedrock"} {spec.slugTo}
+						{getVersionPageLabel(lang, spec)}
 					</span>
 				</a>
 			))
@@ -47,7 +47,7 @@ const hubHref = getConvertHubHref(lang);
 		morePages.length > 0 && (
 			<details class="popular-more">
 				<summary class="popular-more-toggle">
-					{hubCopy.popularViewAll} ({allPages.length})
+					{hubCopy.popularMore} ({morePages.length})
 				</summary>
 				<div class="pill-grid popular-more-list">
 					{morePages.map((spec) => (
@@ -57,7 +57,7 @@ const hubHref = getConvertHubHref(lang);
 							data-astro-prefetch="tap"
 						>
 							<span class="pill-main">
-								{spec.direction.startsWith("java") ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction.endsWith("java") ? "Java" : "Bedrock"} {spec.slugTo}
+								{getVersionPageLabel(lang, spec)}
 							</span>
 						</a>
 					))}
