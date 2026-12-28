@@ -38,11 +38,11 @@ const currentHref = getVersionPageHref(lang, spec);
 >
 	<main class="container">
 		<nav class="breadcrumb-nav" aria-label="Breadcrumb">
-			<a href={homeHref} data-astro-prefetch="tap">
+			<a href={homeHref} data-astro-reload data-astro-prefetch="tap">
 				{copy.breadcrumbHome}
 			</a>
 			<span class="sep" aria-hidden="true">/</span>
-			<a href={hubHref} data-astro-prefetch="tap">
+			<a href={hubHref} data-astro-reload data-astro-prefetch="tap">
 				{copy.breadcrumbConvert}
 			</a>
 			<span class="sep" aria-hidden="true">/</span>
@@ -94,6 +94,7 @@ const currentHref = getVersionPageHref(lang, spec);
 					<a
 						href={getVersionPageHref(lang, reversePair)}
 						class="flat-link-row reverse-row"
+						data-astro-reload
 						data-astro-prefetch="tap"
 					>
 						<span>⇄ {getVersionPageLabel(lang, reversePair)}</span>
@@ -108,6 +109,7 @@ const currentHref = getVersionPageHref(lang, spec);
 							<a
 								href={getVersionPageHref(lang, other)}
 								class="flat-link-row"
+								data-astro-reload
 								data-astro-prefetch="tap"
 							>
 								<span>{getVersionPageLabel(lang, other)}</span>
@@ -121,6 +123,7 @@ const currentHref = getVersionPageHref(lang, spec);
 					<a
 						href={hubHref}
 						class="flat-inline-link"
+						data-astro-reload
 						data-astro-prefetch="tap"
 					>
 						{copy.allVersionsHubLink} →

@@ -33,6 +33,7 @@ const hubHref = getConvertHubHref(lang);
 				<a
 					href={getVersionPageHref(lang, spec)}
 					class="version-pill"
+					data-astro-reload
 					data-astro-prefetch="tap"
 				>
 					<span class="pill-main">
@@ -54,6 +55,7 @@ const hubHref = getConvertHubHref(lang);
 						<a
 							href={getVersionPageHref(lang, spec)}
 							class="version-pill"
+							data-astro-reload
 							data-astro-prefetch="tap"
 						>
 							<span class="pill-main">
@@ -67,7 +69,7 @@ const hubHref = getConvertHubHref(lang);
 	}
 
 	<div class="popular-footer">
-		<a href={hubHref} class="hub-link" data-astro-prefetch="tap">
+		<a href={hubHref} class="hub-link" data-astro-reload data-astro-prefetch="tap">
 			{hubCopy.popularViewAll}
 		</a>
 	</div>
