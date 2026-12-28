@@ -10,9 +10,9 @@
 - 対象にない成体・子・色・状態・装備は入力を残して警告する。似た役割の別テクスチャへは割り当てない。版をまたぐ牛の鼻、ウサギの展開図、コウモリやヴェックスの異なるモデルなど、変換根拠が不足するものも同様。保持と警告はゲーム内の表示保証に含めない。
 - JE 1.21.2 の `models/equipment/` と 1.21.4 以降の `equipment/` は、使っているレイヤーが両版にある場合のみ定義の置き場所を移す。1.21.2 と 1.21.4 の共通 26 定義の内容は一致。後発の鞍や子用装備レイヤーは古い定義から切り捨てない。
 - JE 1.21.5 の標準のブタと鞍は 64×32 から 64×64 に変わる。独自モデル・アニメ・不ぞろいな倍率は対象外。下半分に非ゼロの値がある画像を切り捨てない。
-- BE のマグマキューブは [1.21.0](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/models/entity/magma_cube.geo.json) と [1.21.50](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/magma_cube.geo.json) で 9 個の箱の面配置が異なる。54 面の 1,376 か所が旧版の 768 か所に対応する。逆向きで同じ位置に異なる画素が必要なら一式を保持する。
+- BE のマグマキューブは [1.21.0](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/models/entity/magma_cube.geo.json) と [1.21.50](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/magma_cube.geo.json) で 9 個の箱の面配置が異なる。54 面の 1,376 か所が旧版の 768 か所に対応する。逆向きで同じ位置に異なる色や被覆が必要なら、旧版の同名パスに直接置かず原本を退避する。
 - BE 1.21.50 と [1.26.50](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/models/entity/magma_cube_v2.geo.json) 以降の確認済みの版では、形状本体・骨・描画コントローラー・アニメーション参照は一致する。[クライアント定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/entity/magma_cube.entity.json) の形状 ID、テクスチャ、スポーンエッグは異なる。モデル BETA が明示 ON で、単独の 64×64 上書きモデルの場合だけ形状 ID とファイル名を移す。別の定義からの参照、継承、衝突があれば維持する。スポーンエッグは変更しない。
-- 同一エディションでは、下記の牛の投影を除いて PBR の形式を変換しない。画像と参照の移行は同じ版変換の一部として扱う。BE 1.16.100 未満のテクスチャセットと 1.21.30 未満の MERS は対象版では使用できないため警告する。
+- 同一エディションの PBR は原則として元の形式を維持する。確認済みの牛の投影と、次のマグマキューブの材質が例外。画像と参照は同じ版判定を使う。
 
 ## 素材とモデルの版境界
 
@@ -137,3 +137,10 @@ JE はアセットミラーと取得可能なレジストリ、旧版 ID は補�
 - 旧→新は通常画像との差があり、双方が不透明なセルだけを別の鞍にする。同じ色で覆われたセルと未被覆セルは入力から識別できない。新→旧は通常の温帯成体に不透明な鞍を載せる。独立した厚み、暖帯・寒帯別の装着状態は旧形式で分けられない。いずれも部分変換を通知し、変換した鞍の原本を退避する。
 - 色と同じ範囲を揃った補助画像に適用する。材質チャンネルの A 値は被覆判定に使わない。元の解像度、役割、描画定義が合わない場合や、通常画像の欠落、異なる全身、半透明の変化、併存する新旧パスでは、該当する鞍は元のまま理由を示す。独立して移行可能な通常画像は扱う。
 - 実機はバックアップ済みのテスト用ワールドで、他パックを切り、温帯の成体を横・正面・後方・上下から観察する。鞍の着脱を交互に試し、頭・脚が変わらず腹と背のマーカーだけが切り替わることを両方向で確認する。
+
+### マグマキューブの色・材質とファイル名
+
+- [1.21.50 の参照](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/entity/magma_cube.entity.json) は旧名 `slime/magmacube` のまま 64×64。[1.26.70](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/entity/magma_cube.entity.json) の標準描画は `slime/magmacube_v2` を選ぶ。使用されていない名前しかない場合や、同じ位置に異なる色・透明度が必要な場合に、旧名を自動で有効にしない。別モデルが参照する素材は一緒に保持する。
+- [公式の材質定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/entity/slime/magmacube_v2.texture_set.json) と [各チャンネルの仕様](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/texturesetsreference/texturesetsconcepts/texturesetsintroduction?view=minecraft-bedrock-stable) を比較する。1.16.100 未満では基本色を残し、対象外の宣言と付属画像は退避。1.21.30 未満で MER が使える場合、金属度が表面下散乱の値を上回る画素だけに金属度を残す。発光と粗さは維持する。元の散乱情報は退避先に残す。
+- 共有画素では、宣言に結び付いた法線と MER の RGB を比較する。色は透明度を含めて比較する。高さ画像は1チャンネルを維持する。独立した付属画像だけが一致しない場合は該当する参照と画像を除外し、残せる色と別の材質を出力する。専用の定義がない付属画像や独自の参照にはこの分離を適用しない。
+- 確認するのは選択肢のうち 1.20.0〜1.26.70 の8版と、旧形状に関する補助資料のある 1.12、1.14、1.16.0、1.18、1.19。1.17、1.26.71 と一覧外の最低互換バージョンについて新しい材質処理を仮定しない。PNG・TGA の両順、旧名のみ・新名のみ・両方、共有位置 (8,1) と (8,9) の色・透明度・発光・未使用値を個別に変えて確認する。実機では分離する8層と内核を両側・上・下から確認する。

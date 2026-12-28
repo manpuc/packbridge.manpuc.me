@@ -145,29 +145,35 @@ function readSheet(file: Entry, upgrade: boolean, width: number) {
   return image && image.width === size.width && image.height === size.height ? image : null;
 }
 
-function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 1 | 2, reduceMers = false) {
+function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 1 | 2, channels?: 'reduce' | 'rgb') {
   const { suffix } = file;
   const tga = suffix.endsWith('.tga');
   const image = readSheet(file, upgrade, width);
   if (!image) return null;
-  if (muzzleDepth) {
-    const pixels = projectCowMuzzle(image, muzzleDepth, suffix.startsWith('_'));
-    if (!pixels) return null;
-    if (muzzleDepth === 1 && suffix.startsWith('_heightmap')) {
+  let ignoredAlpha = false;
+  const encode = (pixels: Uint8Array, height: number) => {
+    if (suffix.startsWith('_heightmap')) {
       // A four-channel PNG is not a valid heightmap, even when R = G = B.
       if (tga || file.bytes[25] !== 0) return null;
-      const height = new Uint8Array(pixels.length / 4);
-      for (let p = 0; p < height.length; p++) height[p] = pixels[p * 4];
-      return { width: image.width, bytes: encodeGrayscaleToPngSync(image.width, image.width / 2, height) };
+      const gray = new Uint8Array(pixels.length / 4);
+      for (let p = 0; p < gray.length; p++) gray[p] = pixels[p * 4];
+      return { width: image.width, bytes: encodeGrayscaleToPngSync(image.width, height, gray) };
     }
-    if (reduceMers) {
-      if (tga ? file.bytes[16] !== 32 : file.bytes[25] !== 6) return null;
-      // A tie selects subsurface. The old MER layer ignores alpha.
-      for (let p = 0; p < pixels.length; p += 4) {
-        if (pixels[p] <= pixels[p + 3]) pixels[p] = 0;
-      }
+    return { width: image.width, ignoredAlpha, bytes: (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(image.width, height, pixels) };
+  };
+  if (channels === 'reduce') {
+    if (tga ? file.bytes[16] !== 32 : file.bytes[25] !== 6) return null;
+    // A tie selects subsurface. Resolve this before comparing shared magma
+    // texels: MER reads only RGB. The source MERS is archived separately.
+    const pixels = image.rgba;
+    for (let p = 0; p < pixels.length; p += 4) {
+      if (pixels[p] <= pixels[p + 3]) pixels[p] = 0;
+      if (!muzzleDepth) pixels[p + 3] = 255;
     }
-    return { width: image.width, bytes: (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(image.width, image.width / 2, pixels) };
+  }
+  if (muzzleDepth) {
+    const pixels = projectCowMuzzle(image, muzzleDepth, suffix.startsWith('_'));
+    return pixels && encode(pixels, image.width / 2);
   }
   // The same nine unmirrored magma boxes are used across JE 1.21.4 and BE 1.21.50.
   // Old caps overlap; all samples targeting the same texel must agree, including materials.
@@ -175,6 +181,7 @@ function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 
   const height = (upgrade ? 64 : 32) * scale;
   const src = new Uint32Array(image.rgba.buffer, image.rgba.byteOffset, image.width * image.height);
   const out = new Uint32Array(image.width * height);
+  const rgba = new Uint8Array(out.buffer);
   const written = upgrade ? null : new Uint8Array(out.length);
   for (let layer = 0; layer <= 8; layer++) {
     const core = layer === 8;
@@ -190,13 +197,20 @@ function remapSheet(file: Entry, upgrade: boolean, width: number, muzzleDepth?: 
         const modernIndex = (y * scale + row) * image.width + x * scale + col;
         const index = upgrade ? modernIndex : oldIndex;
         const pixel = src[upgrade ? oldIndex : modernIndex];
-        if (written?.[index] && out[index] !== pixel) return 'shared';
+        if (written?.[index] && out[index] !== pixel) {
+          // Normal and MER are RGB. Color and undeclared maps still need RGBA.
+          const a = index * 4, b = modernIndex * 4;
+          if (channels !== 'rgb' || rgba[a] !== image.rgba[b] || rgba[a + 1] !== image.rgba[b + 1] ||
+              rgba[a + 2] !== image.rgba[b + 2]) return 'shared';
+          ignoredAlpha = true;
+          continue;
+        }
         if (written) written[index] = 1;
         out[index] = pixel;
       }
     }
   }
-  return { width: image.width, bytes: (tga ? encodeRgbaToTgaSync : encodeRgbaToPngSync)(image.width, height, new Uint8Array(out.buffer)) };
+  return encode(rgba, height);
 }
 
 function modelReferences(raw: string) {
@@ -313,7 +327,8 @@ function readMaterial(path: string, bytes: Uint8Array, shared: Set<string>) {
   return data;
 }
 
-function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean, projected?: Entry[], cow?: 'color' | 'mer' | 'mers') {
+function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean, projected?: Entry[],
+  targetFormat?: 'color' | 'mer' | 'mers', magmaMaps?: Map<string, string>) {
   try {
     const json = parseJsonc(strFromU8(bytes)) as { format_version?: string; 'minecraft:texture_set': Record<string, unknown> };
     const set = json?.['minecraft:texture_set'];
@@ -325,15 +340,16 @@ function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean,
     const after = next.slice(next.lastIndexOf('/') + 1);
     const mer = 'metalness_emissive_roughness', mers = mer + '_subsurface';
     const keys = ['color', 'normal', 'heightmap', mer, mers];
-    if (cow && (Object.keys(set).some(k => !keys.includes(k)) ||
+    if (targetFormat && (Object.keys(set).some(k => !keys.includes(k)) ||
         ('normal' in set && 'heightmap' in set) || (mer in set && mers in set) ||
         (mers in set && json.format_version !== '1.21.30') ||
         (json.format_version !== undefined && !['1.16.100', '1.21.30'].includes(json.format_version)))) return null;
     let changed = false;
     let reduceMap: string | undefined;
+    const missing: string[] = [];
     for (const key of keys) {
       const ref = set[key];
-      if (cow && key in set && (typeof ref !== 'string' || ref.startsWith('#'))) {
+      if (targetFormat && key in set && (typeof ref !== 'string' || ref.startsWith('#'))) {
         // Uniform colors and normals cannot stand in for a projected skin.
         const channels = key === mer ? 3 : key === mers ? 4 : key === 'heightmap' ? 1 : 0;
         const values = channels === 1 ? [ref] : ref;
@@ -350,20 +366,28 @@ function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean,
         // to a missing file, or to an ambiguous PNG/TGA pair.
         const local = ref.replace(/^\.\//, '').replace(/\.(png|tga)$/, '');
         const slot = local.startsWith('textures/') ? local : old.slice(0, -before.length) + local;
-        if (cow && key !== 'color' && (key === mers || key === mer
+        if (targetFormat && key !== 'color' && (key === mers || key === mer
           ? slot !== old + '_mer' && slot !== old + '_mers' : slot !== old + '_' + key)) return null;
         const ext = ref.match(/\.(png|tga)$/)?.[0];
         const peers = projected.filter(f => /\.(png|tga)$/.test(f.suffix) && f.path.slice(0, -4) === slot);
+        if (magmaMaps && !peers.length && key !== 'color') {
+          // Only a missing, canonical sibling. Never detach custom references.
+          delete set[key];
+          missing.push(key);
+          changed = true;
+          continue;
+        }
         if (peers.length !== 1 || (ext && !peers[0].path.endsWith(ext)) || (key === 'color') !== (slot === old)) return null;
-        if (cow === 'mer' && key === mers) reduceMap = peers[0].path;
+        if (targetFormat === 'mer' && key === mers) reduceMap = peers[0].path;
+        if (key !== 'color') magmaMaps?.set(peers[0].path, reduceMap === peers[0].path ? mer : key);
       }
       if (name === old) set[key] = ref.replace(old, next);
       else if (name === before) set[key] = ref.replace(before, after);
       else if (remapUV || (!ref.startsWith('textures/') && old.slice(0, -before.length) !== next.slice(0, -after.length))) return null;
       if (ref !== set[key]) changed = true;
     }
-    const dropSubsurface = cow === 'mer' && mers in set;
-    if (cow === 'mer' && json.format_version === '1.21.30') {
+    const dropSubsurface = targetFormat === 'mer' && mers in set;
+    if (targetFormat === 'mer' && json.format_version === '1.21.30') {
       json.format_version = '1.16.100';
       changed = true;
       if (dropSubsurface) {
@@ -376,7 +400,7 @@ function material(bytes: Uint8Array, from: string, to: string, remapUV: boolean,
         delete set[mers];
       }
     }
-    return { bytes: changed ? strToU8(JSON.stringify(json, null, 2)) : bytes, reduceMap, dropSubsurface };
+    return { bytes: changed ? strToU8(JSON.stringify(json, null, 2)) : bytes, reduceMap, dropSubsurface, missing, json };
   } catch {
     return null;
   }
@@ -479,12 +503,12 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   const incompatible = new Map<string, { skin: string; id: string; reason: string; equine?: boolean; unbound?: boolean; bytes: Uint8Array }>();
   const lists = new Map<string, Uint8Array>();
   const models: [string, Uint8Array][] = [];
-  // The five historical cow geometries match the 1.20.0 flat head.
-  // This evidence does not select those versions for other mobs.
-  const cowRelease = (id: string) => bedrockMobReleases.includes(id) || ['1.12.0', '1.14.0', '1.16.0', '1.18.0', '1.19.0'].includes(id);
-  const knownCows = !java && !unlisted && cowRelease(source) && cowRelease(target);
-  const flattenCows = enableModelConversion && src < dst && (java || knownCows) && crosses(java ? '1.21.5' : '1.26.50');
-  const brownBoundary = enableModelConversion && knownCows && (source === '1.12.0' || target === '1.12.0');
+  // Only the cow head and magma sheet contracts include the five historical samples.
+  const sheetRelease = (id: string) => bedrockMobReleases.includes(id) || ['1.12.0', '1.14.0', '1.16.0', '1.18.0', '1.19.0'].includes(id);
+  const knownSheets = !java && !unlisted && sheetRelease(source) && sheetRelease(target);
+  const olderMagmaMaterial = knownSheets && src < dst && crosses('1.17.0');
+  const flattenCows = enableModelConversion && src < dst && (java || knownSheets) && crosses(java ? '1.21.5' : '1.26.50');
+  const brownBoundary = enableModelConversion && knownSheets && (source === '1.12.0' || target === '1.12.0');
   const cows = new Set<string>();
   let customCow = false;
   const pigBoundary = !java && crosses('1.26.50');
@@ -600,7 +624,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const stages = slots.get(name);
     const from = stages?.findLast(([id]) => src <= rank.get(id)!)?.[1];
     const to = stages?.findLast(([id]) => dst <= rank.get(id)!)?.[1];
-    if (enableModelConversion && !java && !knownCows && /^cow\/(?:cow|mooshroom|brown_mooshroom)(?:_v2)?$/.test(name)) {
+    if (enableModelConversion && !java && !knownSheets && /^cow\/(?:cow|mooshroom|brown_mooshroom)(?:_v2)?$/.test(name)) {
       plan.set(path, { target: path, warning: unverified });
       continue;
     }
@@ -670,7 +694,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       plan.set(path, { target: path, warning: unverified });
       continue;
     }
-    if (!from || !to || (from === to && !transform)) continue;
+    if (!from || !to || (from === to && !transform && !(olderMagmaMaterial && name === 'slime/magmacube'))) continue;
     if (java && stages?.[0][1] === 'cow/mooshroom' && name !== from && name !== to) {
       plan.set(path, { target: path, warning: 'Unused mooshroom alias for these Java versions; original kept' });
       continue;
@@ -690,7 +714,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
   }
   // Validate the selected body and its companions first, regardless of ZIP order.
   if (pigSaddle) families.set(pigSaddle.from, pigSaddle);
-  const magmaBoundary = !java && (crosses('1.21.50') || crosses('1.26.50'));
+  const magmaBoundary = !java && (crosses('1.21.50') || crosses('1.26.50') || olderMagmaMaterial);
   if (!families.size && !incompatible.size && !(magmaBoundary && models.length)) return plan;
 
   const bindings = java ? getJavaCemBindings(models)
@@ -729,7 +753,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     });
   }
   let override = magmaBoundary
-    ? magmaOverride(models, src > dst, enableModelConversion && !nearby && !crosses('1.21.50')) : undefined;
+    ? magmaOverride(models, src > dst, enableModelConversion && !nearby && !olderMagmaMaterial && !crosses('1.21.50')) : undefined;
   if (bindings.identifiers.has('minecraft:magma_cube') ||
       (override && [...families.keys()].some(k => subpack.test(k) && k.includes('/slime/magmacube')))) override = null;
   const moves = new Map<string, string | null>();
@@ -751,7 +775,9 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     // A minimum alone cannot identify the active skin when both names exist.
     if (unlisted && primary.length !== files.length) warning = unverified;
     const changes = new Map<string, Uint8Array>();
-    const ambiguous = (pig || muzzle) && (!hasColor ||
+    const magma = magmaBoundary && /\/slime\/magmacube(?:_v2)?$/.test(from);
+    const magmaSheet = magma && knownSheets && (magmaUV || olderMagmaMaterial);
+    const ambiguous = (pig || muzzle || magmaSheet) && (!hasColor ||
       new Set(primary.map(f => f.suffix.replace(/\.(?:png|tga)$/, ''))).size !== primary.length);
     const mounted = pigSaddle?.from === from;
     if (pig) {
@@ -812,7 +838,6 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       if (bindings.identifiers.has('pig') || bindings.identifiers.has('pig_saddle')) warning = custom;
       else if (!pigCanvas(primary, src > dst, changes)) warning = layout;
     }
-    const magma = magmaBoundary && /\/slime\/magmacube(?:_v2)?$/.test(from);
     if (magma && override === null) warning = custom;
     if (java && magmaUV) {
       const customCube = protectedRef || [...bindings.identifiers].some(id => /^(?:magma_?cube|lava_?slime)\d*$/.test(id));
@@ -820,34 +845,56 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       else if (!enableModelConversion) warning = 'Magma cube UV conversion requires model Beta; original files kept';
       else if (!hasColor) warning = 'Source magma cube color missing; original files kept';
     }
-    const cow = muzzle && !java ? (dst > rank.get('1.17.0')! ? 'color' : dst > rank.get('1.21.50')! ? 'mer' : 'mers') : undefined;
-    let width = 0, dropSubsurface = false;
-    let reduceMap: string | undefined;
-    // Resolve the material before its images regardless of ZIP order.
-    const set = primary.find(f => f.suffix === '.texture_set.json');
-    if (!warning && set) {
-      const updated = !invalidSets.has(set.path) && material(set.bytes, from, to, magmaUV || muzzle || pig, muzzle || pig ? primary : undefined, cow);
-      if (!updated) warning = custom;
-      else {
-        changes.set(set.path, updated.bytes);
-        reduceMap = updated.reduceMap;
-        dropSubsurface = updated.dropSubsurface;
+    if (magma && knownSheets && !warning && !override && !hasColor && primary.length < files.length) {
+      for (const f of files) {
+        if (f.stem !== from) hold(f.path, 'Inactive magma texture. Expected ' + from);
+        else plan.set(f.path, { target: f.path, warning: 'Source magma color missing; original companion kept' });
       }
+      continue;
     }
+    if (magmaSheet && ambiguous) warning ??= 'Missing or ambiguous magma texture or material; original files kept';
+    const targetFormat = (!java && muzzle) || magmaSheet
+      ? dst > rank.get('1.17.0')! ? 'color' : dst > rank.get('1.21.50')! ? 'mer' : 'mers'
+      : undefined;
+    let sharedMagma = false;
+    let width = 0;
+    const magmaMaps = magmaSheet ? new Map<string, string>() : undefined;
+    const withheld = new Map<string, string>();
+    const ignored = new Set<string>();
+    // Check the declaration and color first, regardless of ZIP order.
+    const set = primary.find(f => f.suffix === '.texture_set.json');
+    let active: ReturnType<typeof material> = null;
+    if (!warning && set) {
+      if (!invalidSets.has(set.path)) active = material(set.bytes, from, to, magmaUV || muzzle || pig,
+        muzzle || pig || magmaSheet ? primary : undefined, targetFormat, magmaMaps);
+      if (!active) warning = custom;
+    }
+    if (magmaSheet) primary.sort((a, b) => Number(a.suffix.startsWith('_')) - Number(b.suffix.startsWith('_')));
     for (const file of primary) {
       if (warning) break;
-      if (file === set || (cow === 'color' && file.suffix.startsWith('_'))) continue;
+      if (file === set || (targetFormat === 'color' && file.suffix.startsWith('_'))) continue;
       if (magmaUV || muzzle) {
         try {
           if (file.suffix.endsWith('.mcmeta')) {
             if (!isStaticMobMetadata(file.bytes)) warning = layout;
             continue;
           }
-          const image = remapSheet(file, src > dst, width, muzzle ? (java ? 2 : 1) : undefined, file.path === reduceMap);
-          if (image === 'shared') warning = legacyTarget
+          const role = magmaMaps?.get(file.path);
+          const channels = file.path === active?.reduceMap ? 'reduce'
+            : role === 'normal' || role === 'metalness_emissive_roughness' ? 'rgb' : undefined;
+          const image = remapSheet(file, src > dst, width, muzzle ? (java ? 2 : 1) : undefined, channels);
+          if (role && active && (!image || image === 'shared')) {
+            delete active.json['minecraft:texture_set'][role];
+            withheld.set(file.path, image === 'shared' ? 'Magma material conflict at a shared texel: ' + role
+              : 'Unsupported magma material size or encoding: ' + role);
+          } else if (image === 'shared' && magmaSheet) {
+            sharedMagma = from === to || !file.suffix.startsWith('_');
+            warning = 'Bedrock magma cube faces require different values for a shared texel';
+          } else if (image === 'shared') warning = legacyTarget
             ? 'Java 1.12.2 magma cube faces require different values for a shared texel' : layout;
           else if (!image) warning = layout;
           else {
+            if ('ignoredAlpha' in image && image.ignoredAlpha) ignored.add(file.path);
             width = image.width;
             changes.set(file.path, image.bytes);
           }
@@ -856,6 +903,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         }
       }
     }
+    if (set && active) changes.set(set.path, withheld.size ? strToU8(JSON.stringify(active.json, null, 2)) : active.bytes);
     if (pig && !warning) {
       if (mounted) {
         const skin = pigBody;
@@ -877,7 +925,10 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const suffixes = new Set(primary.map(f => f.suffix));
     for (const { path, stem, suffix } of files) {
       if (warning) {
-        if (raised) {
+        if (sharedMagma) {
+          // Neither an incompatible square sheet nor its dormant alias is a conversion.
+          hold(path, warning);
+        } else if (raised) {
           plan.set(path, { target: path, archive: true, skip: 'Cannot bind a nonstandard raised muzzle sheet to a flat cow face' });
         } else if (legacyTarget && magmaUV && warning !== custom) {
           plan.set(path, { target: path, archive: true, skip: warning + '. The underlying pack supplies the 1.12.2 magma cube.' });
@@ -885,7 +936,7 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         continue;
       }
       if (stem !== from) {
-        plan.set(path, { target: path, skip: 'Primary mob texture for the source version is already present' });
+        plan.set(path, { target: path, archive: magma && knownSheets, skip: 'Primary mob texture for the source version is already present' });
       } else if (mounted) {
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true, warning: src > dst
           ? 'Extracted different saddle pixels only. Matching colors cannot identify coverage. All adult coats share this overlay.'
@@ -893,11 +944,23 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
       } else if (pigOriginals.has(path)) {
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
           warning: 'Unused lower pig pixels have no legacy slot. Full sheet archived' });
-      } else if (cow === 'color' && suffix !== '.png' && suffix !== '.tga') {
+      } else if (targetFormat === 'color' && suffix !== '.png' && suffix !== '.tga') {
         hold(path, 'Texture sets require Bedrock 1.16.100 or later');
         continue;
+      } else if (withheld.has(path)) {
+        hold(path, withheld.get(path)!);
+        continue;
+      } else if (path === set?.path && active && (active.missing.length || withheld.size)) {
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
+          warning: 'Omitted missing or incompatible magma material channels. Original set archived.' });
+      } else if (magmaSheet && active?.dropSubsurface && (path === set?.path || path === active.reduceMap)) {
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
+          warning: 'Converted magma material to MER. Target has no subsurface channel.' });
+      } else if (ignored.has(path)) {
+        plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
+          warning: 'Shared magma texels use identical RGB. Original unused alpha archived.' });
       } else if (muzzle) {
-        const loss = dropSubsurface && path === set?.path ? ' Target MER has no subsurface channel.' : '';
+        const loss = active?.dropSubsurface && path === set?.path ? ' Target MER has no subsurface channel.' : '';
         plan.set(path, { target: to + suffix, bytes: changes.get(path), archive: true,
           warning: 'Partial cow projection. The flat head shows the muzzle front but has no separate side or cap faces.' + loss });
       } else {

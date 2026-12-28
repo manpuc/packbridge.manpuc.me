@@ -1818,3 +1818,210 @@ it('does not turn an inactive brown coat in Bedrock 1.12 into a live mushroom co
     expect(report.details.find(d => d.filename === src)?.reason).toMatch(/inactive.*brown/i);
   }
 });
+
+const magmaMer = 'metalness_emissive_roughness';
+const magmaMers = magmaMer + '_subsurface';
+
+function magmaSet(base: string, layers: object) {
+  return json({ format_version: '1.21.30', 'minecraft:texture_set': { color: base.split('/').pop(), ...layers } });
+}
+
+// Slices 0 and 1 share old (8,1). Compare the values the destination
+// actually reads, even if the source format has extra channels.
+it.each(['1.21.50', '1.26.70'])('projects the active magma material from %s before comparing shared texels', async source => {
+  const base = source === '1.21.50' ? cube : modernCube;
+  for (const reverse of [false, true]) {
+    const color = encodeRgbaToTgaSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(86));
+    const pixels = new Uint8Array(64 ** 2 * 4);
+    for (let i = 0; i < pixels.length; i += 4) pixels.set([56, 96, 48, 56], i);
+    pixels.set([23, 96, 48, 170], (9 * 64 + 8) * 4);
+    pixels.set([23, 81, 14, 22], (8 * 64 + 7) * 4);
+    const packed = encodeRgbaToTgaSync(64, 64, pixels);
+    const set = magmaSet(base, { [magmaMers]: base + '_mers' });
+    const files = { [base + '.tga']: color, [base + '_mers.tga']: packed, [base + '.texture_set.json']: set,
+      'textures/textures_list.json': json([base, base + '_mers.tga']) };
+    const { out, report } = await run('be', source, '1.21.0', files, true, true, reverse);
+    expect(decodeTgaToRgba(out[cube + '.tga'])?.height).toBe(32);
+    const dst = decodeTgaToRgba(out[cube + '_mers.tga'])!;
+    expect(dst.height).toBe(32);
+    for (const [x, y, r, g, b] of [[8, 1, 0, 96, 48], [7, 8, 23, 81, 14]]) {
+      const p = (64 * y + x) * 4;
+      expect([...dst.rgba.subarray(p, p + 3)]).toEqual([r, g, b]);
+    }
+    expect(JSON.parse(strFromU8(out[cube + '.texture_set.json']))).toEqual({
+      format_version: '1.16.100', 'minecraft:texture_set': { color: 'magmacube', [magmaMer]: cube + '_mers' },
+    });
+    expect(out['packbridge-originals/' + base + '.texture_set.json']).toEqual(set);
+    expect(out['packbridge-originals/' + base + '_mers.tga']).toEqual(packed);
+    expect(report.details.filter(d => d.filename === base + '.texture_set.json')).toMatchObject([
+      { warning: true, reason: expect.stringMatching(/subsurface/i) },
+    ]);
+    expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual([cube, cube + '_mers.tga']);
+  }
+});
+
+it.each(['1.12.0', '1.14.0', '1.16.0'])('keeps magma color and archives irrelevant maps before Bedrock texture sets, %s', async target => {
+  for (const reverse of [false, true]) {
+    const color = encodeRgbaToPngSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(159));
+    const pixels = new Uint8Array(64 ** 2 * 4);
+    pixels.set([91, 78, 99, 17], (9 * 64 + 8) * 4);
+    const map = encodeRgbaToPngSync(64, 64, pixels);
+    const set = magmaSet(cube, { [magmaMers]: 'magmacube_mers' });
+    const { out, report } = await run('be', '1.21.50', target, {
+      [cube + '.png']: color, [cube + '_mers.png']: map, [cube + '.texture_set.json']: set,
+      'textures/textures_list.json': json([cube, cube + '_mers']),
+    }, false, false, reverse);
+    const active = decodePngToRgbaSync(out[cube + '.png'])!;
+    expect([active.height, active.rgba[(64 + 8) * 4 + 3]]).toEqual([32, 159]);
+    for (const [suffix, original] of [['_mers.png', map], ['.texture_set.json', set]] as const) {
+      expect(out[cube + suffix]).toBeUndefined();
+      expect(out['packbridge-originals/' + cube + suffix]).toEqual(original);
+      expect(report.details.filter(d => d.filename === cube + suffix)).toMatchObject([
+        { warning: true, status: 'skipped', reason: expect.stringMatching(/1\.16\.100/) },
+      ]);
+    }
+    expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual([cube]);
+  }
+});
+
+it('preserves single-channel magma height and handles uniform MERS without altering normals or albedo', async () => {
+  const sheet = encodeRgbaToPngSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(91));
+  const height = encodeGrayscaleToPngSync(64, 64, new Uint8Array(64 ** 2).fill(43));
+  const { out } = await run('be', '1.26.70', '1.18.0', {
+    [modernCube + '.png']: sheet, [modernCube + '_heightmap.png']: height,
+    [modernCube + '.texture_set.json']: magmaSet(modernCube, { heightmap: 'magmacube_v2_heightmap', [magmaMers]: [30, 57, 4, 31] }),
+  }, false, true);
+  expect(out[cube + '_heightmap.png'][25]).toBe(0);
+  expect(decodePngToRgbaSync(out[cube + '_heightmap.png'])!.rgba[(64 + 8) * 4]).toBe(43);
+  expect(JSON.parse(strFromU8(out[cube + '.texture_set.json']))['minecraft:texture_set']).toEqual({
+    color: 'magmacube', heightmap: 'magmacube_heightmap', [magmaMer]: [0, 57, 4],
+  });
+});
+
+it('archives a verified square magma conflict instead of enabling it under the identical old slot', async () => {
+  const pixels = new Uint8Array(64 ** 2 * 4).fill(88);
+  pixels[(9 * 64 + 8) * 4 + 3] = 201;
+  const body = encodeRgbaToPngSync(64, 64, pixels);
+  const { out, report } = await run('be', '1.21.50', '1.21.0', {
+    [cube + '.png']: body, 'textures/blocks/stone.png': png, 'textures/textures_list.json': json([cube, 'textures/blocks/stone']),
+  });
+  expect(out[cube + '.png']).toBeUndefined();
+  expect(out['packbridge-originals/' + cube + '.png']).toEqual(body);
+  expect(report.details.find(d => d.filename === cube + '.png')).toMatchObject({
+    status: 'skipped', warning: true, reason: expect.stringMatching(/shared texel/i),
+  });
+  expect(out['textures/blocks/stone.png']).toEqual(png);
+  expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual(['textures/blocks/stone']);
+});
+
+it.each(['normal', 'metalness_emissive_roughness'])('uses only the three sampled magma %s channels at shared cells', async layer => {
+  const body = encodeRgbaToPngSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(141));
+  const rgba = new Uint8Array(64 ** 2 * 4).fill(127);
+  rgba[(9 * 64 + 8) * 4 + 3] = 82;
+  const field = layer === 'normal' ? '_normal' : '_mer';
+  const map = encodeRgbaToPngSync(64, 64, rgba);
+  const { out } = await run('be', '1.21.50', '1.21.0', {
+    [cube + '.png']: body, [cube + field + '.png']: map,
+    [cube + '.texture_set.json']: magmaSet(cube, { [layer]: 'magmacube' + field }),
+    'textures/blocks/stone.png': png,
+  });
+  const result = decodePngToRgbaSync(out[cube + field + '.png'])!;
+  expect(result.height).toBe(32);
+  expect([...result.rgba.slice(288, 291)]).toEqual([127, 127, 127]);
+  expect(out['packbridge-originals/' + cube + field + '.png']).toEqual(map);
+});
+
+it.each([cube, modernCube])('retains independent magma color and normal if one material is missing or unrepresentable, %s', async base => {
+  const label = base.split('/').pop()!;
+  const color = encodeRgbaToTgaSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(199));
+  const normal = encodeRgbaToPngSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(113));
+  const map = new Uint8Array(64 ** 2 * 4).fill(100);
+  map[(9 * 64 + 8) * 4 + 1] = 11;
+  const set = magmaSet(base, { normal: label + '_normal', [magmaMers]: label + '_mers' });
+  for (const original of [encodeRgbaToPngSync(64, 64, map), encodeRgbaToPngSync(64, 32, map.slice(0, map.length / 2)), undefined]) {
+    for (const reverse of [false, true]) {
+      const { out, report } = await run('be', base === cube ? '1.21.50' : '1.26.70', '1.20.0', {
+        [base + '.tga']: color, [base + '_normal.png']: normal, [base + '.texture_set.json']: set,
+        ...(original && { [base + '_mers.png']: original }),
+        'textures/textures_list.json': json([base, base + '_normal', ...(original ? [base + '_mers'] : [])]),
+        'textures/blocks/stone.png': png,
+      }, true, false, reverse);
+      expect(decodeTgaToRgba(out[cube + '.tga'])?.height).toBe(32);
+      expect(decodePngToRgbaSync(out[cube + '_normal.png'])!.rgba[288]).toBe(113);
+      expect(out[cube + '_mers.png']).toBeUndefined();
+      expect(out['packbridge-originals/' + base + '.texture_set.json']).toEqual(set);
+      expect(JSON.parse(strFromU8(out[cube + '.texture_set.json']))).toEqual({
+        format_version: '1.16.100', 'minecraft:texture_set': { color: 'magmacube', normal: 'magmacube_normal' },
+      });
+      expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual([cube, cube + '_normal']);
+      if (original) {
+        expect(out['packbridge-originals/' + base + '_mers.png']).toEqual(original);
+        expect(report.details.filter(d => d.filename === base + '_mers.png')).toMatchObject([
+          { status: 'skipped', warning: true, reason: expect.stringMatching(/shared texel|size/i) },
+        ]);
+      } else expect(report.details.find(d => d.filename === base + '.texture_set.json')?.reason).toMatch(/missing/i);
+    }
+  }
+});
+
+it('does not activate a dormant old sheet when the real magma color conflicts or is absent', async () => {
+  const old = encodeRgbaToTgaSync(64, 32, new Uint8Array(64 * 32 * 4).fill(73));
+  const pixels = new Uint8Array(64 ** 2 * 4).fill(93);
+  pixels[(9 * 64 + 8) * 4] = 101;
+  const active = encodeRgbaToTgaSync(64, 64, pixels);
+  for (const present of [false, true]) {
+    const { out, report } = await run('be', '1.26.70', '1.21.0', {
+      [cube + '.tga']: old, ...(present && { [modernCube + '.tga']: active }), 'textures/blocks/stone.png': png,
+    }, true);
+    expect(out[cube + '.tga']).toBeUndefined();
+    expect(out['packbridge-originals/' + cube + '.tga']).toEqual(old);
+    if (present) expect(out['packbridge-originals/' + modernCube + '.tga']).toEqual(active);
+    expect(report.details.find(d => d.filename === cube + '.tga')).toMatchObject({ status: 'skipped', warning: true });
+  }
+});
+
+it('checks magma material support even when the old shape, name and color stay identical', async () => {
+  const skin = encodeRgbaToTgaSync(64, 32, new Uint8Array(64 * 32 * 4).fill(117));
+  const normal = encodeRgbaToPngSync(64, 32, new Uint8Array(64 * 32 * 4).fill(102));
+  const set = json({ format_version: '1.16.100', 'minecraft:texture_set': { color: 'magmacube', normal: 'magmacube_normal' } });
+  const files = { [cube + '.tga']: skin, [cube + '_normal.png']: normal, [cube + '.texture_set.json']: set };
+  for (const target of ['1.16.0', '1.18.0', '1.20.0']) {
+    const { out, report } = await run('be', '1.20.0', target, files);
+    expect(out[cube + '.tga']).toEqual(skin);
+    for (const name of [cube + '_normal.png', cube + '.texture_set.json']) {
+      if (target === '1.16.0') {
+        expect(out[name]).toBeUndefined();
+        expect(out['packbridge-originals/' + name]).toEqual(files[name]);
+        expect(report.details.find(d => d.filename === name)?.reason).toMatch(/1\.16\.100/);
+      } else expect(out[name]).toEqual(files[name]);
+    }
+  }
+});
+
+it.each([
+  ['1.21.50', '1.26.50', cube, modernCube],
+  ['1.26.60', '1.21.50', modernCube, cube],
+])('does not turn an inactive name into the displayed magma color on %s → %s', async (source, target, from, to) => {
+  const active = encodeRgbaToTgaSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(82));
+  const unused = encodeRgbaToTgaSync(64, 32, new Uint8Array(64 * 32 * 4).fill(142));
+  for (const order of [false, true]) {
+    for (const extra of [{}, { [from + '_normal.png']: png }, { [from + '.tga']: active }]) {
+      const { out, report } = await run('be', source, target, {
+        [to + '.tga']: unused, ...extra, 'textures/blocks/stone.png': png,
+      }, true, true, order);
+      const isPresent = from + '.tga' in extra;
+      expect(out[to + '.tga']).toEqual(isPresent ? active : undefined);
+      expect(out['packbridge-originals/' + to + '.tga']).toEqual(unused);
+      expect(report.details.filter(d => d.filename === to + '.tga')).toMatchObject([
+        { status: 'skipped', warning: true, reason: expect.stringMatching(isPresent ? /primary/i : /inactive/i) },
+      ]);
+    }
+    const { out } = await run('be', source, target, {
+      [to + '.tga']: unused,
+      'entity/other.entity.json': json({ 'minecraft:client_entity': { description: {
+        identifier: 'custom:other', textures: { default: to },
+      } } }),
+    }, true, true, order);
+    expect(out[to + '.tga']).toEqual(unused);
+  }
+});
