@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, MotionConfig } from 'framer-motion';
+import { SPRING_SNAPPY } from '@/lib/motion';
 import { ChevronDown, Copy, Check, ExternalLink, AlertTriangle, ArrowLeft, Download } from '@/components/ui/Icons';
 import type { Language } from '@/lib/i18n';
 import { getReportStrings, LAST_CONVERSION_KEY, APP_VERSION } from '@/lib/i18n/report';
@@ -23,7 +24,7 @@ type Kind = 'conversion' | 'ui' | 'other';
 type AutoKey = 'direction' | 'file' | 'log' | 'env' | 'version';
 type SentMode = 'formspree' | 'github' | null;
 
-const spring = { type: 'spring', stiffness: 400, damping: 30 } as const;
+const spring = SPRING_SNAPPY;
 
 export default function ReportForm({ lang, backToHome }: { lang: Language; backToHome: string }) {
   const s = getReportStrings(lang);
@@ -477,7 +478,7 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
             role="alert"
             style={{
               padding: '12px 16px',
-              borderRadius: '12px',
+              borderRadius: 'var(--radius-inner)',
               backgroundColor: 'color-mix(in srgb, var(--color-danger) 12%, transparent)',
               color: 'var(--color-danger)',
               fontSize: '14px',
@@ -506,7 +507,7 @@ export default function ReportForm({ lang, backToHome }: { lang: Language; backT
               padding: '14px 24px',
               fontSize: '16px',
               fontWeight: 600,
-              borderRadius: '14px',
+              borderRadius: 'var(--radius-full)',
               cursor: isSubmitting ? 'not-allowed' : 'pointer',
               opacity: isSubmitting ? 0.7 : 1,
             }}

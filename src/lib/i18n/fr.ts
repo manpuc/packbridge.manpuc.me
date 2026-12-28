@@ -1,15 +1,15 @@
 import type { Translation } from "./types";
 
 const fr: Translation = {
-	title: "Convertisseur de packs de ressources et packs de textures Minecraft | PackBridge",
+	title: "Convertisseur gratuit de packs de ressources et de textures Minecraft | PackBridge",
 	heading: "PackBridge",
-	description: "Convertissez vos packs de ressources et packs de textures Minecraft entre les versions Java et Bedrock. Tout se passe dans votre navigateur ; vos fichiers ne sont jamais envoyés sur un serveur.",
+	description: "Convertissez gratuitement vos packs de ressources et packs de textures Minecraft entre les versions Java et Bedrock. Tout se passe dans votre navigateur ; vos fichiers ne sont jamais envoyés sur un serveur.",
 	metaDescription: "Outil en ligne gratuit pour convertir les packs de ressources et packs de textures Minecraft entre Java Edition et Bedrock Edition. Traitez vos fichiers localement dans votre navigateur.",
 	h1Title: "Convertisseur de packs de ressources et de textures Minecraft",
 
 	// SEO Content
 	introTitle: "Qu'est-ce que PackBridge ?",
-	introDescription: "PackBridge est un outil puissant conçu pour convertir les packs de ressources et packs de textures Minecraft entre différentes éditions (Java ⇄ Bedrock). Nous automatisons le processus complexe de remappage des actifs pour que vous puissiez profiter de vos textures préférées sur n'importe quel appareil.",
+	introDescription: "PackBridge est un outil en ligne gratuit conçu pour convertir les packs de ressources et packs de textures Minecraft entre différentes éditions (Java ⇄ Bedrock). Il automatise le processus complexe de remappage des actifs pour que vous puissiez utiliser vos textures préférées sur n'importe quel appareil.",
 	introFeaturesTitle: "Caractéristiques principales",
 	introFeature1: "Traitement local : Vos fichiers ne quittent jamais votre ordinateur. La conversion se fait entièrement dans votre navigateur.",
 	introFeature2: "Bidirectionnel : Convertissez facilement vos packs de ressources et de textures entre les éditions Java et Bedrock.",
@@ -46,6 +46,11 @@ const fr: Translation = {
 	subpackBaseExcluded: "Exclu lors de l’extraction de la base seule",
 	subpackOverridden: "Fichier de base remplacé par le sous-pack choisi",
 	subpackResults: "La création de fichiers comme pack.mcmeta et la fusion de ressources peuvent modifier le nombre de fichiers par rapport à l’entrée.",
+	subpackAutoBaseOnly: "L’extraction de la base uniquement (bêta) a été activée automatiquement. Aucun sous-pack valide déclaré dans manifest.json n’a été trouvé.",
+	versionLatest: "Dernière",
+	versionRecommended: "Recommandée",
+	btnCancel: "Annuler",
+	btnReconvert: "Convertir avec d’autres réglages",
 	autoDetected: "Détecté automatiquement",
 	uploadToAutoDetect: "Téléchargez un fichier pour autodétection",
 
@@ -150,11 +155,11 @@ const fr: Translation = {
 	enablePbrConversion: 'Conversion PBR / Shaders (RTX ⇄ LabPBR)',
 	enableModelConversion: 'Conversion de modèles 3D (Geo ⇄ JSON/CEM)',
 	enableFontConversion: 'Conversion des polices (désactivée par défaut)',
-	betaWarningFontConversion: 'Si cette option est désactivée, PackBridge ignore les polices personnalisées. Si elle est activée, certains caractères peuvent manquer ou mal s’afficher.',
-	betaWarningAudioReencode: 'Télécharge ~10 Mo de bibliothèques FFmpeg lors de la première utilisation et ré-encode les fichiers .wav/.mp3 ou .ogg non 44,1 kHz/non Vorbis tout en préservant les canaux mono/stéréo (augmente le temps de conversion et la charge CPU).',
-	betaWarningGuiConversion: 'Découpe dynamiquement icons.png et widgets.png, ce qui peut augmenter l\'utilisation de la mémoire sur les packs HD. En raison des différences structurelles entre Java et Bedrock, certains inventaires ou conteneurs peuvent ne pas s\'aligner parfaitement.',
-	betaWarningPbrConversion: 'Convertit les textures PBR Bedrock (_mer/_normal) et LabPBR Java (_s/_n). Allonge le temps de traitement et nécessite un mod de shaders (Iris/OptiFine) sur Java.',
-	betaWarningModelConversion: 'Convertit expérimentalement les modèles 3D et la géométrie d\'entités (.geo.json ⇄ .json / OptiFine CEM .jem). Les modèles ou entités peuvent s\'afficher incorrectement. S\'ils semblent cassés, désactivez cette option. Désactivé, les textures de modèles/entités concernées ne sont pas converties et s\'affichent en vanilla.',
+	betaWarningFontConversion: 'Convertit les polices personnalisées du pack. Certains caractères peuvent manquer ou mal s’afficher (ignorées si désactivée).',
+	betaWarningAudioReencode: 'Ré-encode les fichiers .wav/.mp3 et .ogg non standard en mono/stéréo. Télécharge ~10 Mo la première fois et augmente le temps et la charge CPU.',
+	betaWarningGuiConversion: 'Convertit les textures d’interface (inventaire, HUD, etc.). Certains écrans peuvent mal s’aligner et les packs HD utilisent plus de mémoire.',
+	betaWarningPbrConversion: 'Convertit les textures RTX/Deferred (_mer/_normal) et LabPBR (_s/_n). Allonge le temps de traitement et nécessite un mod de shaders (Iris/OptiFine) sur Java.',
+	betaWarningModelConversion: 'Convertit les modèles 3D et la géométrie d’entités (.geo.json ⇄ .json / CEM .jem). Désactivez cette option s’ils semblent cassés (retour en vanilla).',
 };
 
 export default fr;

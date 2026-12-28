@@ -1,15 +1,15 @@
 import type { Translation } from "./types";
 
 const es: Translation = {
-	title: "Convertidor de paquetes de recursos y texturas de Minecraft | PackBridge",
+	title: "Convertidor gratuito de paquetes de recursos y texturas de Minecraft | PackBridge",
 	heading: "PackBridge",
-	description: "Convierte paquetes de recursos y paquetes de texturas de Minecraft entre Java Edition y Bedrock Edition. Todo sucede en tu navegador; tus archivos nunca se suben a un servidor.",
+	description: "Convierte gratis paquetes de recursos y paquetes de texturas de Minecraft entre Java Edition y Bedrock Edition. Todo sucede en tu navegador; tus archivos nunca se suben a un servidor.",
 	metaDescription: "Convertidor gratuito en línea de paquetes de recursos y paquetes de texturas de Minecraft. Convierte entre Java y Bedrock Edition de forma segura y rápida en tu navegador.",
 	h1Title: "Convertidor de paquetes de recursos y texturas de Minecraft",
 
 	// SEO Content
 	introTitle: "¿Qué es PackBridge?",
-	introDescription: "PackBridge es una herramienta potente diseñada para convertir paquetes de recursos y paquetes de texturas de Minecraft entre diferentes ediciones (Java ⇄ Bedrock). Automatizamos el complejo proceso de remapeo de activos para que puedas disfrutar de tus texturas favoritas en cualquier dispositivo.",
+	introDescription: "PackBridge es una herramienta en línea gratuita diseñada para convertir paquetes de recursos y paquetes de texturas de Minecraft entre diferentes ediciones (Java ⇄ Bedrock). Automatiza el complejo proceso de remapeo de activos para que puedas usar tus texturas favoritas en cualquier dispositivo.",
 	introFeaturesTitle: "Características principales",
 	introFeature1: "Procesamiento local: Tus archivos nunca salen de tu ordenador. La conversión ocurre totalmente en tu navegador.",
 	introFeature2: "Bidireccional: Convierte paquetes de recursos y texturas sin problemas entre las ediciones Java y Bedrock.",
@@ -46,6 +46,11 @@ const es: Translation = {
 	subpackBaseExcluded: "Excluido al extraer solo la base",
 	subpackOverridden: "El subpaquete seleccionado reemplaza el archivo base",
 	subpackResults: "Al generar archivos como pack.mcmeta o combinar recursos, el número de archivos convertidos puede diferir del original.",
+	subpackAutoBaseOnly: "Se activó automáticamente Extraer solo la base (beta). No se encontraron subpaquetes válidos declarados en manifest.json.",
+	versionLatest: "Última",
+	versionRecommended: "Recomendada",
+	btnCancel: "Cancelar",
+	btnReconvert: "Convertir con otros ajustes",
 	autoDetected: "Autodetectado",
 	uploadToAutoDetect: "Sube un archivo para autodetectar",
 
@@ -150,11 +155,11 @@ const es: Translation = {
 	enablePbrConversion: 'Conversión de mapas PBR / Shaders (RTX ⇄ LabPBR)',
 	enableModelConversion: 'Conversión de modelos 3D (Geo ⇄ JSON/CEM)',
 	enableFontConversion: 'Conversión de fuentes (desactivada por defecto)',
-	betaWarningFontConversion: 'Si desactivas esta opción, PackBridge omite las fuentes personalizadas. Si la activas, algunos caracteres pueden faltar o mostrarse de forma incorrecta.',
-	betaWarningAudioReencode: 'Descarga ~10 MB de bibliotecas FFmpeg la primera vez y recodifica archivos .wav/.mp3 o .ogg no 44.1 kHz/no Vorbis conservando canales mono/estéreo (aumenta el tiempo de conversión y el uso de CPU).',
-	betaWarningGuiConversion: 'Recorta dinámicamente icons.png y widgets.png, lo que puede aumentar el uso de memoria en paquetes HD. Debido a diferencias de interfaz entre Java y Bedrock, algunas pantallas de inventario pueden no alinearse a la perfección.',
-	betaWarningPbrConversion: 'Convierte mapas PBR de Bedrock (_mer/_normal) y LabPBR de Java (_s/_n). Aumenta el tiempo de procesamiento y requiere mods de shaders (Iris/OptiFine) en Java.',
-	betaWarningModelConversion: 'Convierte experimentalmente modelos 3D y geometría de entidades (.geo.json ⇄ .json / OptiFine CEM .jem). Los modelos o entidades pueden verse mal. Si se ven rotos, desactívalo. Desactivado, las texturas de modelos/entidades objetivo no se convierten y se ven como vanilla.',
+	betaWarningFontConversion: 'Convierte las fuentes personalizadas del paquete. Algunos caracteres pueden faltar o mostrarse de forma incorrecta (se omiten al desactivar).',
+	betaWarningAudioReencode: 'Recodifica .wav/.mp3 y .ogg no estándar conservando canales mono/estéreo. Descarga ~10 MB la primera vez y aumenta el tiempo y el uso de CPU.',
+	betaWarningGuiConversion: 'Convierte texturas de interfaz como el inventario y el HUD. Algunas pantallas pueden no alinearse por diferencias de UI y los paquetes HD usan más memoria.',
+	betaWarningPbrConversion: 'Convierte mapas RTX/Deferred (_mer/_normal) y LabPBR (_s/_n). Aumenta el tiempo de procesamiento y requiere mods de shaders (Iris/OptiFine) en Java.',
+	betaWarningModelConversion: 'Convierte modelos 3D y geometría de entidades (.geo.json ⇄ .json / CEM .jem). Desactívalo si se ven rotos (se muestran como vanilla).',
 };
 
 export default es;

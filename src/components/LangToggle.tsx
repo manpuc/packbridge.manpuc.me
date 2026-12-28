@@ -202,7 +202,7 @@ export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
           -webkit-backdrop-filter: blur(24px) saturate(180%);
           border: none;
           padding: 8px;
-          border-radius: calc(8px + 8px); /* Concentric: 8px inner item + 8px padding = 16px */
+          border-radius: calc(var(--radius-sm) + 8px); /* Concentric: 8px inner item + 8px padding = 16px */
           min-width: 176px;
           box-shadow: var(--shadow-md);
           transform-origin: bottom center;
@@ -229,13 +229,13 @@ export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
           justify-content: space-between;
           width: 100%;
           padding: 8px 12px;
-          border-radius: 8px;
+          border-radius: var(--radius-sm);
           border: none;
           background: transparent;
           color: var(--color-text);
           font-size: 14px;
           cursor: pointer;
-          transition: background-color 0.15s ease, color 0.15s ease;
+          transition: background-color var(--duration-quick) ease, color var(--duration-quick) ease;
           text-align: left;
           transform: none !important;
         }

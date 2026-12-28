@@ -37,9 +37,16 @@ function IconBase({
 
 export function Download(props: IconProps) {
   return (
-    <IconBase {...props}>
-      <path d="M12 4.8V18.3" />
-      <path d="M6.8 13.6L11.2 18.1Q12 18.9 12.8 18.1L17.2 13.6" />
+    <IconBase
+      {...props}
+      className={props.className ? `pack-download-svg ${props.className}` : 'pack-download-svg'}
+      style={{ overflow: 'visible', ...props.style }}
+    >
+      <path className="pack-download-tray" d="M4.25 14.35V15.1C4.25 17.45 6.15 19.35 8.5 19.35H15.5C17.85 19.35 19.75 17.45 19.75 15.1V14.35" />
+      <g className="pack-download-arrow">
+        <path d="M12 4.65V13.4" />
+        <path className="pack-download-head" d="M7.6 9.55L11.2 13.25Q12 14.05 12.8 13.25L16.4 9.55" />
+      </g>
     </IconBase>
   );
 }
