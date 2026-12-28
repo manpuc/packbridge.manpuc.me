@@ -580,7 +580,7 @@ export function planBedrockAtlas(
       const valid = (block ? !invalidAtlas && !(bare && scoped) && !(block === 'campfire' && invalidBook) : validItems) &&
         typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
       const explicit = valid && table && Object.hasOwn(table, key);
-      const entries = valid && block === 'campfire' && strips.get(key);
+      const entries = valid && block ? strips.get(key) : undefined;
       const fallback = valid && namedAtlasSprites.find(s => s.key === key && s.block === block);
       const image = explicit ? table[key]?.textures : fallback ? 'textures/' + fallback.bedrock : undefined;
       const selected = entries ? entries.length === 1 && entries[0].first ? entries[0].path : undefined : image;

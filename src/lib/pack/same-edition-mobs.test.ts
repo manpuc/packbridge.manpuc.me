@@ -1811,7 +1811,7 @@ it('keeps cow references unverified for undocumented releases without inventing 
 
 it('does not turn an inactive brown coat in Bedrock 1.12 into a live mushroom cow', async () => {
   const src = cowsBE + 'brown_mooshroom.png';
-  for (const t of ['1.14.0', '1.21.50', '1.26.70']) {
+  for (const t of ['1.14.0', '1.17.0', '1.21.50', '1.26.70', '1.26.71']) {
     const { out, report } = await run('be', '1.12.0', t, { [src]: png, [cowsBE + 'mooshroom.png']: alt }, true);
     expect(out['packbridge-originals/' + src]).toEqual(png);
     expect(out[src]).toBeUndefined();
@@ -2023,5 +2023,191 @@ it.each([
       } } }),
     }, true, true, order);
     expect(out[to + '.tga']).toEqual(unused);
+  }
+});
+
+it.each([
+  ['1.21.50', '1.21.0', cube, cube, 64, 32],
+  ['1.26.70', '1.21.0', modernCube, cube, 64, 32],
+  ['1.21.0', '1.26.70', cube, modernCube, 32, 64],
+  ['1.21.0', '1.16.0', cube, cube, 32, 32],
+] as const)('projects magma texture sets inside each subpack, %s → %s', async (source, target, from, to, h, height) => {
+  const files: Record<string, Uint8Array> = {};
+  const layers = ['', 'subpacks/hi/', 'subpacks/lo/'];
+  for (const [i, prefix] of layers.entries()) {
+    const path = prefix + from;
+    const ref = i === 1 ? from : from.split('/').pop()!;
+    const color = new Uint8Array(64 * h * 4).fill(43 + i);
+    color.set([91 + i, 12, 67, 121], (h === 64 ? 40 * 64 + 28 : 16 * 64 + 4) * 4);
+    files[path + '.png'] = encodeRgbaToPngSync(64, h, color);
+    if (i !== 2) files[path + '_normal.tga'] = encodeRgbaToTgaSync(64, h, color);
+    files[path + '.texture_set.json'] = json({ format_version: h === 64 ? '1.21.30' : '1.16.100',
+      'minecraft:texture_set': { color: ref + '.png', normal: ref + '_normal.tga' } });
+    files[prefix + 'textures/textures_list.json'] = json([from, ...(i !== 2 ? [from + '_normal'] : [])]);
+  }
+  for (const reverse of [false, true]) {
+    const { out, report } = await run('be', source, target, files, reverse, !reverse, reverse);
+    for (const [i, prefix] of layers.entries()) {
+      const dst = prefix + to;
+      const skin = decodePngToRgbaSync(out[dst + '.png'])!;
+      expect(skin.height).toBe(height);
+      const at = (height === 64 ? 40 * 64 + 28 : 16 * 64 + 4) * 4;
+      expect([...skin.rgba.slice(at, at + 4)]).toEqual([91 + i, 12, 67, 121]);
+      const beforeSets = target === '1.16.0';
+      const set = out[dst + '.texture_set.json'];
+      const normal = out[dst + '_normal.tga'];
+      expect(JSON.parse(strFromU8(out[prefix + 'textures/textures_list.json']))).toEqual(
+        [to, ...(!beforeSets && i !== 2 ? [to + '_normal'] : [])]);
+      if (beforeSets) {
+        expect(set || normal).toBeUndefined();
+        expect(out['packbridge-originals/' + prefix + from + '.texture_set.json']).toEqual(files[prefix + from + '.texture_set.json']);
+      } else {
+        const fields = JSON.parse(strFromU8(set))['minecraft:texture_set'];
+        const role = i === 1 ? to : to.split('/').pop()!;
+        expect(fields.color).toBe(role + '.png');
+        if (i === 2) {
+          expect(normal || fields.normal).toBeUndefined();
+          expect(report.details.find(d => d.filename === prefix + from + '.texture_set.json')?.reason).toMatch(/missing/i);
+        } else {
+          expect(fields.normal).toBe(role + '_normal.tga');
+          expect(decodeTgaToRgba(normal)!.rgba[at]).toBe(91 + i);
+        }
+      }
+    }
+  }
+});
+
+it('keeps the magma color when only a local normal is ambiguous or unavailable', async () => {
+  const dir = 'subpacks/hi/', base = dir + cube, list = dir + 'textures/textures_list.json';
+  const png = encodeRgbaToPngSync(64, 64, new Uint8Array(64 * 64 * 4).fill(117));
+  const tga = encodeRgbaToTgaSync(64, 64, new Uint8Array(64 * 64 * 4).fill(211));
+  for (const ref of ['magmacube_normal', 'magmacube_normal.png', 'magmacube_normal.tga']) {
+    for (const reverse of [false, true]) {
+      const set = base + '.texture_set.json', normal = base + '_normal';
+      const files: Record<string, Uint8Array> = { [base + '.png']: png, [normal + '.png']: png, [set]: magmaSet(cube, { normal: ref }),
+        ...(ref.endsWith('.tga') ? {} : { [normal + '.tga']: tga }), [list]: json([cube, cube + '_normal']),
+        'textures/blocks/stone.png': alt };
+      const { out, report } = await run('be', '1.21.50', '1.21.0', files, true, true, reverse);
+      const selected = ref.endsWith('.png');
+      expect(out[base + '.png']).toBeDefined();
+      expect(decodePngToRgbaSync(out[base + '.png'])?.height).toBe(32);
+      expect(JSON.parse(strFromU8(out[set]))['minecraft:texture_set'].normal).toBe(selected ? ref : undefined);
+      expect(JSON.parse(strFromU8(out[list]))).toEqual(selected ? [cube, cube + '_normal'] : [cube]);
+      if (selected) expect(decodePngToRgbaSync(out[normal + '.png'])?.height).toBe(32);
+      for (const name of Object.keys(files).filter(k => k.startsWith(normal) && (!selected || k.endsWith('.tga')))) {
+        expect(out[name]).toBeUndefined();
+        expect(out['packbridge-originals/' + name]).toEqual(files[name]);
+        expect(report.details.filter(d => d.filename === name)).toMatchObject([{ status: 'skipped', warning: true }]);
+      }
+    }
+  }
+});
+
+it('keeps a bad local magma reference from disabling siblings or binding an incompatible sheet', async () => {
+  const sheet = encodeRgbaToPngSync(64, 64, new Uint8Array(64 ** 2 * 4).fill(157));
+  const other = 'subpacks/other/' + cube;
+  const files = {
+    [cube + '.png']: sheet, [other + '.png']: sheet,
+    [other + '.texture_set.json']: magmaSet(cube, { normal: 'external' }),
+    'subpacks/other/textures/entity/slime/external.png': png,
+  };
+  for (const reverse of [false, true]) {
+    const { out, report } = await run('be', '1.21.50', '1.21.0', files, true, true, reverse);
+    expect(decodePngToRgbaSync(out[cube + '.png'])!.height).toBe(32);
+    expect(report.details.find(d => d.filename === other + '.texture_set.json')?.warning).toBe(true);
+    expect(out['subpacks/other/textures/entity/slime/external.png']).toEqual(png);
+    expect(out[other + '.png']).toBeUndefined();
+    expect(out['packbridge-originals/' + other + '.png']).toEqual(sheet);
+  }
+});
+
+it.each([false, true, null])('isolates every dormant 1.12 brown coat before format selection, model=%s', async model => {
+  const brown = cowsBE + 'brown_mooshroom', ordinary = cowsBE + 'cow.png';
+  const inactive = { [brown + '.png']: png, [brown + '.tga']: tga, [brown + '_normal.png']: alt };
+  for (const reverse of [true, false]) {
+    const files = { ...inactive, [ordinary]: alt, 'textures/textures_list.json': json([brown, ordinary]) };
+    const { out, report } = await run('be', '1.12.0', '1.21.50', files, model, reverse, reverse);
+    for (const [path, bytes] of Object.entries(inactive)) {
+      expect(out[path]).toBeUndefined();
+      expect(out['packbridge-originals/' + path]).toEqual(bytes);
+      expect(report.details.filter(d => d.filename === path)).toMatchObject([
+        { status: 'skipped', warning: true, reason: expect.stringMatching(/Inactive brown/) },
+      ]);
+    }
+    expect(out[ordinary]).toEqual(alt);
+    expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual([ordinary]);
+    const bound = await run('be', '1.12.0', '1.21.50', {
+      ...files, 'entity/custom.entity.json': json({ 'minecraft:client_entity': {
+        description: { identifier: 'custom:brown', textures: { default: brown } },
+      } }),
+    }, model);
+    expect(bound.out[brown + '.png']).toEqual(png);
+    expect(bound.report.details.find(d => d.filename === brown + '.png')?.warning).toBe(true);
+    const active = await run('be', '1.14.0', '1.21.50', files, model);
+    expect(active.out[brown + '.png']).toEqual(png);
+  }
+});
+
+it('distinguishes a magma geometry from a texture consumer, including subpacks and both names', async () => {
+  const other = 'subpacks/other/';
+  const descriptor = (value: string) => json({ 'minecraft:client_entity': { description: {
+    identifier: 'minecraft:magma_cube', textures: { default: value }, geometry: { default: newId },
+  } } });
+  const file = 'entity/magma_cube.entity.json';
+  for (const order of [true, false]) {
+    for (const extra of [{}, { [file]: descriptor(modernCube) },
+      { [file]: descriptor(modernCube), [modernCube + '.png']: alt }, { [other + file]: descriptor(cube) }]) {
+      const { out, report } = await run('be', '1.26.70', '1.21.50', {
+        [newGeo]: probeGeometry(newId), [cube + '.png']: png, ...extra,
+        [other + cube + '.png']: alt, ['subpacks/hi/' + cube + '.png']: png,
+        'textures/blocks/stone.png': png,
+      }, true, true, order);
+      const keepOther = other + file in extra;
+      for (const prefix of ['', 'subpacks/hi/', other]) {
+        const path = prefix + cube + '.png';
+        if (keepOther && prefix === other) {
+          expect(out[path]).toEqual(alt);
+          expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+        } else {
+          expect(out[path]).toBeUndefined();
+          expect(out['packbridge-originals/' + path]).toEqual(prefix === other ? alt : png);
+        }
+      }
+    }
+    const { out } = await run('be', '1.26.70', '1.21.50', {
+      [newGeo]: probeGeometry(newId), [file]: descriptor(cube), [cube + '.png']: png,
+    }, true, false, order);
+    expect(out[cube + '.png']).toEqual(png);
+  }
+});
+
+it('does not inherit a fallback reader in another subpack', async () => {
+  const skin = cube + '.png', other = 'subpacks/hi/' + skin;
+  const { out, report } = await run('be', '1.26.70', '1.21.50', {
+    [skin]: png, [other]: alt, 'subpacks/lo/entity/custom.entity.json': json({ 'minecraft:client_entity': {
+      description: { identifier: 'demo:custom', textures: { default: cube } },
+    } }),
+  }, true);
+  expect(out[skin]).toEqual(png);
+  expect(report.details.find(d => d.filename === skin)?.warning).toBe(true);
+  expect(out[other]).toBeUndefined();
+  expect(out['packbridge-originals/' + other]).toEqual(alt);
+});
+
+it('archives orphaned magma companions on pre-texture-set targets, even without local color', async () => {
+  const path = 'subpacks/hi/' + cube;
+  const data = encodeRgbaToPngSync(64, 32, new Uint8Array(64 * 32 * 4).fill(118));
+  const companions = {
+    [path + '.texture_set.json']: json({ format_version: '1.16.100', 'minecraft:texture_set': {
+      color: 'magmacube', normal: 'magmacube_normal',
+    } }),
+    [path + '_normal.png']: data,
+  };
+  const { out, report } = await run('be', '1.21.0', '1.16.0', { ...companions, [cube + '.png']: data });
+  expect(out[cube + '.png']).toEqual(data);
+  for (const [file, bytes] of Object.entries(companions)) {
+    expect(out[file]).toBeUndefined();
+    expect(out['packbridge-originals/' + file]).toEqual(bytes);
+    expect(report.details.find(d => d.filename === file)?.reason).toMatch(/1\.16\.100/);
   }
 });

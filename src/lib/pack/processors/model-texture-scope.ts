@@ -48,7 +48,8 @@ export function getBedrockModelBindings(entries: Iterable<[string, Uint8Array]>)
   const textures = new Set<string>();
   const identifiers = new Set<string>();
   for (const [path, bytes] of entries) {
-    if (!/^(?:entity|attachables)\/.+\.json$/i.test(path)) continue;
+    const match = /^(subpacks\/[^/]+\/)?(?:entity|attachables)\/.+\.json$/i.exec(path);
+    if (!match) continue;
     try {
       const data = parseJsonc(strFromU8(bytes)) as Record<string, any> | null;
       const desc = data?.['minecraft:client_entity']?.description ?? data?.['minecraft:attachable']?.description;
@@ -58,7 +59,7 @@ export function getBedrockModelBindings(entries: Iterable<[string, Uint8Array]>)
         if (typeof value !== 'string') continue;
         const texture = value.toLowerCase();
         if (texture.startsWith('textures/') && isSafePath(texture) && !isOrdinaryTexture(texture)) {
-          textures.add(textureStem(texture));
+          textures.add((match[1] ?? '') + textureStem(texture));
         }
       }
     } catch {
