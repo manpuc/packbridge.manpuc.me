@@ -849,9 +849,7 @@ button.icon-btn.active {
       position-try-fallbacks: none;
       padding: 8px;
       border-radius: calc(var(--radius-sm) + 8px);
-      background: rgba(255, 255, 255, 0.86);
-      backdrop-filter: blur(24px) saturate(180%);
-      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      background: #ffffff;
       box-shadow: var(--shadow-md);
       transform-origin: top center;
       opacity: 0;
@@ -868,7 +866,7 @@ button.icon-btn.active {
     }
 
     [data-theme='dark'] .select-input::picker(select) {
-      background: rgba(24, 24, 26, 0.88);
+      background: var(--color-surface-hover);
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
     }
 
