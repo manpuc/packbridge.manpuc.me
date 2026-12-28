@@ -4,7 +4,7 @@ import { getBedrockAtlasTile } from './animation';
 import type { BedrockSource } from '../pack-input';
 import { isSafePath, isUnsafeObjectKey } from '../security';
 import { BEDROCK_VERSIONS } from '../versions';
-import { blockParticleTiles, displayTextureFormat, driedGhastTiles, getActiveMappings, getFallbackMappings } from '../rules';
+import { blockParticleTiles, displayTextureFormat, driedGhastTiles, getActiveMappings, getFallbackMappings, namedAtlasSprites } from '../rules';
 import { unavailableSprite } from './texture-versions';
 import { classifyBedrockPbrPath, parseTextureSetJson } from './pbr';
 
@@ -49,9 +49,10 @@ for (const name of commands) {
     commandStems.set(getBedrockAtlasTile(stem), stem);
   }
 }
+const named = new Map(namedAtlasSprites.map(sprite => ['textures/' + sprite.bedrock, sprite]));
 // All these roles are resolved by bindFace, including those visited later.
 const faceFiles = new Set([
-  ...commandStems.values(), ...Object.values(pistonTiles).map(id => 'textures/blocks/' + id),
+  ...named.keys(), ...commandStems.values(), ...Object.values(pistonTiles).map(id => 'textures/blocks/' + id),
   ...['top', 'bottom', 'side', 'saw'].map(id => 'textures/blocks/stonecutter2_' + id),
 ].map(stem => stem + '.png'));
 
@@ -92,6 +93,7 @@ export function bedrockSlots(id?: string, engine?: [number, number, number]): Be
   };
   const blocks = 'textures/blocks/';
   const items = 'textures/items/';
+  for (const [stem, { key }] of named) put(key, [stem]);
   for (const [key, file] of Object.entries(pistonTiles)) {
     const stem = blocks + file;
     slots.set(stem, { key, textures: [stem], index: 0 });
@@ -265,7 +267,7 @@ export function planBedrockAtlas(
   const blockChanges = new Map<string, string>();
   if (source && docs.size) {
     for (const [stem, slot] of source) {
-      if (Object.hasOwn(pistonTiles, slot.key)) continue; // Placed and carried faces are checked together below.
+      if (Object.hasOwn(pistonTiles, slot.key) || named.has(stem)) continue; // Shared bindings resolved together below.
       const file = atlasFile(stem), table = docs.get(file)?.texture_data;
       const block = slot.block && docs.get('blocks.json')?.[slot.block]?.textures;
       const override = typeof block === 'string' ? block : slot.face && block?.[slot.face];
@@ -443,8 +445,9 @@ export function planBedrockAtlas(
     const atlas = docs.get(terrain)?.texture_data;
     const workstation = blocks?.stonecutter_block ?? blocks?.['minecraft:stonecutter_block'];
     const faces = workstation?.textures;
-    const invalidAtlas = warnings.has(terrain) || warnings.has('blocks.json') ||
-      (docs.has(terrain) && (!atlas || typeof atlas !== 'object' || Array.isArray(atlas)));
+    // A diagnostic on one atlas slot does not invalidate the entire file.
+    const invalidAtlas = (!blocks && warnings.has('blocks.json')) ||
+      (docs.has(terrain) ? !atlas || typeof atlas !== 'object' || Array.isArray(atlas) : warnings.has(terrain));
     const invalid = invalidAtlas || (blocks?.stonecutter_block && blocks?.['minecraft:stonecutter_block']) ||
       (faces !== undefined && !((faces && typeof faces === 'object' && !Array.isArray(faces)) || typeof faces === 'string'));
     function reserved(path: string) {
@@ -456,12 +459,12 @@ export function planBedrockAtlas(
     function bindFace(block: string, role: string, canonical: string, key: string, value: unknown, errorFile?: string) {
       const path = readPath(Array.isArray(value) && value.length === 1 ? value[0] : value);
       const label = block === 'stonecutter' ? 'stonecutter workstation' : block;
-      held.set(canonical, 'Inactive or unresolved Bedrock ' + label + ' face: ' + role);
-      if (!path?.startsWith('textures/blocks/') || !material(path.slice(0, -4))) {
-        if (errorFile) warnings.set(errorFile, 'Missing or ambiguous ' + block + ' ' + role + ' material. No substitute chosen');
+      held.set(canonical, 'Inactive or unresolved Bedrock ' + label + (block === 'item' ? ': ' : ' face: ') + role);
+      if (!path || atlasFile(path) !== atlasFile(canonical) || !material(path.slice(0, -4))) {
+        if (errorFile) warn(errorFile, 'Missing or ambiguous ' + block + ' ' + role + ' material. No substitute chosen');
         return;
       }
-      if (block === 'piston' || (block === 'stonecutter' && key !== 'stonecutter2_saw')) explicitTimingOnly.add(canonical);
+      if (block === 'piston' || block === 'fletching_table' || (block === 'stonecutter' && key !== 'stonecutter2_saw')) explicitTimingOnly.add(canonical);
       const prior = bound.get(path);
       // A shared image may drive several independent Java faces.
       if (prior?.face) {
@@ -552,6 +555,50 @@ export function planBedrockAtlas(
         strips.set(e.atlas_tile, paths);
       }
     }
+    // Never publish a losing alias as a separate, unreferenced Java sprite.
+    // Another face may claim it later. Bound and standalone materials survive.
+    function holdAliases(keys: unknown[], file: string, reason: string) {
+      const table = file === terrain ? atlas : itemData;
+      for (const key of keys) {
+        if (typeof key !== 'string' || isUnsafeObjectKey(key)) continue;
+        const values = table?.[key]?.textures;
+        const frames = file === terrain ? strips.get(key) : undefined;
+        for (const ref of [...(frames ?? []).map(entry => entry.path), ...(Array.isArray(values) ? values : [values])]) {
+          const path = readPath(ref);
+          if (path && atlasFile(path) === file && !reserved(path)) held.set(path, reason);
+        }
+      }
+    }
+    for (const [stem, { key: tile, block, sides }] of named) {
+      const canonical = stem + '.png';
+      const file = block ? terrain : items;
+      const table = block ? atlas : itemData;
+      const bare = block && blocks?.[block], scoped = block && blocks?.['minecraft:' + block];
+      const keys = sides?.map(s => faceKey((bare ?? scoped)?.textures, s, tile)) ?? [tile];
+      if (bare && scoped && sides) keys.push(...sides.map(s => faceKey(scoped.textures, s, tile)));
+      const key = keys[0];
+      const valid = (block ? !invalidAtlas && !(bare && scoped) && !(block === 'campfire' && invalidBook) : validItems) &&
+        typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
+      const explicit = valid && table && Object.hasOwn(table, key);
+      const entries = valid && block === 'campfire' && strips.get(key);
+      const fallback = valid && namedAtlasSprites.find(s => s.key === key && s.block === block);
+      const image = explicit ? table[key]?.textures : fallback ? 'textures/' + fallback.bedrock : undefined;
+      const selected = entries ? entries.length === 1 && entries[0].first ? entries[0].path : undefined : image;
+      const errorFile = entries ? entries[0].file : explicit ? file : (bare && scoped) || keys.some(k => k !== tile) ? 'blocks.json' : undefined;
+      holdAliases(keys, file, 'Unused or ambiguous Bedrock material for ' + tile + '. Original kept outside the Java atlas');
+      if (!src) {
+        // A default filename can be kept with a warning. Never activate it in
+        // place of an explicit override from an unverified layout.
+        const reason = 'Unverified Bedrock atlas binding: ' + tile;
+        if (errorFile || !valid) {
+          held.set(canonical, reason);
+          if (errorFile) warn(errorFile, reason);
+          continue;
+        }
+        if (material(stem)) warn(canonical, reason);
+      }
+      bindFace(block ?? 'item', tile, canonical, valid ? key : tile, selected, errorFile);
+    }
     for (const name of commands) {
       const desc = blocks?.[name] ?? blocks?.['minecraft:' + name];
       const textures = desc?.textures;
@@ -581,14 +628,7 @@ export function planBedrockAtlas(
           if (material(stem)) warnings.set(canonical, 'Unverified Bedrock command block layout. Check the flipbook');
           continue;
         }
-        for (const alias of keys) {
-          if (typeof alias !== 'string' || isUnsafeObjectKey(alias)) continue;
-          const values = atlas?.[alias]?.textures;
-          for (const ref of [...(strips.get(alias) ?? []).map(entry => entry.path), ...(Array.isArray(values) ? values : [values])]) {
-            const path = readPath(ref);
-            if (path?.startsWith('textures/blocks/') && !reserved(path)) held.set(path, reason);
-          }
-        }
+        holdAliases(keys, terrain, reason);
         if (!valid || !chosen || !material(chosen.slice(0, -4))) {
           held.set(canonical, conflict);
           if (keys.some(k => k !== tile)) {

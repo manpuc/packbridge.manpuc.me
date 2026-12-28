@@ -1,6 +1,6 @@
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
-import { bedrockBlockParticle, displayTextureFormat, unboundBlockParticle, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings } from './rules';
+import { bedrockBlockParticle, displayTextureFormat, unboundBlockParticle, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings, namedAtlasSprites } from './rules';
 import { unavailableSprite, unverifiedFallback } from './processors/texture-versions';
 import { expandCommandBlock, makeLegacyCommandModel, planLegacyCommandModel, planJavaPackReferences, planJavaSpriteAliases, unsupportedCommandState, validCommandFace } from './processors/java-pack-references';
 import { resolveJavaOverlays } from './processors/java-overlays';
@@ -557,7 +557,7 @@ export async function convertBuffer(
       if (!first) {
         bedrockAtlas.bound.delete(path);
         bedrockAtlas.hidden.add(path);
-        bedrockAtlas.held.set(path, 'No matching Java block face in this version: ' + missing.join(', '));
+        bedrockAtlas.held.set(path, 'No matching Java ' + (path.startsWith('textures/items/') ? 'item' : 'block face') + ' in this version: ' + missing.join(', '));
       } else if (missing.length) {
         slot.canonical = first.canonical;
         slot.tile = first.tile;
@@ -2501,6 +2501,9 @@ export async function convertBuffer(
 
         let finalBytes: Uint8Array = sound?.bytes ?? mob?.bytes ?? javaReference?.bytes ?? bedrockAtlas?.changed.get(atlasPath) ?? content;
         let note = sound?.warning ?? mob?.warning ?? javaReference?.warning ?? vanillaTextureWarning;
+        if (toBedrock && !targetSlots && namedAtlasSprites.some(s => targetPath === 'textures/' + s.bedrock + '.png')) {
+          note ??= 'Unverified Bedrock target atlas. Check the image path and texture key';
+        }
         if (changingBedrockVersion && /^textures\/ui\//i.test(relativePath) &&
             !bedrockGuiAvailable(relativePath, targetBedrockVersion.minEngineVersion)) {
           note = 'Preserved the original GUI image. No verified binding in target Bedrock';

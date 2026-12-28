@@ -2425,3 +2425,240 @@ it.each(['1.12.0', '1.14.0', '1.16.0', '1.17.0', '1.20.0', '1.26.70'])('gates Ja
     expect(off.out[dst + '.texture_set.json']).toBeUndefined();
   }
 });
+
+// These are atlas keys, not filenames. Exercise the physical image and its consumer.
+const linkedSprites = [
+  ['item/dragon_breath', 'dragon_breath', 'items/dragons_breath'],
+  ['item/nautilus_shell', 'nautilus_shell', 'items/nautilus'],
+  ['block/fletching_table_top', 'fletching_table_top', 'blocks/fletcher_table_top'],
+  ['block/fletching_table_front', 'fletching_table_side1', 'blocks/fletcher_table_side1'],
+  ['block/fletching_table_side', 'fletching_table_side2', 'blocks/fletcher_table_side2'],
+  ['block/campfire_fire', 'campfire_fire', 'blocks/campfire'],
+] as const;
+
+it.each(['1.12.0', '1.14.0', '1.26.70'])('binds linked sprites to their physical Bedrock %s atlas names', async version => {
+  const files: Files = {};
+  linkedSprites.forEach(([name], i) => { files[tex + name + '.png'] = image(16, i === 5 ? 48 : 16, 71 + i); });
+  files[tex + 'block/campfire_fire.png.mcmeta'] = frame;
+  const { out } = await run('26.4.0', 'BE:' + version, files);
+  for (const [je, tile, stem] of linkedSprites) {
+    const src = tex + je + '.png', dest = 'textures/' + stem;
+    expect(read(out[je.startsWith('item/') ? catalog : terrain]).texture_data[tile]?.textures).toBe(dest);
+    expect(out[dest + '.png']).toEqual(files[src]);
+  }
+  expect(read(out[commandBook])).toContainEqual(expect.objectContaining({
+    atlas_tile: 'campfire_fire', flipbook_texture: blocks + 'campfire', ticks_per_frame: 3,
+  }));
+});
+
+it.each([false, true])('resolves linked sprite aliases before dormant files and flipbooks, reverse=%s', async reverse => {
+  const items: Record<string, unknown> = {}, tiles: Record<string, unknown> = {}, files: Files = {};
+  const flame = blocks + 'my_fire';
+  for (const [i, [je, tile, stem]] of linkedSprites.entries()) {
+    const isItem = je.startsWith('item/'), alias = i === 5 ? flame : (isItem ? icons : blocks) + 'paint_' + i;
+    (isItem ? items : tiles)[tile] = { textures: { path: alias + '.png' } };
+    files[alias + '.png'] = image(16, i === 5 ? 48 : 16, 44 + i);
+    files['textures/' + stem + '.png'] = first;
+  }
+  files[catalog] = data(items);
+  files[terrain] = data(tiles);
+  files[commandBook] = json([{ atlas_tile: 'campfire_fire', flipbook_texture: flame, ticks_per_frame: 9, frames: [1, 0, 2] }]);
+  const { out, report } = await run('BE:1.21.50', '26.4.0', files, {}, reverse);
+  for (const [i, [je, , stem]] of linkedSprites.entries()) {
+    expect(out[tex + je + '.png']).toEqual(image(16, i === 5 ? 48 : 16, 44 + i));
+    expect(report.details.some(d => d.filename === 'textures/' + stem + '.png' && d.status === 'skipped' && d.warning)).toBe(true);
+  }
+  expect(read(out[tex + 'block/campfire_fire.png.mcmeta']).animation).toMatchObject({ frametime: 9, frames: [1, 0, 2] });
+});
+
+it('keeps shared linked items independent across the Java introduction boundary', async () => {
+  const material = icons + 'opal', id = { textures: [material] };
+  const files = { [catalog]: data({ dragon_breath: id, nautilus_shell: id }), [material + '.png']: first,
+    [material + '_normal.png']: second };
+  for (const target of ['1.12.2', '1.13.0']) {
+    const { out, report } = await run('BE:1.26.70', target, files, { enablePbrConversion: true });
+    const before = target === '1.12.2', dragon = tex + (before ? 'items/' : 'item/') + 'dragon_breath';
+    expect(out[dragon + '.png']).toEqual(first);
+    expect(out[dragon + '_n.png']).toBeDefined();
+    if (before) {
+      expect(Object.keys(out).some(n => n.includes('nautilus_shell'))).toBe(false);
+      expect(report.details.some(d => d.warning && d.reason?.includes('nautilus_shell'))).toBe(true);
+    } else {
+      expect(out[tex + 'item/nautilus_shell.png']).toEqual(first);
+      expect(out[tex + 'item/nautilus_shell_n.png']).toEqual(out[dragon + '_n.png']);
+    }
+  }
+});
+
+it('keeps the linked table top and opposite axes distinct, even with a shared override', async () => {
+  const alias = blocks + 'marker';
+  const files = { [terrain]: data({ tile: { textures: alias } }), [alias + '.png']: first,
+    [blocks + 'fletcher_table_top.png']: second,
+    'blocks.json': json({ 'minecraft:fletching_table': { textures: { side: 'tile' } } }) };
+  const { out } = await run('BE:1.26.50', '1.14.0', files);
+  expect(out[tex + 'block/fletching_table_front.png']).toEqual(first);
+  expect(out[tex + 'block/fletching_table_side.png']).toEqual(first);
+  expect(out[tex + 'block/fletching_table_top.png']).toEqual(second);
+});
+
+it('does not reactivate a linked item or table face when its explicit override cannot be read', async () => {
+  const files = {
+    [catalog]: data({ dragon_breath: { textures: icons + 'absent' } }), [icons + 'dragons_breath.png']: first,
+    [blocks + 'fletcher_table_side2.png']: second, [blocks + 'fletcher_table_top.png']: first,
+    'blocks.json': json({ fletching_table: { textures: { east: 'left', west: 'right' } } }),
+  };
+  const { out, report } = await run('BE:1.20.50', '1.14.0', files);
+  expect(out[tex + 'item/dragon_breath.png']).toBeUndefined();
+  expect(out[tex + 'block/fletching_table_side.png']).toBeUndefined();
+  expect(out[tex + 'block/fletching_table_top.png']).toEqual(first);
+  for (const name of [catalog, 'blocks.json']) expect(report.details.some(d => d.filename === name && d.warning)).toBe(true);
+});
+
+it.each(['1.17.0', '1.26.71', '1.21.40'])('separates linked sprite source uncertainty from missing Java target roles in %s', async version => {
+  const files = {
+    [icons + 'nautilus.png']: first, [icons + 'dragons_breath.png']: second,
+    [blocks + 'fletcher_table_side1.png']: first,
+  };
+  const { out, report } = await run('BE:' + version, '1.12.2', files, { sourceBedrockVersionId: undefined });
+  expect(out[tex + 'items/dragon_breath.png']).toEqual(second);
+  expect(report.details.find(d => d.filename === icons + 'dragons_breath.png')?.warning).toBe(true);
+  for (const path of [icons + 'nautilus.png', blocks + 'fletcher_table_side1.png']) {
+    const detail = report.details.find(d => d.filename === path);
+    expect(detail?.status).toBe('skipped');
+    expect(detail?.warning).toBe(true);
+  }
+  expect(Object.keys(out).filter(k => k.startsWith(tex) && !k.endsWith('/'))).toEqual([tex + 'items/dragon_breath.png']);
+  expect(out['packbridge-originals/' + icons + 'nautilus.png']).toEqual(first);
+  expect(out['packbridge-originals/' + blocks + 'fletcher_table_side1.png']).toEqual(first);
+});
+
+it('reports an unverified linked item target without pretending to know its vanilla atlas layout', async () => {
+  const src = tex + 'item/dragon_breath.png';
+  const { out, report } = await run('26.4.0', 'BE:1.26.71', { [src]: first });
+  expect(out[icons + 'dragons_breath.png']).toEqual(first);
+  expect(report.details.find(d => d.filename === src)?.warning).toBe(true);
+});
+
+it('does not let an invalid linked item table erase an unrelated valid table face', async () => {
+  const { out, report } = await run('BE:1.21.50', '26.4.0', {
+    [catalog]: data({ dragon_breath: { textures: [icons + 'first', icons + 'second'] } }),
+    [icons + 'dragons_breath.png']: first, [terrain]: data({ fletching_table_side2: { textures: blocks + 'paint' } }),
+    [blocks + 'paint.png']: second,
+  });
+  expect(out[tex + 'item/dragon_breath.png']).toBeUndefined();
+  expect(out[tex + 'block/fletching_table_side.png']).toEqual(second);
+  expect(report.details.find(d => d.filename === catalog)?.warning).toBe(true);
+});
+
+it('routes a texture-set-only linked sprite to its alias and never the unused normal', async () => {
+  const use = icons + 'pearl', alt = icons + 'blue', old = icons + 'nautilus';
+  const files = {
+    [catalog]: data({ nautilus_shell: { textures: use } }), [alt + '.png']: first,
+    [use + '.texture_set.json']: json({ format_version: '1.16.100', 'minecraft:texture_set': { color: 'blue', normal: 'scales' } }),
+    [icons + 'scales.png']: image(16, 16, 127), [old + '.png']: second, [old + '_normal.png']: second,
+  };
+  for (const pbr of [true, false]) {
+    const { out } = await run('BE:1.26.70', '26.4.0', files, { enablePbrConversion: pbr }, !pbr);
+    expect(out[tex + 'item/nautilus_shell.png']).toEqual(first);
+    expect(!!out[tex + 'item/nautilus_shell_n.png']).toBe(pbr);
+    expect(out[tex + 'item/blue.png']).toBeUndefined();
+  }
+});
+
+it('preserves distinct linked overrides outside the Java atlas when one role cannot express them', async () => {
+  const a = icons + 'a', b = icons + 'b', e = blocks + 'eastmark', w = blocks + 'westmark';
+  const files: Files = { [catalog]: data({ dragon_breath: { textures: [a, b] } }), [a + '.png']: first, [b + '.png']: second,
+    'blocks.json': json({ fletching_table: { textures: { east: 'tile1', west: 'tile2' } } }),
+    [terrain]: data({ tile1: { textures: e }, tile2: { textures: w } }),
+    [e + '.png']: first, [w + '.png']: second, [blocks + 'stone.png']: first };
+  for (const reverse of [false, true]) {
+    const { out, report } = await run('BE:1.26.70', '26.4.0', files, {}, reverse);
+    for (const path of [a, b, e, w]) {
+      expect(out['packbridge-originals/' + path + '.png']).toEqual(files[path + '.png']);
+      expect(report.details.find(d => d.filename === path + '.png')?.warning).toBe(true);
+    }
+    expect(Object.keys(out).filter(k => k.startsWith(tex) && k.endsWith('.png'))).toEqual([tex + 'block/stone.png']);
+  }
+});
+
+it('uses each linked table face by the selected vanilla tile, including swapped axes', async () => {
+  const { out } = await run('BE:1.26.60', '26.4.0', {
+    'blocks.json': json({ fletching_table: { textures: { north: 'fletching_table_side2', south: 'fletching_table_side2', side: 'fletching_table_side1' } } }),
+    [blocks + 'fletcher_table_side1.png']: first, [blocks + 'fletcher_table_side2.png']: second,
+  });
+  expect(out[tex + 'block/fletching_table_front.png']).toEqual(second);
+  expect(out[tex + 'block/fletching_table_side.png']).toEqual(first);
+});
+
+it('retains both missing item reasons using a single atlas warning', async () => {
+  const { report } = await run('BE:1.26.70', '26.4.0', {
+    [catalog]: data({ dragon_breath: { textures: icons + 'a' }, nautilus_shell: { textures: icons + 'b' } }),
+    [blocks + 'stone.png']: first,
+  });
+  const reasons = report.details.filter(d => d.filename === catalog && d.warning);
+  expect(reasons).toHaveLength(1);
+  expect(reasons[0].reason).toContain('dragon_breath');
+  expect(reasons[0].reason).toContain('nautilus_shell');
+});
+
+it('keeps the active shared sprite, but not an ambiguous campfire strip, on conflicting flipbooks', async () => {
+  const a = blocks + 'hot', b = blocks + 'spark';
+  const { out, report } = await run('BE:1.26.70', '26.4.0', {
+    [commandBook]: json([a, b].map(flipbook_texture => ({ atlas_tile: 'campfire_fire', flipbook_texture, ticks_per_frame: 5 }))),
+    [terrain]: data({ fletching_table_top: { textures: a } }), [a + '.png']: first, [b + '.png']: second,
+    [blocks + 'campfire.png']: image(16, 48, 77),
+  });
+  expect(out[tex + 'block/fletching_table_top.png']).toEqual(first);
+  expect(out[tex + 'block/campfire_fire.png']).toBeUndefined();
+  expect(out['packbridge-originals/' + b + '.png']).toEqual(second);
+  expect(report.details.find(d => d.filename === b + '.png')?.warning).toBe(true);
+});
+
+it('does not claim unverified item aliases as loose Java texture conversions', async () => {
+  const a = icons + 'blue';
+  const { out } = await run('BE:1.26.71', '26.4.0', {
+    [catalog]: data({ nautilus_shell: { textures: a } }), [a + '.png']: first, [blocks + 'stone.png']: second,
+  });
+  expect(out['packbridge-originals/' + a + '.png']).toEqual(first);
+  expect(out[tex + 'item/blue.png']).toBeUndefined();
+  expect(out[tex + 'item/nautilus_shell.png']).toBeUndefined();
+});
+
+it('isolates both namespaced and bare fletching definitions when both specify a material', async () => {
+  const a = blocks + 'alpha', b = blocks + 'bravo';
+  const { out, report } = await run('BE:1.21.50', '26.4.0', {
+    'blocks.json': json({ 'minecraft:fletching_table': { textures: 'left' }, fletching_table: { textures: 'right' } }),
+    [terrain]: data({ left: { textures: a }, right: { textures: b } }),
+    [a + '.png']: first, [b + '.png']: second, [blocks + 'stone.png']: first,
+  });
+  expect(report.details.find(d => d.filename === 'blocks.json')?.warning).toBe(true);
+  for (const im of [a, b]) expect(out['packbridge-originals/' + im + '.png']).toBeDefined();
+  expect(Object.keys(out).filter(k => k.startsWith(tex) && k.endsWith('.png'))).toEqual([tex + 'block/stone.png']);
+});
+
+it('isolates a missing piston override from a valid fletching face in the same terrain file', async () => {
+  const { out } = await run('BE:1.21.50', '26.4.0', {
+    [terrain]: data({ piston_side: { textures: blocks + 'absent' }, fletching_table_side2: { textures: blocks + 'left' } }),
+    [blocks + 'left.png']: first, [blocks + 'stone.png']: second,
+  });
+  expect(out[tex + 'block/fletching_table_side.png']).toEqual(first);
+});
+
+it('isolates a missing unrelated atlas image from a valid fletching face in the same terrain file', async () => {
+  const { out } = await run('BE:1.21.50', '26.4.0', {
+    [terrain]: data({ grass_top: { textures: blocks + 'absent' }, fletching_table_side2: { textures: blocks + 'left' } }),
+    [blocks + 'left.png']: first, [blocks + 'stone.png']: second,
+  });
+  expect(out[tex + 'block/fletching_table_side.png']).toEqual(first);
+});
+
+it('isolates an unresolved campfire from a valid table top when the flipbook document is invalid', async () => {
+  const path = blocks + 'campfire.png';
+  const { out, report } = await run('BE:1.21.50', '26.4.0', {
+    [commandBook]: json({ not: 'a list' }), [path]: image(16, 48, 56), [blocks + 'fletcher_table_top.png']: first,
+  });
+  expect(out[tex + 'block/campfire_fire.png']).toBeUndefined();
+  expect(out['packbridge-originals/' + path]).toBeDefined();
+  expect(out[tex + 'block/fletching_table_top.png']).toEqual(first);
+  expect(report.details.find(d => d.filename === path)?.warning).toBe(true);
+});

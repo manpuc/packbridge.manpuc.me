@@ -133,6 +133,17 @@ function spritePair(je: string, be: string, alias?: string) {
   spritePairs.set(bedrock, java);
   if (alias) spritePairs.set('assets/minecraft/textures/' + alias + '.png', bedrock);
 }
+// Stable single-image keys in the sampled Bedrock atlases. A filename
+// is not the tile name, and a neighboring Java table may predate the role.
+export const namedAtlasSprites = [
+  { java: 'item/dragon_breath', bedrock: 'items/dragons_breath', key: 'dragon_breath' },
+  { java: 'item/nautilus_shell', bedrock: 'items/nautilus', key: 'nautilus_shell' },
+  { java: 'block/fletching_table_top', bedrock: 'blocks/fletcher_table_top', key: 'fletching_table_top', block: 'fletching_table', sides: ['up'] },
+  { java: 'block/fletching_table_front', bedrock: 'blocks/fletcher_table_side1', key: 'fletching_table_side1', block: 'fletching_table', sides: ['north', 'south'] },
+  { java: 'block/fletching_table_side', bedrock: 'blocks/fletcher_table_side2', key: 'fletching_table_side2', block: 'fletching_table', sides: ['east', 'west'] },
+  { java: 'block/campfire_fire', bedrock: 'blocks/campfire', key: 'campfire_fire', block: 'campfire', sides: ['up'] },
+];
+for (const { java, bedrock } of namedAtlasSprites) spritePair(java, bedrock);
 spritePair('item/turtle_scute', 'items/turtle_shell_piece', 'item/scute');
 spritePair('item/armadillo_scute', 'items/armadillo_scute');
 spritePair('block/cornflower', 'blocks/flower_cornflower');
