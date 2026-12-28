@@ -172,6 +172,13 @@ export function TonalSelect({
     const handleWheel = (e: WheelEvent) => {
       if (!isFine()) return;
       const isOpen = checkOpen();
+      if (isOpen && sc) {
+        const r = sc.getBoundingClientRect();
+        const inList =
+          sc.contains(e.target as Node) ||
+          (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+        if (inList) return;
+      }
       if (document.activeElement !== sel && !isOpen) return;
 
       e.preventDefault();
