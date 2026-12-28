@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import * as images from './processors/image';
 import { convertBuffer } from './convert-core';
 import { encodeRgbaToPngSync } from './processors/image';
 import { inspectPack } from './pack-input';
@@ -17,6 +18,137 @@ const manifest = (type = 'resources', min_engine_version = [1, 20, 50]) => json(
   modules: [{ type, version: [1, 0, 0] }],
 });
 const bedrock = { 'manifest.json': manifest() };
+
+it('checks disguised pack icon dimensions before requesting a browser decode', async () => {
+  // Header-only fixtures. The browser supplies the decoded test pixels.
+  const jpeg = (w: number, h: number) => Uint8Array.of(255,216,255,224,0,4,0,0,
+    255,192,0,11,8,h>>8,h,w>>8,w,1,1,17,0,255,218,0,8,1,1,0,0,63,0,1,255,217);
+  const webp = Uint8Array.of(82,73,70,70,18,0,0,0,87,69,66,80,86,80,56,76,5,0,0,0,47,15,192,3,0,0);
+  const decode = vi.spyOn(images, 'decodeImageToRgba').mockResolvedValue({ width:16, height:16, rgba:new Uint8Array(1024).fill(17) });
+  try {
+    for (const bytes of [jpeg(16,16), webp]) {
+      const { out, report } = await convert({ ...bedrock, [dirt]: b, 'pack_icon.png': bytes }, 'bedrock-to-java');
+      expect(out['pack.png']).toEqual(a);
+      expect(report.details.find(d=>d.filename==='pack_icon.png')).toMatchObject({status:'converted',warning:true});
+    }
+    expect(decode).toHaveBeenCalledTimes(2);
+    for (const bytes of [jpeg(8193,16), jpeg(4097,4096), jpeg(0,32), jpeg(16,16).slice(0,14), webp.slice(0,21), Uint8Array.of(7,8)]) {
+      const { out, report } = await convert({ ...bedrock, [dirt]: b, 'pack_icon.png': bytes }, 'bedrock-to-java');
+      expect(out['pack.png']).toBeUndefined();
+      expect(out['packbridge-originals/pack_icon.png']).toEqual(bytes);
+      expect(report.details.find(d=>d.filename==='pack_icon.png')).toMatchObject({status:'skipped',warning:true});
+    }
+    expect(decode).toHaveBeenCalledTimes(2);
+    decode.mockResolvedValue(null);
+    const unreadable = await convert({ ...bedrock, [dirt]: b, 'pack_icon.png': jpeg(16,16) }, 'bedrock-to-java');
+    expect(unreadable.out['pack.png']).toBeUndefined();
+    const only = await convert({ ...bedrock, 'pack_icon.png': jpeg(16,16) }, 'bedrock-to-java');
+    expect(only.report.convertedCount).toBe(0);
+    expect(decode).toHaveBeenCalledTimes(3);
+  } finally {
+    decode.mockRestore();
+  }
+});
+
+it('preserves valid PNG and TGA pack icons and rejects a truncated PNG', async () => {
+  const png = async (bytes: Uint8Array) => (await convert({ ...bedrock, [dirt]: b, 'pack_icon.png': bytes }, 'bedrock-to-java')).out['pack.png'];
+  expect(await png(a)).toEqual(a);
+  expect(await png(images.encodeRgbaToTgaSync(16,16,new Uint8Array(1024).fill(17)))).toEqual(a);
+  expect(await png(a.slice(0,33))).toBeUndefined();
+  expect(await png(a.slice(0,-12))).toBeUndefined();
+  for (const at of [5,29,a.length-1]) {
+    const damaged = a.slice();
+    damaged[at] ^= 1;
+    expect(await png(damaged)).toBeUndefined();
+  }
+});
+
+it('does not inflate a complete PNG icon or re-encode it', async () => {
+  const decode = vi.spyOn(images, 'decodeImageToRgba');
+  try {
+    const {out} = await convert({ ...bedrock, [dirt]:b, 'pack_icon.png':a }, 'bedrock-to-java');
+    expect(out['pack.png']).toEqual(a);
+    expect(decode).not.toHaveBeenCalled();
+  } finally { decode.mockRestore(); }
+});
+
+it('preserves straight alpha when a transparent WebP icon can be read without a canvas', async () => {
+  const data = Uint8Array.of(82,73,70,70,18,0,0,0,87,69,66,80,86,80,56,76,5,0,0,0,47,0,0,0,16,0);
+  const close = vi.fn();
+  vi.stubGlobal('ImageDecoder', class {
+    close = close;
+    async decode() {
+      return { image: {
+        format:'BGRA', displayWidth:1, displayHeight:1, close,
+        copyTo: (dst:Uint8Array) => { dst.set([77,50,120,125]); },
+      } };
+    }
+  });
+  try {
+    const {out} = await convert({ ...bedrock, [dirt]: b, 'pack_icon.png': data }, 'bedrock-to-java');
+    expect(images.decodePngToRgbaSync(out['pack.png'])?.rgba).toEqual(Uint8Array.of(120,50,77,125));
+    expect(close).toHaveBeenCalledTimes(2);
+    vi.stubGlobal('ImageDecoder', undefined);
+    const kept = await convert({ ...bedrock, [dirt]: b, 'pack_icon.png': data }, 'bedrock-to-java');
+    expect(kept.out['packbridge-originals/pack_icon.png']).toEqual(data);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each(['java-to-java', 'bedrock-to-bedrock', 'java-to-bedrock', 'bedrock-to-java'] as const)(
+  'checks pack icon bytes independently of ordinary mapped textures (%s)', async direction => {
+    const fromJava = direction.startsWith('java');
+    const source = fromJava ? 'pack.png' : 'pack_icon.png';
+    const dest = direction.endsWith('java') ? 'pack.png' : 'pack_icon.png';
+    const image = fromJava ? stone : 'textures/blocks/stone.png';
+    const files = fromJava ? { ...java, [stone.replace('stone', 'dirt')]: b } : { ...bedrock, [dirt]: b };
+    const jpeg = Uint8Array.of(255,216,255,192,0,11,8,0,11,0,7,1,1,17,0,255,218,0,8,1,1,0,0,63,0,1,255,217);
+    const rgba = new Uint8Array(7*11*4).fill(211);
+    const decode = vi.spyOn(images,'decodeImageToRgba').mockResolvedValue({width:7,height:11,rgba});
+    try {
+      const converted = await convert({ ...files, [source]:jpeg, [image]:jpeg }, direction);
+      expect(converted.out[dest]).toEqual(encodeRgbaToPngSync(7,11,rgba));
+      expect(decode).toHaveBeenCalledTimes(1);
+      expect(converted.out['packbridge-originals/'+image]).toEqual(jpeg);
+      expect(converted.report.details.find(d=>d.filename===image)).toMatchObject({status:'skipped',warning:true});
+      expect(Object.keys(converted.out).filter(k=>!k.startsWith('packbridge-originals/') && k.endsWith('/stone.png'))).toEqual([]);
+      decode.mockResolvedValue({width:8,height:9,rgba});
+      const wrongSize = await convert({ ...files, [source]:jpeg }, direction);
+      expect(wrongSize.out[dest]).toBeUndefined();
+      expect(wrongSize.out['packbridge-originals/'+source]).toEqual(jpeg);
+    } finally {
+      decode.mockRestore();
+    }
+    const other = source+'.jpg';
+    const valid = await convert({ ...files, [source]:a, [other]:jpeg }, direction);
+    expect(valid.out[dest]).toEqual(a);
+    expect(valid.out['packbridge-originals/'+other]).toEqual(jpeg);
+    expect(valid.report.details.find(d=>d.filename===other)).toMatchObject({status:'skipped',warning:true});
+  }
+);
+
+it('excludes mislabeled web images from material planning and reports one physical original', async () => {
+  const normal = 'textures/blocks/detail.png';
+  const web = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 0);
+  const metadata = json({ format_version: '1.16.100', 'minecraft:texture_set': { color: 'stone', normal: 'detail' } });
+  const files = { ...bedrock, [normal]: web, 'textures/blocks/stone.png': a, 'textures/blocks/stone.texture_set.json': metadata };
+  for (const input of [files, Object.fromEntries(Object.entries(files).reverse())]) {
+    const { report, out } = await convert(input, 'bedrock-to-java', { enablePbrConversion: true });
+    expect(out[stone]).toEqual(a);
+    expect(out[stone.replace('.png', '_n.png')]).toBeUndefined();
+    expect(out['packbridge-originals/' + normal]).toEqual(web);
+    expect(report.details.filter(d => d.filename === normal)).toEqual([expect.objectContaining({ status: 'skipped', warning: true })]);
+  }
+});
+
+it('does not activate nonstandard icon filenames', async () => {
+  for (const direction of ['bedrock-to-java', 'bedrock-to-bedrock'] as const) {
+    const web = Uint8Array.of(255,216,255,224);
+    const { out, report } = await convert({ ...bedrock, [dirt]: a, 'pack_icon.jpg': web }, direction);
+    expect(out['packbridge-originals/pack_icon.jpg']).toEqual(web);
+    expect(report.details.find(x => x.filename === 'pack_icon.jpg')).toMatchObject({ status: 'skipped', warning: true });
+    expect(out['pack_icon.png'] ?? out['pack.png']).toBeUndefined();
+  }
+});
 
 async function convert(files: Record<string, Uint8Array>, direction: ConversionDirection, options: Partial<ConversionOptions> = {}) {
   const { buffer, report } = await convertBuffer(zipSync(files).slice().buffer, 'fixture.mcpack', {

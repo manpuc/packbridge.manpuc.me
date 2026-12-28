@@ -105,6 +105,7 @@ import {
   JAVA_DROWNED_OUTER,
 } from './processors/drowned-textures';
 import { convertTgaToPng, decodeImageToRgbaSync, decodePngToRgbaSync, decodeTgaToRgba, encodeRgbaToPngSync, getPngDimensions, isValidPngHeader, normalizeJavaBlockAtlasPng } from './processors/image';
+import { convertPackIcon, webImageFormat } from './processors/pack-icon';
 import { reencodeAudio, resetAudioReencodeSession } from './processors/audio';
 import {
   javaToBedrockGeometryDetailed,
@@ -412,6 +413,23 @@ export async function convertBuffer(
       targetJavaVersion, !oldLayer, options.enableModelConversion === true) : undefined;
   const layerImages = overlaySources?.size ? images : undefined;
   if (overlaySources || images) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
+  const holdInvalidImage = (path: string, content: Uint8Array, reason: string) => {
+    const source = overlaySources?.get(path) ?? path;
+    const detail = recordClassifiedSkip(source, reason, 'FORMAT_OR_DECODE_FAILED', true);
+    heldOriginals.push([source.slice(packRoot.length), content, detail]);
+  };
+  // Exclude disguised textures before atlas and PBR discovery. Otherwise
+  // the browser can consume a JPEG as a normal map and count the source twice.
+  let hasInvalidImages = false;
+  for (const path of filePaths) {
+    const content = sourceFiles[path];
+    const format = webImageFormat(content);
+    if (!format || !path.startsWith(packRoot) || !/(?:^|\/)textures\/.+\.(?:png|tga)$/i.test(path)) continue;
+    holdInvalidImage(path, content, format + ' data in a PNG or TGA texture. Cannot safely infer its material channels');
+    delete sourceFiles[path];
+    hasInvalidImages = true;
+  }
+  if (hasInvalidImages) filePaths = filePaths.filter(p => sourceFiles[p]);
   const layerSkips = report.details.length;
   const javaSourcePaths = direction === 'java-to-bedrock' || changingJavaVersion
     ? new Set(filePaths) : undefined;
@@ -1274,6 +1292,10 @@ export async function convertBuffer(
     }
 
     let relativePath = path.substring(packRoot.length);
+    if (/^pack(?:_icon)?\.(?:(?:png|jpg|jpeg|tga|webp)\.[^/]+|jpg|jpeg|webp)$/i.test(relativePath)) {
+      holdInvalidImage(path, content, 'Nonstandard or double extension is not a valid pack icon name');
+      continue;
+    }
     const guiSkip = javaGui?.skips.get(relativePath);
     if (guiSkip) {
       skipGui(path, guiSkip);
@@ -4718,13 +4740,16 @@ export async function convertBuffer(
     }
 
     if (pendingPackIcon && !targetFiles[pendingPackIcon.iconName]) {
-      const iconBytes = convertTgaToPng(pendingPackIcon.content);
-      if (iconBytes) {
-        targetFiles[pendingPackIcon.iconName] = [iconBytes, { level: getFileCompressionLevel(pendingPackIcon.iconName) }];
+      const { png, reason } = await convertPackIcon(pendingPackIcon.content);
+      if (png) {
+        targetFiles[pendingPackIcon.iconName] = [png, { level: getFileCompressionLevel(pendingPackIcon.iconName) }];
         report.convertedCount++;
-        report.details.push({ filename: pendingPackIcon.path, status: 'converted', outputPath: pendingPackIcon.iconName });
+        report.details.push({
+          filename: pendingPackIcon.path, status: 'converted', outputPath: pendingPackIcon.iconName,
+          ...(reason && { warning: true, reason }),
+        });
       } else {
-        recordClassifiedSkip(pendingPackIcon.path, 'Invalid pack icon format', 'FORMAT_OR_DECODE_FAILED');
+        holdInvalidImage(pendingPackIcon.path, pendingPackIcon.content, reason);
       }
     }
   } else {

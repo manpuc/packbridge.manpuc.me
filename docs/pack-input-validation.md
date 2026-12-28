@@ -60,6 +60,21 @@
 | 1.16.200 → 1.16.0 / 1.26.70 / Java 1.16.2 系、1.20.40 → 1.20.50 | 非対応の材質・牛・コウモリの変更点と未検証 GUI に警告。Java の対応表は `1.16.5_to_1.16.200`。下限未満の指定は無視して通知し、上限超過で候補がなければ拒否。 |
 | プリセットと独自 GUI | 同エディションは既定の変換先またはプリセットを維持し、手動変更に従う。`my.ns:custom/heart.v1` は実画像を採用し、空区間や相対パスを許可しない。 |
 
+## パックアイコンと通常の画像
+
+4方向とも、採用された `pack.png` または `pack_icon.png` の中身を調べる。既存の TGA 入力も維持する。
+
+- PNG は寸法、チャンク長、CRC、画像データと終端を調べ、入力バイトをそのまま出力する。全画像の展開や再圧縮はしない。圧縮データ内部の完全性までは保証しない。
+- 拡張子と実形式が異なる場合、8ビットの基本・プログレッシブ JPEG と単一の VP8/VP8L は寸法検査後にブラウザでデコードする。出力は PNG。透過 VP8L は非乗算の色を取得できる場合に限る。辺 8,192、面積 16,777,216 画素を超える入力は復号しない。
+- 非対応、破損検出、二重拡張子、デコーダー不足は警告し、ほかに変換対象がある場合は `packbridge-originals/` に元のパスで保全する。アイコンだけで成功にしない。選択層では物理フォルダも照合する。
+- 通常の PNG/TGA テクスチャに JPEG/WebP が入っていた場合、法線や染色マスクを推測して変換しない。該当する画像は警告と退避を確認する。再検査には自作の透過グリッドと非正方形の写真形式のマーカーを使い、ZIP 内のシグネチャと復号後の寸法・画素を別のデコーダーで照合する。
+
+## 炎の画像と時間
+
+Bedrock 1.21.0.3 の [地形キー](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/textures/terrain_texture.json#L1921-L1926) と [コマ順](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/textures/flipbook_textures.json#L4-L77)、[1.26.70.3](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/flipbook_textures.json#L4-L43) では `fire_0` と `fire_1` が採用名。選択層にある `fire_layer_0` 等は、明示された実参照がなければ同じ役割に昇格させない。競合は物理パスを示して退避する。
+
+32コマで明示の時間指定がないとき、[Java 1.12.2](https://github.com/InventivetalentDev/minecraft-assets/blob/3360cc4a4e7be0183be2fae38622dfece4468401/assets/minecraft/textures/blocks/fire_layer_0.png.mcmeta) と [26.4](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/textures/block/fire_0.png.mcmeta) の補助資料に合わせて炎0は16〜31→0〜15、炎1は0〜31にする。画像を並べ替えず、再生順を `.mcmeta` に記録する。明示されたコマ・間隔を上書きしない。確認時は32コマすべての色を変え、時刻0、15、16、31と透過域、同じ面の法線を別々に照合する。
+
 ## リリース前の再現手順
 
 1. `pnpm exec vitest run src/lib/pack/input.test.ts src/lib/pack/security.test.ts src/lib/analytics.test.ts` を実行する。パス、展開量、件数、圧縮率の制限は小さなデータと境界値で確認する。

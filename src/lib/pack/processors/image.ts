@@ -213,6 +213,28 @@ function crc32(buf: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+// For a selected pack icon that will be copied verbatim, check the container
+// too. A decoder may accept a truncated stream, e.g. after the final IDAT.
+export function hasCompletePngChunks(bytes: Uint8Array): boolean {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 57 || data.getUint32(0) !== 0x89504e47 || data.getUint32(4) !== 0x0d0a1a0a ||
+      data.getUint32(8) !== 13 || data.getUint32(12) !== 0x49484452) return false;
+  if (![1,2,4,8,16].includes(bytes[24]) || ![0,2,3,4,6].includes(bytes[25]) ||
+      (bytes[24] < 8 && bytes[25] !== 0 && bytes[25] !== 3) || (bytes[25] === 3 && bytes[24] === 16) ||
+      bytes[26] || bytes[27] || bytes[28] > 1) return false;
+  let hasData = false;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const length = data.getUint32(offset);
+    const end = offset + 8 + length;
+    if (end + 4 > bytes.length || crc32(bytes.subarray(offset + 4, end)) !== data.getUint32(end)) return false;
+    const type = data.getUint32(offset + 4);
+    if (type === 0x49444154 && length > 0) hasData = true;
+    if (type === 0x49454e44) return hasData && !length && end + 4 === bytes.length;
+    offset = end + 4;
+  }
+  return false;
+}
+
 function makePngChunk(type: string, data: Uint8Array): Uint8Array {
   const chunk = new Uint8Array(12 + data.length);
   const view = new DataView(chunk.buffer);
