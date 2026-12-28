@@ -313,6 +313,9 @@ export function DropZone({
     >
       <motion.div
         ref={dropzoneRef}
+        role="group"
+        aria-label={t.heading}
+        tabIndex={-1}
         className={`card converter-card ${isComplete ? 'is-complete' : !file ? 'is-empty' : ''} ${!isComplete && isProcessing ? 'is-processing' : ''} ${!isComplete && isDragOver ? 'dragover' : ''} ${!isComplete && error ? 'has-error' : ''}`}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
@@ -329,6 +332,11 @@ export function DropZone({
         style={{ display: 'none' }}
         disabled={isProcessing}
       />
+
+      {/* The progress bar exposes its value on demand. Announce only phase changes. */}
+      <span role="status" aria-atomic="true" className="converter-announcement">
+        {isProcessing ? t.dropzoneProcessing : isComplete ? `${t.summaryTitle} ${t.btnDownload}` : null}
+      </span>
 
       <AnimatePresence>
         {!isComplete && file && isProcessing && (
@@ -559,9 +567,9 @@ export function DropZone({
             {error && (
               <p role="alert" className="converter-message is-error">{error}</p>
             )}
-            {warning && (
-              <p role="status" className="converter-message is-warning">{warning}</p>
-            )}
+            <p role="status" aria-atomic="true" className={warning ? 'converter-message is-warning' : 'converter-announcement'}>
+              {warning}
+            </p>
             {inAppBrowser.isInApp && (
               <p role="alert" className="converter-message is-warning">
                 {t.inAppBrowserNotice} {t.inAppBrowserAction}
@@ -584,7 +592,13 @@ export function DropZone({
                 type="button"
                 className="primary converter-start-btn"
                 disabled={!canConvert}
-                onClick={onConvert}
+                onClick={(event) => {
+                  // Keep the keyboard's place when the start button unmounts.
+                  if (event.detail === 0 && event.currentTarget === document.activeElement) {
+                    dropzoneRef.current?.focus({ preventScroll: true });
+                  }
+                  onConvert();
+                }}
               >
                 {t.btnConvert}
               </button>
