@@ -33,6 +33,7 @@ export function TonalSelect({
   const internalRef = useRef<HTMLSelectElement | null>(null);
   const resolvedRef = selectRef ?? internalRef;
   const wrapRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLSpanElement>(null);
   const [enhanced, setEnhanced] = useState(false);
@@ -114,6 +115,7 @@ export function TonalSelect({
     if (!sel || !wrap || disabled) return;
 
     const inner = innerRef.current;
+    const sc = scrollRef.current;
     let deltaAcc = 0;
     let lastNotchAt = 0;
     let rollTimer = 0;
@@ -125,10 +127,24 @@ export function TonalSelect({
       try { return sel.matches(':open'); } catch { return false; }
     };
 
+    const updateScrollFades = () => {
+      if (!sc) return;
+      const canScroll = sc.scrollHeight > sc.clientHeight + 2;
+      sc.dataset.fadeTop = canScroll && sc.scrollTop > 2 ? 'true' : 'false';
+      sc.dataset.fadeBottom =
+        canScroll && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2 ? 'true' : 'false';
+    };
+
     const syncPillOnOpen = () => {
       if (!enhanced) return;
+      if (sc) {
+        const rect = sel.getBoundingClientRect();
+        const avail = Math.floor(window.innerHeight - rect.bottom - 24);
+        sc.style.maxHeight = `${Math.max(180, Math.min(480, avail))}px`;
+      }
       requestAnimationFrame(() => {
         movePillTo(sel.options[sel.selectedIndex], true);
+        updateScrollFades();
       });
     };
 
@@ -189,6 +205,7 @@ export function TonalSelect({
       if (isOpen) {
         if (enhanced) movePillTo(nextOpt, false);
         nextOpt?.scrollIntoView({ block: 'nearest' });
+        updateScrollFades();
         return;
       }
 
@@ -226,6 +243,9 @@ export function TonalSelect({
     sel.addEventListener('toggle', syncPillOnOpen);
     sel.addEventListener('keyup', handleKeyUp);
     sel.addEventListener('wheel', handleWheel, { passive: false });
+    if (sc) {
+      sc.addEventListener('scroll', updateScrollFades, { passive: true });
+    }
     if (inner) {
       inner.addEventListener('pointerover', handlePointerOver);
       inner.addEventListener('pointerleave', handlePointerLeave);
@@ -237,6 +257,9 @@ export function TonalSelect({
       sel.removeEventListener('toggle', syncPillOnOpen);
       sel.removeEventListener('keyup', handleKeyUp);
       sel.removeEventListener('wheel', handleWheel);
+      if (sc) {
+        sc.removeEventListener('scroll', updateScrollFades);
+      }
       if (inner) {
         inner.removeEventListener('pointerover', handlePointerOver);
         inner.removeEventListener('pointerleave', handlePointerLeave);
@@ -264,9 +287,11 @@ export function TonalSelect({
         onChange={(e) => onValueChange(e.target.value)}
       >
         {enhanced ? (
-          <div ref={innerRef} className="opt-list-inner">
-            <span ref={pillRef} className="list-focus-pill" aria-hidden="true" />
-            {children}
+          <div ref={scrollRef} className="opt-list-scroll">
+            <div ref={innerRef} className="opt-list-inner">
+              <span ref={pillRef} className="list-focus-pill" aria-hidden="true" />
+              {children}
+            </div>
           </div>
         ) : (
           children
