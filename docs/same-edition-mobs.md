@@ -12,9 +12,17 @@
 - JE 1.21.5 の標準のブタと鞍は 64×32 から 64×64 に変わる。独自モデル・アニメ・不ぞろいな倍率は対象外。下半分に非ゼロの値がある画像を切り捨てない。
 - BE のマグマキューブは [1.21.0](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/models/entity/magma_cube.geo.json) と [1.21.50](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/magma_cube.geo.json) で 9 個の箱の面配置が異なる。54 面の 1,376 か所が旧版の 768 か所に対応する。逆向きで同じ位置に異なる画素が必要なら一式を保持する。
 - BE 1.21.50 と [1.26.50](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/models/entity/magma_cube_v2.geo.json) 以降の確認済みの版では、形状本体・骨・描画コントローラー・アニメーション参照は一致する。[クライアント定義](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/entity/magma_cube.entity.json) の形状 ID、テクスチャ、スポーンエッグは異なる。モデル BETA が明示 ON で、単独の 64×64 上書きモデルの場合だけ形状 ID とファイル名を移す。別の定義からの参照、継承、衝突があれば維持する。スポーンエッグは変更しない。
-- PBR の形式を相互変換する処理は行わない。画像と参照の移行は同じ版変換の一部として扱う。BE 1.16.100 未満のテクスチャセットと 1.21.30 未満の MERS は対象版では使用できないため警告する。
+- 同一エディションでは、下記の牛の投影を除いて PBR の形式を変換しない。画像と参照の移行は同じ版変換の一部として扱う。BE 1.16.100 未満のテクスチャセットと 1.21.30 未満の MERS は対象版では使用できないため警告する。
 
 ## 素材とモデルの版境界
+
+### BE の牛とムーシュルームの成体
+
+モデル BETA が有効な場合だけ、1.26.50・1.26.60・1.26.70 の温帯牛と赤・茶のムーシュルームから、選択肢のうち形状を照合できた 1.12.0～1.21.50 へ鼻先を移す。1.17.0、1.26.71、一覧外の宣言は推定しない。子と寒帯・暖帯はこの対応に含めない。
+
+- [旧牛](https://github.com/Mojang/bedrock-samples/blob/60083d4b1d4a62bc88f71636a23992b750d659d1/resource_pack/models/entity/cow.geo.json) と[旧ムーシュルーム](https://github.com/Mojang/bedrock-samples/blob/5ce65764d3426f2a1f600f4156412f829c178b55/resource_pack/models/entity/mooshroom.geo.json) は 64×32。1.12・1.14・1.16・1.18・1.19 の補助資料で対応する形状ファイルはそれぞれ同じ Git blob（`db9419d`、`f2ee793`）。[1.12](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/db6c57e9a7d5b470471c120dc966745e17266062/render_controllers/mooshroom.render_controllers.json) は赤のみ。[1.14](https://github.com/YozakuraStudios/MCBVanillaResourcePack/blob/69d79342ee8de908a64c8010c78b860400288af3/render_controllers/mooshroom.render_controllers.json) で茶の独立参照を確認。1.12 で読まれない茶を赤に使わない。
+- [牛 v2](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/models/entity/cow.v2.geo.json)・[ムーシュルーム v2](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/models/entity/mooshroom.v2.geo.json) は 64×64。旧頭部の正面 8×8 に重なる鼻の正面 6×3 を (2,34) から (7,11) へ等倍率で移す。深さ・側面・上下の面と覆われる元の顔は同時に表示できず、警告して原本を残す。逆方向で見えない面を補わない。
+- [材質の仕様](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/texturesetsreference/texturesetsconcepts/texturesetsintroduction?view=minecraft-bedrock-stable) に従い、1.16.100 未満は基本色のみ。1.16.100 以上 1.21.30 未満の照合版では、同一の画像群にある MERS のうち MER で表せる値を移す。表面下散乱が金属性以上なら金属性は 0。散乱自体は失われる。別名参照・独自形状・透過した鼻先など対応が確定しない場合は一式を保持して警告する。材質の実表示は未検証。
 
 ### BE の飼いオオカミ
 
