@@ -49,7 +49,7 @@ export interface Translation {
 	subpackUnselected: string;
 	subpackBaseExcluded: string;
 	subpackOverridden: string;
-	subpackResults: string;
+	conversionCountNote: string;
 	autoDetected: string;
 	uploadToAutoDetect: string;
 

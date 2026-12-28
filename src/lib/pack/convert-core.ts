@@ -6,7 +6,7 @@ import { expandCommandBlock, makeLegacyCommandModel, planLegacyCommandModel, pla
 import { applySubpack, selectSubpack, subpackReasons } from './subpacks';
 import { resolveJavaOverlays } from './processors/java-overlays';
 import { planSceneSheets, SCENE_MATERIAL_WARNING } from './processors/scene-sheets';
-import { bedrockSlots, planBedrockAtlas } from './processors/bedrock-atlas';
+import { bedrockSlots, planBedrockAtlas, resolveSubpackImages } from './processors/bedrock-atlas';
 import { alignBedSheet, isBedSheet, javaBedPath, planBedSheets, unverifiedBedrockBed, usesBedSheet } from './processors/bed';
 import { javaTextureForFormat } from './java-texture-aliases';
 import { javaOceanAppearance, legacyWater, oceanAppearance, planBedrockWater } from './processors/water';
@@ -406,6 +406,8 @@ export async function convertBuffer(
       ? resolveJavaOverlays(overlayEntries, sourcePackFormat, changingJavaVersion ? targetJavaVersion.packFormat : undefined,
         packRoot, filePaths, sourceFiles, (path, reason, conflict) => recordClassifiedSkip(path, reason, 'NON_RESOURCE', conflict))
       : undefined;
+  const layerImages = direction === 'bedrock-to-java' && overlaySources?.size
+    ? resolveSubpackImages(sourceFiles, packRoot, overlaySources, holdOriginal) : undefined;
   if (overlaySources) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
   const layerSkips = report.details.length;
   const javaSourcePaths = direction === 'java-to-bedrock' || changingJavaVersion
@@ -505,7 +507,7 @@ export async function convertBuffer(
     : undefined;
   const targetSlots = direction === 'java-to-bedrock' || changingBedrockVersion ? bedrockSlots(targetBedrockVersion.id) : undefined;
   const bedrockAtlas = direction === 'bedrock-to-java' || changingBedrockVersion
-    ? planBedrockAtlas(activeFiles(), bedrockSource, targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined) : undefined;
+    ? planBedrockAtlas(activeFiles(), bedrockSource, targetSlots, changingBedrockVersion ? targetBedrockVersion.id : undefined, layerImages?.materials) : undefined;
   const toLegacyCube = options.enableModelConversion && targetJavaVersion.id === '1.8.0' &&
     (changingJavaVersion && !!sourceJavaVersion || direction === 'bedrock-to-java' && !bedrockSource?.unlisted &&
       !!bedrockSlots(sourceBedrockId));
@@ -553,6 +555,10 @@ export async function convertBuffer(
         !!(javaReferences?.referenced.has(cube) || javaSprites?.aliases.has(cube)))
     : undefined;
   if (command) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
+  const reportSource = (path: string) => {
+    const source = command?.originals.get(path) ?? path;
+    return overlaySources?.get(source) ?? source;
+  };
   const soundChanges = planSoundReferences(
     activeFiles(),
     direction.startsWith('java-')
@@ -685,6 +691,7 @@ export async function convertBuffer(
   const supersededGuiImages = new Set<string>();
   const incompatibleUiImages = new Set<string>();
   const unsupportedMaterialMaps = new Map<string, string>();
+  const layerAliasWarning = 'Subpack texture_set selects another color';
   const javaPaintings = new Map<string, { sourcePath: string; bytes: Uint8Array }>();
   let unpackedPaintingAtlas = false;
   const MAGMA_PBR_WARNING = 'Cannot align the magma cube PBR map to the shared target UV faces';
@@ -792,10 +799,35 @@ export async function convertBuffer(
       const tsDir = lastSlash !== -1 ? entry.relPath.slice(0, lastSlash + 1) : '';
       const parsedTs = parseTextureSetJson(strFromU8(entry.bytes));
       const baseStem = groupKey.slice(0, -4);
-      const hasDirectColor = bedrockActiveFiles.has(groupKey) || bedrockActiveFiles.has(`${baseStem}.tga`);
+      const direct = bedrockActiveFiles.get(groupKey) ?? bedrockActiveFiles.get(baseStem + '.tga');
       const colorHit = parsedTs?.color ? resolveBedrockTextureRef(tsDir, parsedTs.color) : undefined;
+      const normHit = parsedTs?.normal ? resolveBedrockTextureRef(tsDir, parsedTs.normal) : undefined;
+      const hHit = parsedTs?.heightmap ? resolveBedrockTextureRef(tsDir, parsedTs.heightmap) : undefined;
+      const merHit = parsedTs?.mer ? resolveBedrockTextureRef(tsDir, parsedTs.mer) : undefined;
+      // A layer may replace a single channel referenced by a base definition.
+      if (layerImages && /^textures\/blocks?\//.test(groupKey) &&
+          [colorHit, normHit, hHit, merHit].some(hit => hit && overlaySources?.has(hit.sourcePath))) {
+        layerImages.materials.add(groupKey);
+      }
       const slot = bedrockAtlas?.bound.get(groupKey);
       const blockFace = slot?.face;
+      const layerBlock = layerImages?.materials.has(groupKey) && /^textures\/blocks?\//.test(groupKey) &&
+        !blockFace && !bedrockWater?.bindings.has(groupKey) && !bedrockAtlas?.held.has(groupKey) &&
+        !bedrockAtlas?.hidden.has(groupKey) && compareBedrockVersion(sourceBedrockMinEngine, [1, 16, 100]) >= 0;
+      // An explicit set owns all channel choices. A suffix alone cannot add
+      // a map to it, or replace a missing reference with an unrelated one.
+      if (layerBlock) layerImages?.excludeImplicit.set(groupKey, 'both');
+      // A direct file is a fallback only. A broken reference must not attach
+      // the selected maps to that fallback. A valid alias supplies the color
+      // even if the user disabled normal/specular conversion.
+      const invalidSet = layerBlock && ((!colorHit && !parsedTs?.colorUniform) ||
+        (parsedTs?.normal && !normHit) || (parsedTs?.heightmap && !hHit) || (parsedTs?.mer && !merHit));
+      if (invalidSet) bedrockAtlas?.held.set(lowerRel, 'Unmapped PBR texture_set reference. Missing subpack color or channel. No maps attached to the fallback');
+      const replacesColor = layerBlock && !invalidSet && (parsedTs?.colorUniform ||
+        colorHit && colorHit.relPath.toLowerCase().replace(/\.tga$/, '.png') !== groupKey);
+      if (direct && replacesColor) unsupportedMaterialMaps.set(direct.relPath.toLowerCase(), layerAliasWarning);
+      const hasDirectColor = !!direct && !replacesColor;
+
       if (bedrockAtlas && blockFace && parsedTs?.color && !hasDirectColor && !colorHit) {
         bedrockAtlas.held.set(groupKey, 'Missing atlas color. No material substituted');
       }
@@ -805,7 +837,7 @@ export async function convertBuffer(
           bedrockAtlas.held.set(groupKey, 'Invalid Java 1.8 command block color. Expected square frames');
         }
       }
-      const heldMaterial = bedrockAtlas?.held.get(groupKey);
+      const heldMaterial = bedrockAtlas?.held.get(groupKey) ?? bedrockAtlas?.held.get(lowerRel);
       // An unsupported material can still share images with an active one.
       // Exclude only its dedicated aliases from standalone output.
       const sheet = referenceFor?.(baseBedrockTexturePath, true);
@@ -832,7 +864,7 @@ export async function convertBuffer(
                 getBedrockGuiSheetTarget(rel, targetJavaVersion.packFormat) ||
                 getBedrockContainerToModernJavaPaths(rel, targetJavaVersion.packFormat).length) continue;
             const base = classifyBedrockPbrPath(rel)?.baseBedrockTexturePath;
-            if (base && (bedrockActiveFiles.has(base) || bedrockActiveFiles.has(base.slice(0, -4) + '.tga'))) continue;
+            if (!invalidSet && base && (bedrockActiveFiles.has(base) || bedrockActiveFiles.has(base.slice(0, -4) + '.tga'))) continue;
             if (heldMaterial) bedrockAtlas?.held.set(rel, heldMaterial);
             else unsupportedMaterialMaps.set(rel, materialWarning);
           }
@@ -869,7 +901,7 @@ export async function convertBuffer(
             if (isOwnedBedrockColorAlias(lower) && !(blockFace && bedrockAtlas?.bound.has(lower.replace(/\.tga$/, '.png')))) {
               group.colorAliasOwned = true;
               markPbrClaim(claimedBedrockColorAliases, lower, isUnsupportedSaddleGroup);
-              if (blockFace) claimedBedrockColorAliases.get(lower)!.face = true;
+              if (blockFace || layerBlock) claimedBedrockColorAliases.get(lower)!.face = true;
             }
           }
           if (isUnsupportedSaddleGroup) {
@@ -887,7 +919,6 @@ export async function convertBuffer(
         }
 
         if (parsedTs.mer) {
-          const merHit = resolveBedrockTextureRef(tsDir, parsedTs.mer);
           if (merHit) {
             group.merFile = {
               sourcePath: merHit.sourcePath,
@@ -917,7 +948,6 @@ export async function convertBuffer(
         }
 
         if (parsedTs.normal) {
-          const normHit = resolveBedrockTextureRef(tsDir, parsedTs.normal);
           if (normHit) {
             group.normalFile = { sourcePath: normHit.sourcePath, bytes: normHit.bytes, isTga: normHit.isTga, priority: 2 };
             const normLower = normHit.relPath.toLowerCase();
@@ -938,7 +968,6 @@ export async function convertBuffer(
           }
         }
         if (parsedTs.heightmap) {
-          const hHit = resolveBedrockTextureRef(tsDir, parsedTs.heightmap);
           if (hHit) {
             group.heightmapFile = { sourcePath: hHit.sourcePath, bytes: hHit.bytes, isTga: hHit.isTga, priority: 2 };
             const hLower = hHit.relPath.toLowerCase();
@@ -959,9 +988,9 @@ export async function convertBuffer(
           }
         }
       }
-      if (options.enablePbrConversion) {
+      if (options.enablePbrConversion || (layerBlock && group.colorUniform)) {
         pendingBedrockPbrGroups.set(groupKey, group);
-      } else if (group.colorAliasFile && bedrockAtlas?.bound.get(groupKey)?.face) {
+      } else if (group.colorAliasFile && (blockFace || layerBlock)) {
         // The color is still required if the player disables material conversion.
         const { colorAliasFile, colorAliasOwned } = group;
         pendingBedrockPbrGroups.set(groupKey, { baseBedrockTexturePath, colorAliasFile, colorAliasOwned });
@@ -1031,7 +1060,7 @@ export async function convertBuffer(
     if (prevDetail && prevDetail.status === 'converted') {
       prevDetail.status = 'skipped';
       prevDetail.warning = true;
-      prevDetail.reason = `Output path collision with ${replacementSource} (replaced)`;
+      prevDetail.reason = `Output path collision with ${reportSource(replacementSource)} (replaced)`;
       report.skippedCount++;
     }
   };
@@ -1636,15 +1665,21 @@ export async function convertBuffer(
         }
         const materialWarning = unsupportedMaterialMaps.get(lowerRel);
         if (!pbrClaim && !colorClaim && materialWarning) {
-          if (materialWarning === WEATHER_WARNING || materialWarning === SCENE_MATERIAL_WARNING) {
-            holdOriginal(path, relativePath, content, materialWarning);
+          if (materialWarning === WEATHER_WARNING || materialWarning === SCENE_MATERIAL_WARNING || materialWarning === layerAliasWarning) {
+            holdOriginal(path, reportSource(path).slice(packRoot.length), content, materialWarning);
           } else recordTrackedSkip(path, materialWarning, 'UNSUPPORTED_TARGET', true);
           continue;
         }
         const pbrInfo = classifyBedrockPbrPath(relativePath);
         const held = bedrockAtlas?.held.get(lowerRel) ?? bedrockAtlas?.held.get(pbrInfo?.baseBedrockTexturePath.toLowerCase() ?? atlasPath);
-        if (held && !water) {
-          holdOriginal(path, relativePath, content, held);
+        const excluded = !pbrClaim && !colorClaim && pbrInfo && pbrInfo.type !== 'texture_set' &&
+          layerImages?.excludeImplicit.get(pbrInfo.baseBedrockTexturePath.toLowerCase());
+        const inactive = excluded === 'both' ? 'Map not referenced by the active texture_set'
+          : excluded === (overlaySources?.has(path) ? 'selected' : 'base')
+            ? 'Implicit map belongs to the layer whose competing color was not selected' : undefined;
+        const preserve = held ?? inactive;
+        if (preserve && !water) {
+          holdOriginal(path, reportSource(path).slice(packRoot.length), content, preserve);
           continue;
         }
         if (!water && !atlasSlot && !pbrInfo && bedrockAtlas?.hidden.has(atlasPath)) {
@@ -1661,6 +1696,7 @@ export async function convertBuffer(
             continue;
           }
           if (!options.enablePbrConversion) {
+            if (pbrInfo.type === 'texture_set' && pendingBedrockPbrGroups.get(pbrInfo.baseBedrockTexturePath.toLowerCase())?.colorUniform) continue;
             report.skippedCount++;
             report.details.push({ filename: path, status: 'skipped', reason: 'PBR/Shader map conversion is disabled (Beta)' });
             continue;
@@ -2991,7 +3027,7 @@ export async function convertBuffer(
             filename: path,
             status: 'skipped',
             warning: true,
-            reason: `Output path collision with ${winnerPath} (kept)`,
+            reason: `Output path collision with ${reportSource(winnerPath)} (kept)`,
             outputPath: targetPath,
           });
           continue;
@@ -3698,7 +3734,8 @@ export async function convertBuffer(
           (reference?.model === 'cow' || reference?.model === 'mooshroom');
         const entity = options.enableModelConversion && isVanillaEntityTexture(group.baseBedrockTexturePath.toLowerCase());
         const bed = isBedSheet(role);
-        const checkLayout = bed || !!atlasSlot || !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
+        const checkMaterial = !!atlasSlot || layerImages?.materials.has(material);
+        const checkLayout = bed || checkMaterial || !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
 
         // An explicit color alias must pass the same sheet checks as a direct
@@ -3728,11 +3765,14 @@ export async function convertBuffer(
               else deferTrackedSkip(group.colorAliasFile.sourcePath, 'Failed to decode Bedrock PBR color texture');
             }
           } else if (group.colorUniform && !entity && !display && !bed) {
-            const colorPng = synthesizeUniformColorPng(16, 16, group.colorUniform);
+            const channel = layerImages?.materials.has(material) && (group.normalFile ?? group.merFile ?? group.heightmapFile);
+            const dims = channel && (getPngDimensions(channel.bytes) ?? (channel.isTga && decodeTgaToRgba(channel.bytes)));
+            const { width, height } = dims || { width: 16, height: 16 };
+            const colorPng = synthesizeUniformColorPng(width, height, group.colorUniform);
             if (colorPng) {
               targetFiles[formattedBase] = [colorPng, { level: getFileCompressionLevel(formattedBase) }];
               allTargetTextures.add(formattedBase);
-              javaOutputPngDims.set(formattedBase, { width: 16, height: 16 });
+              javaOutputPngDims.set(formattedBase, { width, height });
               report.convertedCount++;
               recordTrackedConverted({ filename: group.textureSetSourcePath || formattedBase, status: 'converted', outputPath: formattedBase,
                 ...(atlasWarning && { warning: true, reason: atlasWarning }) });
@@ -3747,11 +3787,11 @@ export async function convertBuffer(
         const color = checkLayout ? writtenColorLayout(formattedBase, reference?.changeHeight) : null;
         // sourceFiles may already have been released. Only the actual winner, including
         // its active subpack, can identify the material.
-        const winner = atlasSlot || villager || flatCow || water ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
+        const winner = checkMaterial || villager || flatCow || water ? targetFileWinners.get(formattedBase)?.slice(packRoot.length)
           .replace(/\.tga$/i, '.png').toLowerCase() : undefined;
         const otherModel = (villager || flatCow) && !producedAny && winner !== group.baseBedrockTexturePath.toLowerCase();
         const otherWater = water && (winner !== water.color || group.baseBedrockTexturePath.toLowerCase() !== water.material || water.noMaps);
-        const otherAtlas = atlasSlot && !producedAny && winner !== material;
+        const otherAtlas = checkMaterial && !producedAny && winner !== material;
         if (checkLayout && (!color || otherModel || otherWater || otherAtlas || reference?.blocked)) {
           const reason = reference?.blocked ? reference.blocked
             : otherAtlas ? 'Bedrock atlas maps belong to a different color texture'
@@ -3886,7 +3926,8 @@ export async function convertBuffer(
           }
         }
 
-        if (group.textureSetSourcePath) {
+        const uniformSource = group.colorUniform && layerImages?.materials.has(material) && group.textureSetSourcePath;
+        if (group.textureSetSourcePath && !(uniformSource && trackedConvertedSources.has(uniformSource))) {
           if (group.parsedTs && producedAny) {
             recordTrackedConverted({
               filename: group.textureSetSourcePath,
@@ -4022,7 +4063,7 @@ export async function convertBuffer(
             report.skippedCount++;
             report.details.push({
               filename: entry.sourcePath, status: 'skipped', warning: true,
-              reason: `Output path collision with ${targetFileDetails.get(out.outputPath)?.filename} (kept)`,
+              reason: `Output path collision with ${reportSource(targetFileDetails.get(out.outputPath)?.filename ?? out.outputPath)} (kept)`,
             });
             continue;
           }
@@ -4669,8 +4710,7 @@ export async function convertBuffer(
         detail.warning = true;
         detail.reason ??= 'Java 1.8 shared one command block image. The new facing can rotate it and has no distinct arrow or conditional pattern';
       }
-      const source = cube ?? detail.filename;
-      detail.filename = overlaySources?.get(source) ?? source;
+      detail.filename = reportSource(detail.filename);
     }
   }
 
@@ -4700,7 +4740,7 @@ export async function convertBuffer(
   const directories = new Set<string>();
   // Keep explicitly empty Bedrock variants selectable when the pack is re-opened.
   if (direction === 'bedrock-to-bedrock' && report.convertedCount) {
-    for (const path of directoryKeys) {
+    for (const path of [...directoryKeys].sort()) {
       if (path.startsWith(packRoot) && /^subpacks\/[^/]+\//i.test(path.slice(packRoot.length))) {
         directories.add(path.slice(packRoot.length));
       }

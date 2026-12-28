@@ -1,5 +1,6 @@
 import { strFromU8, strToU8 } from 'fflate';
 import { parseJsonc } from '../metadata';
+import { decodeImageToRgbaSync } from './image';
 import { getBedrockAtlasTile } from './animation';
 import type { BedrockSource } from '../pack-input';
 import { isSafePath, isUnsafeObjectKey } from '../security';
@@ -159,7 +160,43 @@ const terrain = 'textures/terrain_texture.json', items = 'textures/item_texture.
 const atlasFile = (path: string) => path.startsWith('textures/items/') ? items : terrain;
 const fileKey = (path: string) => path.toLowerCase().replace(/\.tga$/, '.png');
 
-function readPath(value: unknown, extra?: 'particle' | 'entity'): string | undefined {
+/** Resolve duplicate references in the flattened subpack before any consumer
+ * (including the grass compositor) reads a different image. Microsoft's Texture
+ * Sets extension order applies to one stem, never to similarly named folders. */
+export function resolveSubpackImages(
+  files: Record<string, Uint8Array>, root: string, originals: ReadonlyMap<string, string>,
+  hold: (path: string, relative: string, bytes: Uint8Array, reason: string) => void,
+) {
+  const materials = new Set<string>();
+  const excludeImplicit = new Map<string, 'base' | 'selected' | 'both'>();
+  const images = new Map<string, string>();
+  for (const path of Object.keys(files).sort()) {
+    if (!path.startsWith(root)) continue;
+    const rel = path.slice(root.length).toLowerCase();
+    if (rel !== terrain && rel !== 'blocks.json' && !/^textures\/(?:blocks?|items?|gui|ui)\//.test(rel)) continue;
+    if (/\.(?:png|tga)$/.test(rel)) images.set(rel, path);
+    if (originals.has(path)) materials.add(classifyBedrockPbrPath(rel)?.baseBedrockTexturePath ?? fileKey(rel));
+  }
+  for (const [key, png] of images) {
+    if (!key.endsWith('.png')) continue;
+    const tga = images.get(key.slice(0, -4) + '.tga');
+    if (!tga || !(originals.has(tga) || originals.has(png))) continue;
+    const valid = decodeImageToRgbaSync(files[tga]);
+    const winner = valid ? tga : png;
+    const other = valid ? png : tga;
+    // Implicit suffix maps from a competing color cannot be attributed to
+    // the winner. Explicit texture_set references are resolved separately.
+    if (originals.has(png) !== originals.has(tga)) excludeImplicit.set(key, originals.has(other) ? 'selected' : 'base');
+    const physical = originals.get(other) ?? other;
+    const reason = valid ? 'Duplicate Bedrock reference (TGA before PNG after subpack overlay)'
+      : 'Unreadable TGA in subpack overlay. Falling back to PNG';
+    hold(physical, physical.slice(root.length), files[other], reason + '. Using ' + (originals.get(winner) ?? winner));
+    delete files[other];
+  }
+  return { materials, excludeImplicit };
+}
+
+function readPath(value: unknown, extra?: 'particle' | 'entity' | 'block'): string | undefined {
   if (value && typeof value === 'object' && 'path' in value) value = value.path;
   if (typeof value !== 'string') return;
   const path = value.toLowerCase().replace(/\\/g, '/').replace(/\.(png|tga)$/, '') + '.png';
@@ -189,7 +226,7 @@ function sampledLayout(id?: string) {
  * Do not assign a shared or malformed alias to whichever slot was seen last. */
 export function planBedrockAtlas(
   files: Iterable<[string, Uint8Array]>, input?: BedrockSource, target?: BedrockSlots,
-  targetId?: string,
+  targetId?: string, layered?: ReadonlySet<string>,
 ) {
   const source = bedrockSlots(input?.schemaId, input?.engine);
   const docs = new Map<string, Record<string, any>>();
@@ -236,7 +273,7 @@ export function planBedrockAtlas(
         warnings.set(lower, 'Invalid Bedrock atlas metadata. No aliases resolved');
       }
     } else if (/^textures\/(?:items|blocks|particle)\//.test(lower) ||
-        targetId && lower.startsWith('textures/entity/')) {
+        layered && lower.startsWith('textures/block/') || targetId && lower.startsWith('textures/entity/')) {
       present.add(fileKey(lower));
       if (targetId && lower.endsWith('.texture_set.json')) sets.set(lower, bytes);
     }
@@ -269,11 +306,25 @@ export function planBedrockAtlas(
     for (const [stem, slot] of source) {
       if (Object.hasOwn(pistonTiles, slot.key) || named.has(stem)) continue; // Shared bindings resolved together below.
       const file = atlasFile(stem), table = docs.get(file)?.texture_data;
-      const block = slot.block && docs.get('blocks.json')?.[slot.block]?.textures;
+      const definitions = docs.get('blocks.json');
+      const canonical = stem + '.png';
+      const alt = canonical.replace('textures/blocks/', 'textures/block/');
+      const layerSlot = layered && file === terrain && (layered.has(canonical) || layered.has(alt) ||
+        layered.has(terrain) || layered.has('blocks.json'));
+      const standard = slot.block && definitions?.[slot.block];
+      const qualified = layerSlot && slot.block && definitions?.['minecraft:' + slot.block];
+      const block = (standard ?? qualified)?.textures;
       const override = typeof block === 'string' ? block : slot.face && block?.[slot.face];
       const key = typeof override === 'string' ? override : slot.key;
       const idx = slot.index ?? 0;
       const next = target?.get(stem);
+      if (layerSlot && present.has(alt) && ((standard && qualified) ||
+          (block !== undefined && typeof override !== 'string') ||
+          (key !== slot.key && (!table || !Object.hasOwn(table, key))))) {
+        hidden.add(canonical);
+        warn('blocks.json', 'Ambiguous or unresolved subpack block binding');
+        continue;
+      }
       if (isUnsafeObjectKey(key)) continue;
       if (!table || !Object.hasOwn(table, key)) {
         // A flipbook may use a vanilla slot without shipping terrain_texture.
@@ -307,9 +358,9 @@ export function planBedrockAtlas(
       }
       const raw = Array.isArray(list) ? list[idx] : idx === 0 ? list : undefined;
       if (raw === undefined) continue;
-      const sourcePath = readPath(raw, particle ? 'particle' : undefined), canonical = stem + '.png';
+      const sourcePath = readPath(raw, particle ? 'particle' : layerSlot ? 'block' : undefined);
       if (!sourcePath || atlasFile(sourcePath) !== file) {
-        if (particle && !targetId) hidden.add(canonical);
+        if ((particle && !targetId) || (layerSlot && present.has(alt))) hidden.add(canonical);
         warnings.set(file, 'Unsupported texture alias or atlas entry. No substitute chosen');
         continue;
       }
@@ -643,6 +694,24 @@ export function planBedrockAtlas(
           explicitTimingOnly.add(canonical);
           warn(chosen, 'Only the static Bedrock command block material is present. Animation not inferred');
         }
+      }
+    }
+    // A Java path alias does not establish a second Bedrock reference. Keep the
+    // declared terrain binding, otherwise use only a verified vanilla slot.
+    if (layered) for (const path of layered) {
+      if (!/^textures\/blocks?\//.test(path)) continue;
+      const alt = path.replace(/^textures\/blocks\//, 'textures/block/');
+      const canonical = alt.replace(/^textures\/block\//, 'textures/blocks/');
+      const stem = canonical.slice(0, -4);
+      if (!material(alt.slice(0, -4)) && !layered.has(alt)) continue;
+      if (bound.has(alt)) {
+        if (hidden.has(canonical)) held.set(canonical, 'Bedrock atlas selects a different material for this role');
+      } else if (src && source?.has(stem) && !invalidAtlas && !hidden.has(canonical)) {
+        held.set(alt, 'Inactive path. This Bedrock terrain slot references ' + stem);
+      } else if (material(stem) || (!src && material(alt.slice(0, -4)))) {
+        const reason = 'Unverified subpack block/blocks binding. No active terrain reference confirmed';
+        held.set(alt, reason);
+        held.set(canonical, reason);
       }
     }
     for (const path of held.keys()) {

@@ -45,7 +45,7 @@ const tl: Translation = {
 	subpackUnselected: "Hindi napiling subpack",
 	subpackBaseExcluded: "Hindi isinama dahil base lang ang kinuha",
 	subpackOverridden: "Pinalitan ng napiling subpack ang base file",
-	subpackResults: "Maaaring maiba ang bilang ng na-convert na file dahil sa pagbuo ng mga file tulad ng pack.mcmeta o pagsasama ng mga resource.",
+	conversionCountNote: "Kasama sa bilang ng na-convert ang mga nabuong file. Maaari ring magbago ang bilang kapag hinati o pinagsama ang mga asset.",
 	autoDetected: "Auto-detected",
 	uploadToAutoDetect: "Mag-upload ng file para ma-auto-detect",
 

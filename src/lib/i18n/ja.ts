@@ -46,7 +46,7 @@ const ja: Translation = {
 	subpackUnselected: "選択しなかったサブパック",
 	subpackBaseExcluded: "ベースのみ抽出のため除外",
 	subpackOverridden: "選択したサブパックがベース素材を上書き",
-	subpackResults: "変換成功は pack.mcmeta などの生成や複数素材の合成を含むため、入力数と一致しない場合があります。",
+	conversionCountNote: "ファイルの生成や分割・合成で、変換件数が入力数と異なる場合があります。",
 	autoDetected: "自動検出済み",
 	uploadToAutoDetect: "ファイルをアップロードして自動検出",
 

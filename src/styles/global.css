@@ -2144,6 +2144,12 @@ footer {
   font-weight: 600;
 }
 
+.select-input.select-tonal:focus-visible,
+#subpack-select[aria-invalid="true"]:focus {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: -2px;
+}
+
 #subpack-select {
   padding-right: 38px;
   text-overflow: ellipsis;

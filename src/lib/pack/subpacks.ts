@@ -1,3 +1,4 @@
+import { isUnsafeObjectKey } from './metadata';
 import type { PackIndex } from './pack-input';
 import type { ConversionOptions } from './types';
 
@@ -36,10 +37,10 @@ export function inspectSubpacks({ root, fileKeys, directoryKeys = [] }: PackInde
       const match = layer.exec(key.slice(root.length));
       if (!match) continue;
       const [, folder, rel] = match;
+      if (invalidRelativePath.test(rel)) continue;
       const id = folder.toLowerCase();
       const path = id + '/' + rel.toLowerCase();
       if ((folders.has(id) && folders.get(id) !== folder) || paths.has(path)) ambiguous.add(id);
-      if (invalidRelativePath.test(rel)) continue;
       folders.set(id, folder);
       paths.add(path);
     }
@@ -56,7 +57,7 @@ export function inspectSubpacks({ root, fileKeys, directoryKeys = [] }: PackInde
       const folderName = typeof entry?.folder_name === 'string' ? entry.folder_name : '';
       const id = folderName.toLowerCase();
       if (!folderName || folderName.trim() !== folderName || /[\\/:\u0000-\u001f\u007f]/.test(folderName) ||
-          folderName === '.' || folderName === '..') {
+          folderName === '.' || folderName === '..' || isUnsafeObjectKey(folderName)) {
         invalidFolders.push({ folderName: '', reason: 'subpackInvalid' });
       } else if (ambiguous.has(id)) {
         invalidFolders.push({ folderName, reason: 'subpackAmbiguous' });

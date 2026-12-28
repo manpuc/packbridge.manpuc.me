@@ -46,7 +46,7 @@ const en: Translation = {
 	subpackUnselected: "Subpack not selected",
 	subpackBaseExcluded: "Excluded by base-only extraction",
 	subpackOverridden: "Base file overridden by the selected subpack",
-	subpackResults: "Generated files such as pack.mcmeta and combined assets can make the converted count differ from the input count.",
+	conversionCountNote: "The converted count includes generated files. Splitting or combining assets can also change the count.",
 	autoDetected: "Auto-detected",
 	uploadToAutoDetect: "Upload a file to auto-detect",
 

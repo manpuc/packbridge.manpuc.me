@@ -69,7 +69,7 @@ function subpackLabel({ name, folderName }: Subpack) {
 function subpackWarnings(t: Translation, invalid: InvalidSubpack[] = []) {
   const reasons = new Set(invalid.map(item => item.reason));
   return [...reasons].map(reason => {
-    const names = invalid.filter(item => item.reason === reason && item.folderName).map(item => item.folderName);
+    const names = [...new Set(invalid.filter(item => item.reason === reason && item.folderName).map(item => item.folderName))];
     return t[reason] + (names.length ? ' ' + names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : '') : '');
   });
 }

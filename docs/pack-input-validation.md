@@ -19,8 +19,17 @@
 - 画面と Worker は[同じ判定](../src/lib/pack/subpacks.ts)を行う。宣言なしは通常変換、有効な候補が 1 件なら自動、複数なら宣言順に表示して選択必須。フォルダ名の大文字・小文字を区別し、重複や大小だけが異なる競合は候補から外して通知する。表示名が同じ場合も ID で区別する。
 - 明示した空のディレクトリまたは安全な子孫エントリが存在すれば候補に含める。ZIP 作成時に空のフォルダが取り除かれた場合は欠落として扱う。宣言の一部が使えない場合は警告する。有効な候補が 0 件なら通常の開始を止める。
 - 宣言があるときだけ「ベースのみ抽出」を表示する。初期値は OFF。ON なら選択より優先し、不整合時にもベースから復旧できる。別ファイル・別方向へ引き継がない。実素材がなければダウンロードを作らない。
-- 選択したフォルダの同じ相対パスをベースより優先し、それ以外はベースを参照する。PNG と TGA のように拡張子が異なる場合は別ファイルとして既存の処理で解決する。画像、材質、アニメーション、モデル、音、GUI はこの集合だけを読む。除外した入力は物理パスと理由を明細に残す。成功数は生成物や複数素材の合成を含むため、入力数からスキップ数を引いた値とは限らない。
+- 選択したフォルダの同じ相対パスをベースより優先し、それ以外はベースを参照する。画像、材質、アニメーション、モデル、音、GUI はこの集合だけを読む。除外した入力や出力競合の相手は実際の ZIP 内のパスで報告する。変換件数は生成ファイルを含み、分割・合成でも変わる。入力数との差から生成件数は逆算できない。
+- 先頭の `./` は受け付ける。サブパック内の空の区間や単独の `.` を含むパスは候補や大文字・小文字の衝突の根拠にせず、ディレクトリも再出力しない。予約名の宣言は無効として扱う。
 - 統合版どうしでは選択を適用しない。空の候補を含めフォルダを維持する。一括変換は未実装。
+
+### 選択層を含む画像の競合
+
+1. ブロック、アイテム、UI の同一フォルダ・同一名の画像で形式が競合するときは、[Microsoft の Texture Sets の拡張子優先順](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/texturesetsreference/texturesetsconcepts/texturesetsintroduction?view=minecraft-bedrock-stable)を重ね合わせ後の集合に適用する。TGA を優先し、読めなければ PNG を使う。採用しなかった画像は警告とともに `packbridge-originals/` に退避する。資料は異なる層に分かれた場合の全世代・端末の実挙動までは規定していない。
+2. `textures/block/` と `textures/blocks/` の競合は、解決できる `blocks.json` と `terrain_texture.json` の参照を優先する。石の場合、[v1.21.0.3 のブロック](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/blocks.json#L4484)と[地形アトラス](https://github.com/Mojang/bedrock-samples/blob/c989e80c35508d658eb4a11932a04382feee4217/resource_pack/textures/terrain_texture.json#L134)は `stone` の先頭、[v1.26.70.3 のブロック](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/blocks.json#L6130)と[地形アトラス](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/terrain_texture.json#L4796)は `flattened_stone` を使い、どちらも `textures/blocks/stone` を参照する。1.17.0、1.26.71、一覧外版には同じ裏付けがない。参照を特定できない衝突は両方を退避し、未解決として扱う。
+3. 材質も色の採用元と突き合わせる。選択層で別名の色や法線だけが置き換わる場合も定義の参照をたどる。色・参照ファイルが欠けた定義の専用マップや、競合に負けた色にしか結び付かない暗黙のマップを混ぜない。独立した有効なベース画像や明示参照の共有元は残す。
+
+回帰では、通常パックでも完了カード・詳細・TXT に件数の説明があること、キーボードで移動した版・層選択と未選択エラーのフォーカスが明暗ともに見えることを確認する。
 
 確認には `pnpm exec vitest run src/lib/pack/subpacks.test.ts src/lib/pack/security.test.ts` を使用する。実画面でも README の追加・ZIP 順の反転・未宣言層の追加で選択結果が変わらず、選択を切り替えたときだけ色と材質・フレーム参照が切り替わることを確認する。
 

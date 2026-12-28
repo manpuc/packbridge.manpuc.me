@@ -2,7 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
 import { convertBuffer } from './convert-core';
 import { inspectPack } from './pack-input';
-import { encodeRgbaToPngSync, decodePngToRgbaSync } from './processors/image';
+import { encodeRgbaToPngSync, encodeRgbaToTgaSync, decodePngToRgbaSync } from './processors/image';
 import { inspectZipPreview } from './security';
 import type { ConversionOptions } from './types';
 
@@ -208,5 +208,315 @@ it.each([false, true])('resolves GUI and animation pixels, timing and report pat
     expect(out['assets/minecraft/textures/gui/sprites/hud/heart/full.png']).toEqual(files[prefix + heart]);
     expect(report.details.find(d => d.outputPath === output)?.filename).toBe(root + prefix + image);
     expect(report.details.filter(d => d.subpackReason)).toHaveLength(6);
+  }
+});
+
+it.each([false, true])('ignores malformed evidence before checking folder conflicts (reverse %s)', async reverse => {
+  for (const [id, other] of [['hi', 'HI'], ['HI', 'hi']]) {
+    const zip = archive([{ folder_name: id }], {
+      [stone]: base, ['subpacks/' + id + '/' + stone]: high,
+      ['subpacks/' + other + '/./junk.png']: low,
+      ['subpacks/' + other + '/a//b/']: new Uint8Array(),
+    }, reverse);
+    const preview = inspectPack(inspectZipPreview(zip)).subpacks;
+    expect(preview.validSubpacks.map(s => s.folderName)).toEqual([id]);
+    expect(preview.invalidFolders).toEqual([]);
+    const { out, report } = await run(zip);
+    expect(out[target + 'stone.png']).toEqual(high);
+    expect(report.subpack).toMatchObject({ folderName: id });
+    const conflict = archive([{folder_name:id}], {
+      [stone]:base, ['subpacks/' + id + '/' + stone]:high, ['subpacks/' + other + '/' + dirt]:low,
+    }, reverse);
+    await expect(run(conflict)).rejects.toThrow('SUBPACK_MISSING');
+  }
+});
+
+it('keeps a leading ZIP current-directory prefix outside the layer path', async () => {
+  for (const prefix of ['./', './wrapper/']) {
+    const zip = archive([hi], { ...layers, 'subpacks/HI/./junk.png':low }, false, prefix);
+    expect(inspectZipPreview(zip).root).toBe(prefix);
+    expect((await run(zip)).out[target + 'stone.png']).toEqual(high);
+    const same = await run(zip, { direction:'bedrock-to-bedrock', bedrockVersionId:'1.26.60' });
+    expect(same.out['subpacks/hi/' + stone]).toEqual(high);
+    expect(Object.keys(same.out).some(p => p.includes('/./'))).toBe(false);
+  }
+});
+
+it('classifies reserved folder names separately from missing directories', async () => {
+  const zip = archive([hi, ...['__proto__', 'constructor', 'prototype', 'absent'].map(folder_name => ({ folder_name }))], layers);
+  const preview = inspectPack(inspectZipPreview(zip)).subpacks;
+  expect(preview.invalidFolders.map(f => f.reason)).toEqual([
+    'subpackInvalid', 'subpackInvalid', 'subpackInvalid', 'subpackMissing',
+  ]);
+  expect((await run(zip)).report.invalidSubpacks).toEqual(preview.invalidFolders);
+});
+
+it.each([true,false])('exports only valid empty Bedrock directories in stable order (reverse %s)', async reverse => {
+  const zip = archive([lo, hi, { folder_name:'bad' }], {
+    [stone]: base, 'subpacks/hi/': new Uint8Array(), 'subpacks/lo/sub/': new Uint8Array(),
+    'subpacks/bad/./': new Uint8Array(), 'subpacks/bad/a//b/': new Uint8Array(),
+    'subpacks/bad/./.gitkeep': new Uint8Array(),
+  }, reverse);
+  const good = ['subpacks/hi/', 'subpacks/lo/sub/'];
+  expect(inspectZipPreview(zip).directoryKeys.sort()).toEqual(good.map(path => root + path));
+  const { out } = await run(zip, { direction:'bedrock-to-bedrock', bedrockVersionId:'1.26.60' });
+  expect(Object.keys(out).filter(k => k.startsWith('subpacks/'))).toEqual(good);
+});
+
+const selected = 'subpacks/hi/';
+const tile = 'textures/blocks/stone';
+const alt = 'textures/block/stone';
+const tga = (id: number, w = 16, h = w) => encodeRgbaToTgaSync(w, h, new Uint8Array(w * h * 4).fill(id));
+const red = (image: Uint8Array) => decodePngToRgbaSync(image)!.rgba[0];
+
+it.each([false, true])('resolves a layered image before reading color, material, animation and UI (reverse %s)', async reverse => {
+  const strip = 'textures/blocks/anim_fletch_top';
+  const zip = archive([hi], {
+    [stone]: base, [selected + tile + '.tga']: tga(55),
+    [selected + tile + '.texture_set.json']: json({ 'minecraft:texture_set': {
+      color: 'stone', normal: 'channel', metalness_emissive_roughness: 'metric',
+    } }),
+    'textures/blocks/channel.png': mark(17), [selected + 'textures/blocks/channel.tga']: tga(67),
+    'textures/blocks/metric.png': mark(21), [selected + 'textures/blocks/metric.tga']: tga(77),
+    [strip + '.png']: base, [selected + strip + '.tga']: tga(80, 16, 48),
+    'textures/flipbook_textures.json': json([{atlas_tile:'fletching_table_top', flipbook_texture:strip, ticks_per_frame:7, frames:[2,0,1]}]),
+    'textures/ui/heart.png': mark(11, 9), [selected + 'textures/ui/heart.tga']: tga(85, 9),
+    [dirt]: base, [selected + 'textures/blocks/dirt.tga']: tga(78),
+    'textures/blocks/grass_side_snowed.png': base, [selected + 'textures/blocks/grass_side_snowed.tga']: tga(0),
+  }, reverse);
+  for (const pbr of [false, true]) {
+    const {out, report} = await run(zip, {enablePbrConversion:pbr, enableGuiConversion:true});
+    expect(red(out[target + 'stone.png'])).toBe(55);
+    expect(red(out[target + 'grass_block_snow.png'])).toBe(78);
+    expect(red(out['assets/minecraft/textures/gui/sprites/hud/heart/full.png'])).toBe(85);
+    expect(red(out[target + 'fletching_table_top.png'])).toBe(80);
+    expect(JSON.parse(strFromU8(out[target + 'fletching_table_top.png.mcmeta'])).animation).toMatchObject({frametime:7, frames:[2,0,1]});
+    if (pbr) {
+      expect(red(out[target + 'stone_n.png'])).toBe(67);
+      expect(red(out[target + 'stone_s.png'])).toBe(255 - 77);
+    } else {
+      expect(out[target + 'stone_n.png']).toBeUndefined();
+      expect(out[target + 'stone_s.png']).toBeUndefined();
+    }
+    const held = report.details.find(d => d.filename === root + stone)!;
+    expect(held).toMatchObject({status:'skipped',warning:true});
+    expect(out[held.outputPath!]).toEqual(base);
+    expect(held.reason).toContain(root + selected + tile + '.tga');
+  }
+  expect((await run(zip, {extractBaseOnly:true})).out[target + 'stone.png']).toEqual(base);
+});
+
+it('prefers the documented extension, not the layer name, and warns on an unreadable override', async () => {
+  const zip = archive([hi], {[tile+'.tga']:tga(19), [selected+stone]:high});
+  const {out, report} = await run(zip);
+  expect(red(out[target+'stone.png'])).toBe(19);
+  const held = report.details.find(d => d.filename === root+selected+stone)!;
+  expect(held.warning).toBe(true);
+  expect(out[held.outputPath!]).toEqual(high);
+  const bad = await run(archive([hi], {[stone]:base, [selected+tile+'.tga']:new Uint8Array([1])}));
+  expect(bad.out[target+'stone.png']).toEqual(base);
+  expect(bad.report.details.find(d=>d.filename.endsWith('stone.tga'))).toMatchObject({warning:true, status:'skipped'});
+});
+
+it.each([false, true])('binds stone and its maps to the referenced atlas path, including explicit overrides (reverse %s)', async reverse => {
+  const material = (path: string, n: number) => ({
+    [path+'.png']: mark(n),
+    [path+'.texture_set.json']: json({ 'minecraft:texture_set': {color:'stone',normal:'stone_normal'} }),
+    [path+'_normal.png']: mark(n+1),
+  });
+  for (const pluralInLayer of [true,false]) {
+    const files = {...material((pluralInLayer ? selected : '')+tile,45), ...material((pluralInLayer ? '' : selected)+alt,80)};
+    for (const custom of [true,false]) {
+      const zip = archive([hi], {...files, ...custom && {
+        [selected+'textures/terrain_texture.json']:json({texture_data:{flattened_stone:{textures:alt}}}),
+      }}, reverse);
+      const {out,report} = await run(zip, {enablePbrConversion:true});
+      const n = custom ? 80 : 45;
+      expect(red(out[target+'stone.png'])).toBe(n);
+      expect(red(out[target+'stone_n.png'])).toBe(n+1);
+      expect(report.details.filter(d => d.status==='converted' && d.outputPath===target+'stone_n.png')).toHaveLength(1);
+      const loser = (pluralInLayer === custom ? selected : '') + (custom ? tile : alt);
+      for (const suffix of ['.png','_normal.png','.texture_set.json']) {
+        const detail = report.details.filter(d => d.filename===root+loser+suffix);
+        expect(detail).toHaveLength(1);
+        expect(detail[0]).toMatchObject({status:'skipped',warning:true});
+        expect(out[detail[0].outputPath!]).toEqual(files[loser+suffix]);
+      }
+    }
+  }
+});
+
+it('reports the physical name of a layered winner when two paths reach one Java output', async () => {
+  const path = selected + 'textures/blocks/candle.png';
+  const {report} = await run(archive([hi], {[path]:low, 'textures/blocks/candles/candle.png':base}));
+  const detail = report.details.find(d => d.filename.endsWith('candles/candle.png'))!;
+  expect(detail.reason).toContain(root+path);
+  expect(detail.outputPath).toBe(target+'candle.png');
+});
+
+it.each([true, false])('binds a layer texture_set color even with a direct fallback (PBR %s)', async enablePbrConversion => {
+  const set = selected + tile + '.texture_set.json';
+  const alias = selected + 'textures/blocks/albedo.png';
+  const normal = selected + 'textures/blocks/detail.png';
+  const files = { [stone]:base, [dirt]:base, [normal]:mark(79),
+    [set]:json({ 'minecraft:texture_set':{ color:'albedo',normal:'detail' } }) };
+  const {out,report} = await run(archive([hi], {...files, [alias]:mark(68)}), {enablePbrConversion});
+  expect(red(out[target+'stone.png'])).toBe(68);
+  expect(out[target+'albedo.png']).toBeUndefined();
+  expect(!!out[target+'stone_n.png']).toBe(enablePbrConversion);
+  const held = report.details.find(d => d.filename === root+stone)!;
+  expect(held).toMatchObject({status:'skipped',warning:true});
+  expect(out[held.outputPath!]).toEqual(base);
+
+  const missing = await run(archive([hi], files), {enablePbrConversion});
+  expect(missing.out[target+'stone.png']).toEqual(base);
+  expect(missing.out[target+'stone_n.png']).toBeUndefined();
+  for (const name of [normal,set]) {
+    const detail = missing.report.details.find(d => d.filename === root+name)!;
+    expect(detail).toMatchObject({status:'skipped',warning:true});
+    expect(missing.out[detail.outputPath!]).toEqual(files[name]);
+  }
+});
+
+it('does not infer maps for a different color when a selected PNG loses to a base TGA', async () => {
+  const normal = selected + tile + '_normal.png';
+  const maps = {[normal]:low};
+  for (const conflict of [true,false]) {
+    const {out,report} = await run(archive([hi], {...maps, [tile+'.tga']:tga(15), ...conflict && {[selected+stone]:base}}),
+      {enablePbrConversion:true});
+    expect(red(out[target+'stone.png'])).toBe(15);
+    if (conflict) {
+      expect(out[target+'stone_n.png']).toBeUndefined();
+      const held = report.details.find(d => d.filename === root+normal)!;
+      expect(held.warning).toBe(true);
+      expect(out[held.outputPath!]).toEqual(low);
+    } else {
+      expect(red(out[target+'stone_n.png'])).toBe(99);
+    }
+  }
+});
+
+it('respects a namespaced terrain binding and preserves unresolved layer aliases', async () => {
+  const files = {[dirt]:base, [stone]:base, [selected+alt+'.png']:low};
+  const custom = await run(archive([hi], {...files,
+    [selected+'blocks.json']: json({'minecraft:stone': {textures:'my_stone'}}),
+    [selected+'textures/terrain_texture.json']: json({texture_data:{my_stone:{textures:{path:alt}}}}),
+  }));
+  expect(custom.out[target+'stone.png']).toEqual(low);
+  for (const entry of [123, 'textures/block/missing']) {
+    const {out,report} = await run(archive([hi], {...files,
+      [selected+'textures/terrain_texture.json']:json({texture_data:{flattened_stone:{textures:entry}}}),
+    }));
+    expect(out[target+'stone.png']).toBeUndefined();
+    expect(out[target+'dirt.png']).toEqual(base);
+    for (const name of [stone, selected+alt+'.png']) {
+      const held = report.details.find(d => d.filename === root+name)!;
+      expect(held).toMatchObject({warning:true,status:'skipped'});
+      expect(out[held.outputPath!]).toEqual(files[name]);
+    }
+  }
+});
+
+it('keeps the physical files, backup order and reasons identical when more than one format competes', async () => {
+  const files = {
+    [stone]:base, [selected+tile+'.tga']:tga(20),
+    [dirt]:low, [selected+'textures/blocks/dirt.tga']:tga(70),
+  };
+  const first = await run(archive([hi],files));
+  const reverse = await run(archive([hi],files,true));
+  expect(first.report.details).toEqual(reverse.report.details);
+  expect(Object.keys(first.out)).toEqual(Object.keys(reverse.out));
+});
+
+it.each([false, true])('does not combine an incomplete layer material with a direct fallback (PBR %s)', async enablePbrConversion => {
+  const set = selected + tile + '.texture_set.json';
+  const normal = selected + 'textures/blocks/detail.png';
+  for (const fields of [{normal:'detail'}, {color:'stone', normal:'detail', metalness_emissive_roughness:'missing'}]) {
+    const files = {[stone]:base, [normal]:low, [set]:json({'minecraft:texture_set':fields})};
+    const {out,report} = await run(archive([hi], files), {enablePbrConversion});
+    expect(out[target+'stone.png']).toEqual(base);
+    expect(out[target+'stone_n.png']).toBeUndefined();
+    expect(out[target+'detail.png']).toBeUndefined();
+    for (const name of [normal, set]) {
+      const held = report.details.find(d => d.filename === root+name)!;
+      expect(held).toMatchObject({warning:true,status:'skipped'});
+      expect(out[held.outputPath!]).toEqual(files[name]);
+    }
+  }
+  const {out,report} = await run(archive([hi], {[stone]:base, [normal]:high, [set]:json({
+    'minecraft:texture_set':{color:[68,11,9,127], normal:'detail'},
+  })}), {enablePbrConversion});
+  const color = decodePngToRgbaSync(out[target+'stone.png'])!;
+  expect(color.width).toBe(64);
+  expect([...color.rgba.slice(0,4)]).toEqual([68,11,9,127]);
+  expect(!!out[target+'stone_n.png']).toBe(enablePbrConversion);
+  expect(report.details.filter(d => d.filename===root+set).map(d=>d.status)).toEqual(['converted']);
+  expect(out[report.details.find(d => d.filename===root+stone)!.outputPath!]).toEqual(base);
+});
+
+it('does not use a fallback block when two paths compete and the selected terrain key cannot be determined', async () => {
+  for (const block of [
+    {stone:{textures:'unknown_key'}},
+    {stone:{textures:{up:'one',side:'two'}}},
+    {stone:{textures:'flattened_stone'},'minecraft:stone':{textures:'other'}},
+  ]) {
+    const {out,report} = await run(archive([hi], {
+      [stone]:base,[dirt]:base,[selected+alt+'.png']:low,[selected+'blocks.json']:json(block),
+    }));
+    expect(out[target+'dirt.png']).toEqual(base);
+    expect(out[target+'stone.png']).toBeUndefined();
+    expect(report.details.filter(d => d.filename.endsWith('/stone.png') && d.warning && d.outputPath)).toHaveLength(2);
+  }
+});
+
+it.each([false, true])('follows base material references when only an aliased channel changes (PBR %s)', async enablePbrConversion => {
+  for (const override of ['lit', 'pulse', 'metal']) {
+    const dir = 'textures/blocks/';
+    const {out,report} = await run(archive([hi], {
+      [stone]:base, [dir+'lit.png']:mark(37), [dir+'pulse.png']:mark(39), [dir+'metal.png']:mark(41),
+      [tile+'.texture_set.json']:json({'minecraft:texture_set':{color:'lit',normal:'pulse',metalness_emissive_roughness:'metal'}}),
+      [selected+dir+override+'.png']:mark(89),
+    }), { enablePbrConversion });
+    expect(red(out[target+'stone.png'])).toBe(override==='lit' ? 89 : 37);
+    expect(out[target+'lit.png']).toBeUndefined();
+    expect(report.details.filter(d => d.subpackReason==='subpackOverridden')).toHaveLength(1);
+    if (enablePbrConversion) {
+      expect(red(out[target+'stone_n.png'])).toBe(override==='pulse' ? 89 : 39);
+      expect(red(out[target+'stone_s.png'])).toBe(255-(override==='metal' ? 89 : 41));
+    } else {
+      expect(out[target+'stone_n.png']).toBeUndefined();
+      expect(out[target+'stone_s.png']).toBeUndefined();
+    }
+  }
+});
+
+it.each([false, true])('does not fill a selected explicit set with unrelated suffix maps (reverse %s)', async reverse => {
+  const set = selected + tile + '.texture_set.json';
+  const normal = selected + tile + '_normal.png', mer = selected + tile + '_mer.png';
+  const files = {[stone]:base, [dirt]:base, [normal]:low, [mer]:mark(80)};
+  for (const valid of [false, true]) {
+    const {out,report} = await run(archive([hi], {
+      ...files, [set]:json({'minecraft:texture_set':{color:valid ? 'stone' : 'missing'}}),
+    },reverse), {enablePbrConversion:true});
+    expect(out[target+'stone.png']).toEqual(base);
+    for (const ext of ['_n','_s']) expect(out[target+'stone'+ext+'.png']).toBeUndefined();
+    for (const path of [normal,mer]) {
+      const d = report.details.find(d => d.filename===root+path)!;
+      expect(d).toMatchObject({status:'skipped',warning:true});
+      expect(out[d.outputPath!]).toEqual(files[path]);
+    }
+    if (!valid) expect(report.details.find(d => d.filename===root+set)?.reason).toContain('Unmapped PBR');
+  }
+  const material = (color:string) => json({'minecraft:texture_set':{
+    color,normal:'stone_normal',metalness_emissive_roughness:'stone_mer',
+  }});
+  const shared = await run(archive([hi], {...files, [set]:material('missing'),
+    'textures/blocks/dirt.texture_set.json':material('dirt'),
+  }, reverse), {enablePbrConversion:true});
+  expect(red(shared.out[target+'dirt_n.png'])).toBe(99);
+  expect(red(shared.out[target+'dirt_s.png'])).toBe(175);
+  expect(shared.out[target+'stone_n.png']).toBeUndefined();
+  for (const path of [normal,mer]) {
+    expect(shared.report.details.filter(d=>d.filename===root+path).map(d=>d.status)).toEqual(['converted']);
   }
 });

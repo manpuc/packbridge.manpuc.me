@@ -45,7 +45,7 @@ const fr: Translation = {
 	subpackUnselected: "Sous-pack non sélectionné",
 	subpackBaseExcluded: "Exclu lors de l’extraction de la base seule",
 	subpackOverridden: "Fichier de base remplacé par le sous-pack choisi",
-	subpackResults: "La création de fichiers comme pack.mcmeta et la fusion de ressources peuvent modifier le nombre de fichiers par rapport à l’entrée.",
+	conversionCountNote: "Le total des conversions inclut les fichiers générés. Diviser ou réunir des ressources peut aussi modifier ce total.",
 	autoDetected: "Détecté automatiquement",
 	uploadToAutoDetect: "Téléchargez un fichier pour autodétection",
 

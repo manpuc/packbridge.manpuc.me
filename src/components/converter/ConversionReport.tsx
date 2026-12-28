@@ -90,9 +90,10 @@ export function ConversionReportCard({
             {outputFileName}
           </h2>
           <p className="converter-pack-sub" style={{ fontVariantNumeric: 'tabular-nums' }}>
-            {t.countConverted} {report.convertedCount}
+            {t.countTotal} {report.totalFiles} · {t.countConverted} {report.convertedCount}
             {story ? ` · ${story.sourceText} → ${story.targetText}` : ''}
           </p>
+          <p className="converter-pack-sub">{t.conversionCountNote}</p>
         </div>
       </div>
 
@@ -205,7 +206,8 @@ export function ConversionReportDrawer({
       `Date: ${new Date().toLocaleString()}`,
       `Input files: ${report.totalFiles}`,
       `Results: Converted ${report.convertedCount} | Skipped ${report.skippedCount} | Errors ${report.errorCount}`,
-      ...(subpackText ? [subpackText, t.subpackResults] : []),
+      t.conversionCountNote,
+      ...(subpackText ? [subpackText] : []),
       ...inputWarnings.map(message => '[WARN] ' + message),
       `--------------------------------------------------`,
       '',
@@ -277,7 +279,7 @@ export function ConversionReportDrawer({
               </div>
             </div>
 
-            {subpackText && <p className="converter-pack-sub">{t.subpackResults}</p>}
+            <p className="converter-pack-sub">{t.conversionCountNote}</p>
             {hasIssues && hasEverOpened ? (
               <>
                 <div className="report-controls" style={{ marginTop: 0, marginBottom: 0 }}>

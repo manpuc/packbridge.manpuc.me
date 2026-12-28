@@ -45,7 +45,7 @@ const ko: Translation = {
 	subpackUnselected: "선택하지 않은 서브팩",
 	subpackBaseExcluded: "기본 팩만 추출하여 제외됨",
 	subpackOverridden: "선택한 서브팩이 기본 파일을 덮어씀",
-	subpackResults: "pack.mcmeta 등의 파일을 생성하거나 여러 리소스를 합치므로 변환 건수가 입력 파일 수와 다를 수 있습니다.",
+	conversionCountNote: "변환 건수에는 생성된 파일도 포함됩니다. 리소스를 나누거나 합치면 입력 파일 수와 달라질 수 있습니다.",
 	autoDetected: "자동 감지됨",
 	uploadToAutoDetect: "자동 감지를 위해 파일 업로드",
 

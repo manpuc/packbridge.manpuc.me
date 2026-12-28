@@ -2,6 +2,12 @@
  * Common metadata and UUID helpers for pack conversion
  */
 
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function isUnsafeObjectKey(key: string): boolean {
+  return UNSAFE_OBJECT_KEYS.has(key);
+}
+
 export function parseJsonc(raw: string): unknown {
   const noComments = raw
     .replace(/^\uFEFF/, '')

@@ -3,6 +3,7 @@
  */
 
 import { unzipSync, strFromU8 } from 'fflate';
+import { isUnsafeObjectKey } from './metadata';
 import { MAX_PACK_METADATA_BYTES, packRoot, type PackIndex } from './pack-input';
 
 export const MAX_SAFE_FILE_COUNT = 25000;
@@ -22,11 +23,7 @@ function createSafetyError(message: string, safetyReason?: ZipPreviewLimitReason
   return err;
 }
 
-const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-export function isUnsafeObjectKey(key: string): boolean {
-  return UNSAFE_OBJECT_KEYS.has(key);
-}
+export { isUnsafeObjectKey } from './metadata';
 
 /**
  * Validates that a relative path within a zip archive is safe and does not attempt
@@ -48,7 +45,7 @@ export function isSafePath(path: string): boolean {
   const segments = normalized.split('/');
   if (segments.length > 128) return false;
   for (const seg of segments) {
-    if (seg === '..' || UNSAFE_OBJECT_KEYS.has(seg)) {
+    if (seg === '..' || isUnsafeObjectKey(seg)) {
       return false;
     }
   }
@@ -89,6 +86,10 @@ export function createZipSafetyFilter(tracker: ZipSafetyTracker, directoryKeys?:
     const directory = name.endsWith('/');
     const key = directory ? name.slice(0, -1) : name;
     if (!isSafePath(name) || !key || key.includes('__MACOSX')) return false;
+    // Accept a conventional ./ wrapper. Never index or re-emit an empty or
+    // dot segment inside a subpack, even via a hidden directory marker.
+    if ((directory || /(?:^|\/)subpacks\//i.test(key)) &&
+        key.replace(/^(?:\.\/)+/, '').split('/').some(s => !s || s === '.')) return false;
     const size = file.size ?? 0;
     if (size > 0 && uncompressed > 50 * 1024 * 1024 && uncompressed / size > MAX_SAFE_COMPRESSION_RATIO) {
       throw createSafetyError('Suspicious compression ratio detected (possible Zip Bomb)');

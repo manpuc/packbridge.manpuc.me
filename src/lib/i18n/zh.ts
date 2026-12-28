@@ -44,7 +44,7 @@ const zh: Translation = {
 	subpackUnselected: "未选择的子包",
 	subpackBaseExcluded: "仅提取基础包时已排除",
 	subpackOverridden: "所选子包已覆盖基础文件",
-	subpackResults: "生成 pack.mcmeta 等文件或合并多个资源时，转换成功数可能与输入文件数不同。",
+	conversionCountNote: "转换数包含生成的文件。拆分或合并资源也会使转换数与输入文件数不同。",
 	autoDetected: "已自动检测",
 	uploadToAutoDetect: "上传文件以自动检测",
 
