@@ -1,22 +1,25 @@
 ---
 import type { Translation, Language } from "@/lib/i18n";
 import { getReportStrings, reportHref, APP_VERSION } from "@/lib/i18n/report";
+import { changelog } from "@/lib/i18n/changelog";
+import UpdateToast from "@/components/UpdateToast.astro";
 import LangToggle from "@/components/LangToggle";
 import ThemeToggle from "@/components/ThemeToggle";
 
 interface Props {
 	t: Translation;
-	lang?: string;
+	lang?: Language;
 }
 
 const { t, lang = "ja" } = Astro.props;
 const termsHref = `/${lang}/terms`;
-const rs = getReportStrings(lang as Language);
+const rs = getReportStrings(lang);
+const historyHref = `/${lang}/changelog`;
 ---
 
 <footer>
 	<div class="footer-controls">
-		<LangToggle initialLang={lang as Language} client:idle />
+		<LangToggle initialLang={lang} client:idle />
 		<ThemeToggle client:idle />
 	</div>
 
@@ -53,9 +56,13 @@ const rs = getReportStrings(lang as Language);
 			/>
 			<span class="developed-by">Developed by manpuc</span>
 		</a>
-		<span class="app-version">v{APP_VERSION}</span>
+		<a href={historyHref} class="app-version footer-link" data-astro-prefetch="tap">
+			v{APP_VERSION} · {changelog[lang].title}
+		</a>
 	</div>
 </footer>
+
+<UpdateToast lang={lang} href={historyHref} />
 
 <style>
 	.footer-controls {
@@ -83,9 +90,7 @@ const rs = getReportStrings(lang as Language);
 		width: 100%;
 	}
 	.app-version {
-		font-size: 12px;
-		color: var(--color-text-muted);
-		font-feature-settings: "tnum";
+		font-variant-numeric: tabular-nums;
 		letter-spacing: 0.02em;
 	}
 	@media (pointer: coarse) {
