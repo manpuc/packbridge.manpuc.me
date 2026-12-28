@@ -3,18 +3,18 @@ import type { Translation } from "./types";
 const en: Translation = {
 	title: "Free Minecraft Resource Pack & Texture Pack Converter | PackBridge",
 	heading: "PackBridge",
-	description: "Convert Minecraft resource packs and texture packs for free between Java Edition and Bedrock Edition. Everything happens in your browser; your files are never uploaded to a server.",
-	metaDescription: "Free online tool to convert Minecraft resource packs and texture packs between Java Edition and Bedrock Edition. Process files locally in your browser for maximum speed and privacy.",
-	h1Title: "Minecraft Resource Pack & Texture Pack Converter",
+	description: "Convert Minecraft resource packs and texture packs between Java and Bedrock, or update an older pack for a newer version. It’s free, and your files stay in your browser.",
+	metaDescription: "Convert Minecraft resource packs between Java and Bedrock for free. Update a texture pack or take it back to an older version in your browser.",
+	h1Title: "Minecraft resource pack and texture pack converter",
 
 	// SEO Content
 	introTitle: "What is PackBridge?",
-	introDescription: "PackBridge is a free online tool designed to convert Minecraft resource packs and texture packs between different editions (Java ⇄ Bedrock). It automates the complex process of remapping assets so you can use your favorite textures on any device.",
-	introFeaturesTitle: "Key Features",
-	introFeature1: "Local Processing: Your files never leave your computer. Conversion happens entirely within your web browser.",
-	introFeature2: "Bidirectional: Seamlessly convert resource packs and texture packs between Java and Bedrock editions.",
-	introFeature3: "Fast & Lightweight: Optimized for speed, allowing you to convert large resource packs in seconds.",
-	introFeature4: "Version Conversion: Supports updating from older versions to newer versions within the same edition. Perfect for pack porting.",
+	introDescription: "Use PackBridge to bring a favorite Minecraft pack to another edition or game version. You can port it between editions, update it or downgrade it for an older world.",
+	introFeaturesTitle: "What you can do",
+	introFeature1: "Convert packs from Java to Bedrock or from Bedrock to Java.",
+	introFeature2: "Update a pack or adapt it for an earlier version of the same edition.",
+	introFeature3: "Process files in your browser without sending pack data to a server.",
+	introFeature4: "Check the conversion report for textures and other assets that couldn’t be converted.",
 
 	directionJavaToBedrock: "Java → Bedrock",
 	directionBedrockToJava: "Bedrock → Java",

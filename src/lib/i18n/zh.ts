@@ -1,20 +1,20 @@
 import type { Translation } from "./types";
 
 const zh: Translation = {
-	title: "免费我的世界资源包与材质包转换器 | PackBridge",
+	title: "免费转换 Minecraft 我的世界资源包和材质包 | PackBridge",
 	heading: "PackBridge",
-	description: "在 Java 版和基岩版之间免费转换我的世界资源包与材质包。所有操作都在您的浏览器中完成；您的文件绝不会上传到服务器。",
-	metaDescription: "免费在线我的世界（Minecraft）资源包与材质包转换器。在 Java 版和基岩版（Bedrock）之间轻松转换，在浏览器本地处理，安全且快速。",
-	h1Title: "我的世界资源包 / 材质包转换器",
+	description: "在 Minecraft（我的世界）Java 版和基岩版之间转换资源包或材质包，也可以把旧版资源包更新到新版本。转换免费，文件在浏览器内处理。",
+	metaDescription: "在浏览器中免费转换我的世界 Java 版和基岩版的资源包与材质包。既能在两个版本之间移植，也能把资源包更新到新版或降级到旧版。",
+	h1Title: "我的世界资源包和材质包转换",
 
 	// SEO Content
 	introTitle: "什么是 PackBridge？",
-	introDescription: "PackBridge 是一款免费的在线工具，用于在不同版本的我的世界（Java ⇄ 基岩版）之间转换资源包与材质包。它自动化了复杂的资源映射过程，让您可以在任何设备上使用喜爱的材质。",
+	introDescription: "想在其他版本的 Minecraft 中继续使用喜欢的材质？用 PackBridge 就能在 Java 版和基岩版之间移植资源包，或根据游戏版本更新和降级资源包。",
 	introFeaturesTitle: "主要功能",
-	introFeature1: "本地处理：您的文件绝不会离开您的计算机。转换完全在您的网络浏览器中进行。",
-	introFeature2: "双向转换：支持 Java 版与基岩版之间资源包和材质包的双向无缝转换。",
-	introFeature3: "快速轻量：针对速度进行了优化，让您在几秒钟内完成大容量资源包的转换。",
-	introFeature4: "版本转换：支持在同一版本内从旧版本更新到新版本。非常适合资源包移植（Porting）。",
+	introFeature1: "在 Java 版和基岩版之间双向转换资源包。",
+	introFeature2: "在 Java 版或基岩版内为资源包升级或降级。",
+	introFeature3: "直接在浏览器中处理文件，无需把资源包数据上传到服务器。",
+	introFeature4: "在转换报告中查看未能转换的贴图和其他资源。",
 
 	directionJavaToBedrock: "Java → 基岩",
 	directionBedrockToJava: "基岩 → Java",

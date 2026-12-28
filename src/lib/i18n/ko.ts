@@ -1,20 +1,20 @@
 import type { Translation } from "./types";
 
 const ko: Translation = {
-	title: "마인크래프트 리소스 팩 & 텍스처 팩 무료 변환기 | PackBridge",
+	title: "마인크래프트 리소스 팩·텍스처 팩 무료 변환 | PackBridge",
 	heading: "PackBridge",
-	description: "마인크래프트 리소스 팩과 텍스처 팩을 자바 에디션과 베드락 에디션 간에 무료로 상호 변환합니다. 모든 변환은 브라우저 내에서 이루어지며, 파일이 서버로 전송되지 않습니다.",
-	metaDescription: "무료 온라인 마인크래프트(Minecraft) 리소스 팩 및 텍스처 팩 변환기. 자바와 베드락 에디션 간에 간편하게 변환하세요. 브라우저 로컬 처리로 안전하고 빠릅니다.",
-	h1Title: "마인크래프트 리소스 팩 / 텍스처 팩 변환기",
+	description: "마인크래프트 리소스 팩과 텍스처 팩을 자바 에디션과 베드락 에디션 간에 변환하거나 이전 버전의 팩을 새 버전에 맞게 업데이트하세요. 무료로 이용할 수 있고 파일은 브라우저에서 처리됩니다.",
+	metaDescription: "마인크래프트 자바와 베드락 간에 리소스 팩과 텍스처 팩을 무료로 변환하세요. 브라우저에서 새 버전으로 업데이트하거나 이전 버전으로 다운그레이드할 수 있습니다.",
+	h1Title: "마인크래프트 리소스 팩과 텍스처 팩 변환",
 
 	// SEO Content
 	introTitle: "PackBridge란?",
-	introDescription: "PackBridge는 마인크래프트의 서로 다른 에디션(자바 에디션 ⇄ 베드락 에디션) 간에 리소스 팩 및 텍스처 팩을 무료로 변환할 수 있는 온라인 도구입니다. 복잡한 파일 구조의 변환을 자동화하여 원하는 텍스처를 어떤 기기에서든 사용할 수 있게 해줍니다.",
-	introFeaturesTitle: "주요 특징",
-	introFeature1: "브라우저 내 처리: 파일은 서버로 전송되지 않으며 사용자의 브라우저 내에서 안전하게 처리됩니다.",
-	introFeature2: "상호 변환 지원: 자바 ⇄ 베드락 간 리소스 팩 및 텍스처 팩의 양방향 변환을 지원합니다.",
-	introFeature3: "빠르고 가벼움: 속도에 최적화되어 대용량 리소스 팩도 단 몇 초 만에 변환할 수 있습니다.",
-	introFeature4: "버전 변환: 같은 에디션 내에서 구버전에서 신버전으로의 업데이트를 지원합니다. 팩 포팅(Porting)에 최적입니다.",
+	introDescription: "좋아하는 팩을 다른 에디션이나 버전에서도 쓰고 싶을 때 이용하는 도구입니다. 팩을 다른 에디션으로 옮기거나 게임 버전에 맞게 업데이트 또는 다운그레이드할 수 있습니다.",
+	introFeaturesTitle: "주요 기능",
+	introFeature1: "자바에서 베드락으로, 베드락에서 자바로 양방향 변환할 수 있습니다.",
+	introFeature2: "같은 에디션에서 새 버전이나 이전 버전에 맞게 팩을 바꿀 수 있습니다.",
+	introFeature3: "팩 데이터를 서버에 보내지 않고 브라우저에서 처리합니다.",
+	introFeature4: "변환하지 못한 텍스처와 기타 요소는 변환 보고서에서 확인할 수 있습니다.",
 
 	directionJavaToBedrock: "Java → Bedrock",
 	directionBedrockToJava: "Bedrock → Java",
