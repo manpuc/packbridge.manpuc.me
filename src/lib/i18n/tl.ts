@@ -1,20 +1,20 @@
 import type { Translation } from "./types";
 
 const tl: Translation = {
-	title: "Libreng Minecraft Resource Pack & Texture Pack Converter | PackBridge",
+	title: "Libreng converter ng Minecraft resource pack at texture pack | PackBridge",
 	heading: "PackBridge",
-	description: "I-convert nang libre ang mga Minecraft resource pack at texture pack sa pagitan ng Java Edition at Bedrock Edition. Ang lahat ay nangyayari sa iyong browser; ang iyong mga file ay hindi kailanman ina-upload sa isang server.",
-	metaDescription: "Libreng online na tool para i-convert ang Minecraft resource packs at texture packs sa pagitan ng Java Edition at Bedrock Edition. Ligtas at mabilis sa iyong browser.",
-	h1Title: "Minecraft Resource Pack & Texture Pack Converter",
+	description: "Mag-convert ng resource pack o texture pack ng Minecraft mula Java papuntang Bedrock o pabalik. Puwede mo ring i-update ang lumang pack para sa mas bagong bersyon. Libre ito at sa browser mo pinoproseso ang mga file.",
+	metaDescription: "Mag-convert ng Minecraft pack nang libre sa pagitan ng Java at Bedrock. Mag-update o mag-downgrade ng texture pack sa browser mo.",
+	h1Title: "Pag-convert ng Minecraft resource pack at texture pack",
 
 	// SEO Content
 	introTitle: "Ano ang PackBridge?",
-	introDescription: "Ang PackBridge ay isang libreng online na tool para i-convert ang mga Minecraft resource pack at texture pack sa pagitan ng iba't ibang edisyon (Java ⇄ Bedrock). Awtomatiko nitong inaayos ang mga asset para magamit mo ang iyong paboritong textures sa anumang device.",
-	introFeaturesTitle: "Pangunahing Tampok",
-	introFeature1: "Lokal na Pagproseso: Ang iyong mga file ay hindi umaalis sa iyong computer. Ang conversion ay nangyayari sa loob ng iyong web browser.",
-	introFeature2: "Bidirectional: Madaling mag-convert ng resource pack at texture pack mula Java patungong Bedrock at Bedrock patungong Java.",
-	introFeature3: "Mabilis at Magaan: Optimized para sa bilis, na nagbibigay-daan sa iyo na mag-convert ng malalaking pack sa loob ng ilang segundo.",
-	introFeature4: "Conversion ng Bersyon: Sinusuportahan ang pag-update mula sa mas lumang mga bersyon patungo sa mas bagong mga bersyon sa loob ng parehong edisyon.",
+	introDescription: "Gamitin ang PackBridge kung gusto mong dalhin ang paborito mong pack sa ibang edisyon o bersyon ng Minecraft. Puwede mo itong ilipat sa kabilang edisyon, i-update o i-downgrade.",
+	introFeaturesTitle: "Mga puwede mong gawin",
+	introFeature1: "Maglipat ng pack mula Java papuntang Bedrock o mula Bedrock papuntang Java.",
+	introFeature2: "Iangkop ang pack sa mas bago o mas lumang bersyon ng parehong edisyon.",
+	introFeature3: "Mag-convert sa browser nang hindi ipinapadala sa server ang data ng pack.",
+	introFeature4: "Tingnan sa ulat kung aling mga texture at iba pang bahagi ng pack ang hindi na-convert.",
 
 	directionJavaToBedrock: "Java → Bedrock",
 	directionBedrockToJava: "Bedrock → Java",

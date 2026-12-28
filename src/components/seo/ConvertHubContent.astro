@@ -7,9 +7,7 @@ import {
 	getConvertHubHref,
 	getVersionPageHref,
 } from "@/lib/seo/version-pages";
-import {
-	getConvertHubCopy,
-} from "@/lib/seo/version-pages-i18n";
+import { getConvertHubCopy, getVersionPageLabel } from "@/lib/seo/version-pages-i18n";
 
 interface Props {
 	lang: Language;
@@ -19,9 +17,11 @@ const { lang } = Astro.props;
 const t = getTranslation(lang);
 const hubCopy = getConvertHubCopy(lang);
 const allPages = getAllVersionPages();
-const j2bPages = allPages.filter((p) => p.direction === "java-to-bedrock");
-const b2jPages = allPages.filter((p) => p.direction === "bedrock-to-java");
-const updatePages = allPages.filter((p) => p.direction === "java-to-java" || p.direction === "bedrock-to-bedrock");
+const directions = ["java-to-bedrock", "bedrock-to-java", "java-to-java", "bedrock-to-bedrock"] as const;
+const sections = directions.map((direction) => ({
+	...hubCopy.sections[direction],
+	pages: allPages.filter((p) => p.direction === direction),
+}));
 const homeHref = `/${lang}`;
 const hubHref = getConvertHubHref(lang);
 ---
@@ -49,80 +49,30 @@ const hubHref = getConvertHubHref(lang);
 		</header>
 
 		<div class="hub-body">
-			<section class="hub-section">
-				<div class="hub-section-header">
-					<h2 class="hub-section-title">{hubCopy.j2bHeading}</h2>
-					<p class="hub-section-sub">{hubCopy.j2bSub}</p>
-				</div>
-				<div class="pair-list">
-					{
-						j2bPages.map((spec) => (
-							<a
-								href={getVersionPageHref(lang, spec)}
-								class="pair-item"
-								data-astro-prefetch="tap"
-							>
-								<span class="pair-badge">
-									Java {spec.slugFrom} → Bedrock {spec.slugTo}
-								</span>
-								<span class="pair-arrow" aria-hidden="true">→</span>
-							</a>
-						))
-					}
-				</div>
-			</section>
+			{sections.map(({ heading, sub, pages }) => (
+				<>
+					<section class="hub-section">
+						<div class="hub-section-header">
+							<h2 class="hub-section-title">{heading}</h2>
+							<p class="hub-section-sub">{sub}</p>
+						</div>
+						<div class="pair-list">
+							{pages.map((spec) => (
+								<a
+									href={getVersionPageHref(lang, spec)}
+									class="pair-item"
+									data-astro-prefetch="tap"
+								>
+									<span class="pair-badge">{getVersionPageLabel(lang, spec)}</span>
+									<span class="pair-arrow" aria-hidden="true">→</span>
+								</a>
+							))}
+						</div>
+					</section>
 
-			<div class="flat-divider" role="separator"></div>
-
-			<section class="hub-section">
-				<div class="hub-section-header">
-					<h2 class="hub-section-title">{hubCopy.b2jHeading}</h2>
-					<p class="hub-section-sub">{hubCopy.b2jSub}</p>
-				</div>
-				<div class="pair-list">
-					{
-						b2jPages.map((spec) => (
-							<a
-								href={getVersionPageHref(lang, spec)}
-								class="pair-item"
-								data-astro-prefetch="tap"
-							>
-								<span class="pair-badge">
-									Bedrock {spec.slugFrom} → Java {spec.slugTo}
-								</span>
-								<span class="pair-arrow" aria-hidden="true">→</span>
-							</a>
-						))
-					}
-				</div>
-			</section>
-
-			<div class="flat-divider" role="separator"></div>
-
-			<section class="hub-section">
-				<div class="hub-section-header">
-					<h2 class="hub-section-title">{hubCopy.updateHeading}</h2>
-					<p class="hub-section-sub">{hubCopy.updateSub}</p>
-				</div>
-				<div class="pair-list">
-					{
-						updatePages.map((spec) => (
-							<a
-								href={getVersionPageHref(lang, spec)}
-								class="pair-item"
-								data-astro-prefetch="tap"
-							>
-								<span class="pair-badge">
-									{spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugTo}
-								</span>
-								<span class="pair-arrow" aria-hidden="true">→</span>
-							</a>
-						))
-					}
-				</div>
-			</section>
-
-			<div class="flat-divider" role="separator"></div>
+					<div class="flat-divider" role="separator"></div>
+				</>
+			))}
 
 			<section class="generic-cta-section">
 				<h2 class="hub-section-title">{hubCopy.backToGenericTitle}</h2>

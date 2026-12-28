@@ -1,20 +1,20 @@
 import type { Translation } from "./types";
 
 const de: Translation = {
-	title: "Kostenloser Minecraft Resource Pack & Texturenpack Konverter | PackBridge",
+	title: "Minecraft-Ressourcenpakete und Texturen kostenlos konvertieren | PackBridge",
 	heading: "PackBridge",
-	description: "Konvertieren Sie Minecraft Ressourcenpakete und Texturenpakete kostenlos zwischen Java und Bedrock Edition. Alles passiert in Ihrem Browser; Ihre Dateien werden nie auf einen Server hochgeladen.",
-	metaDescription: "Kostenloses Online-Tool zum Konvertieren von Minecraft Resource Packs und Texturenpaketen zwischen Java Edition und Bedrock Edition. Verarbeiten Sie Dateien lokal in Ihrem Browser.",
-	h1Title: "Minecraft Resource Pack & Texturenpack Konverter",
+	description: "Konvertieren Sie Minecraft-Ressourcenpakete und Texturenpakete zwischen Java und Bedrock oder aktualisieren Sie ein älteres Paket für eine neuere Version. Die Verarbeitung ist kostenlos und erfolgt im Browser.",
+	metaDescription: "Konvertieren Sie Minecraft-Pakete kostenlos zwischen Java und Bedrock. Im Browser können Sie Texturen aktualisieren oder für ältere Versionen anpassen.",
+	h1Title: "Konverter für Minecraft-Ressourcenpakete und Texturenpakete",
 
 	// SEO Content
 	introTitle: "Was ist PackBridge?",
-	introDescription: "PackBridge ist ein kostenloses Online-Tool zum Konvertieren von Minecraft Resource Packs und Texturenpaketen zwischen verschiedenen Editionen (Java ⇄ Bedrock). Es automatisiert den komplexen Prozess der Neuordnung von Assets.",
-	introFeaturesTitle: "Hauptmerkmale",
-	introFeature1: "Lokale Verarbeitung: Ihre Dateien verlassen nie Ihren Computer. Die Konvertierung findet vollständig in Ihrem Browser statt.",
-	introFeature2: "Bidirektional: Konvertieren Sie Ressourcenpakete und Texturenpakete nahtlos zwischen Java und Bedrock Editionen.",
-	introFeature3: "Schnell & Leichtgewicht: Auf Geschwindigkeit optimiert, sodass Sie große Packs in Sekundenschnelle konvertieren können.",
-	introFeature4: "Versionskonvertierung: Unterstützt das Aktualisieren von älteren Versionen auf neuere Versionen innerhalb derselben Edition. Perfekt für das Portieren von Packs.",
+	introDescription: "Mit PackBridge können Sie Ihr Lieblingspaket in eine andere Minecraft-Edition übertragen, für eine neue Version aktualisieren oder an eine ältere Version anpassen.",
+	introFeaturesTitle: "Was Sie mit PackBridge tun können",
+	introFeature1: "Pakete von Java zu Bedrock und von Bedrock zu Java übertragen.",
+	introFeature2: "Innerhalb einer Edition auf eine neuere oder ältere Version wechseln.",
+	introFeature3: "Dateien direkt im Browser verarbeiten, ohne Paketdaten an einen Server zu senden.",
+	introFeature4: "Im Bericht nachsehen, welche Texturen und anderen Inhalte sich nicht konvertieren ließen.",
 
 	directionJavaToBedrock: "Java → Bedrock",
 	directionBedrockToJava: "Bedrock → Java",

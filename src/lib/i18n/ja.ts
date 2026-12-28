@@ -1,20 +1,20 @@
 import type { Translation } from "./types";
 
 const ja: Translation = {
-	title: "マイクラ リソースパック・テクスチャパック 無料変換ツール | PackBridge",
+	title: "マイクラ リソースパック・テクスチャパック変換（無料） | PackBridge",
 	heading: "PackBridge",
-	description: "Minecraft のリソースパックやテクスチャパックを Java Edition と Bedrock Edition の間で無料で相互変換します。変換はすべてブラウザ内で行われ、ファイルがサーバーに送信されることはありません。",
-	metaDescription: "マイクラ（Minecraft）のJava版と統合版（Bedrock）の間でリソースパックやテクスチャパック（テクスチャ）を相互変換できる無料オンラインツールです。ブラウザ上で安全に、素早く変換できます。",
-	h1Title: "Minecraft リソースパック / テクスチャパック変換ツール",
+	description: "Minecraft（マイクラ）のリソースパックやテクスチャパックを、Java版と統合版（Bedrock）の間で変換したり、過去のバージョンから新しいバージョンへ更新したりできます。無料で、ファイルはブラウザ内で処理されます。",
+	metaDescription: "マイクラのリソースパックやテクスチャパックをJava版と統合版の間で無料で変換。ブラウザで新しいバージョンへの更新や過去のバージョンへのダウングレードもできます。",
+	h1Title: "マイクラのリソースパック・テクスチャパック変換",
 
 	// SEO Content
-	introTitle: "PackBridge とは？",
-	introDescription: "PackBridgeは、Minecraftの異なるエディション間（Java版 ⇄ 統合版）でリソースパックやテクスチャパック（テクスチャ）を無料で変換できるオンラインツールです。複雑なファイル構造の変換を自動化し、好みのテクスチャをどのデバイスでも使えるようにします。",
-	introFeaturesTitle: "主な特徴",
-	introFeature1: "ブラウザ完結：ファイルはサーバーに送信されず、手元のブラウザで安全に処理されます。",
-	introFeature2: "相互変換：Java版 ⇄ 統合版（Bedrock）でのリソースパック・テクスチャパックの双方向変換に対応。",
-	introFeature3: "高速・軽量：独自の最適化アルゴリズムにより、大容量のパックもスムーズに変換可能です。",
-	introFeature4: "バージョン変換：同じエディション内で古いバージョンから新しいバージョンへの更新にも対応。パックのポルティング（Porting）にも最適です。",
+	introTitle: "PackBridgeとは？",
+	introDescription: "お気に入りのリソースパックを別のエディションやバージョンでも使いたいときに役立つ変換ツールです。パックの移植（ポルティング）や、アップデート・ダウングレードに利用できます。",
+	introFeaturesTitle: "PackBridgeでできること",
+	introFeature1: "Java版から統合版へ、統合版からJava版へ、どちらの方向にも変換できます。",
+	introFeature2: "同じエディション内で新しいバージョンへ更新したり、過去のバージョン向けに変換したりできます。",
+	introFeature3: "パックのデータをサーバーに送らず、ブラウザ内で処理します。",
+	introFeature4: "変換できなかった素材は、変換後のレポートで確認できます。",
 
 	directionJavaToBedrock: "Java → Bedrock",
 	directionBedrockToJava: "Bedrock → Java",
