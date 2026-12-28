@@ -571,9 +571,14 @@ export async function convertBuffer(
     : undefined;
   const javaSprites = direction === 'java-to-bedrock' && targetSlots ? planJavaSpriteAliases(activeFiles(), sourcePackFormat) : undefined;
   const toBedrock = direction === 'java-to-bedrock';
+  // The oldest texture set emitted by generateBedrockTextureSetJson is 1.16.100.
+  // Keep the physical source maps intact before a single cube becomes four faces.
+  const holdBedrockMaterials = toBedrock && options.enablePbrConversion &&
+    compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 100]) < 0;
   const cube = 'assets/minecraft/textures/blocks/command_block.png';
   const command = sourceJavaVersion?.id === '1.8.0' && (toBedrock || changingJavaVersion)
-    ? expandCommandBlock(sourceFiles, packRoot, toBedrock, changingJavaVersion || !!targetSlots, !!options.enablePbrConversion,
+    ? expandCommandBlock(sourceFiles, packRoot, toBedrock, changingJavaVersion || !!targetSlots,
+        !!options.enablePbrConversion && !holdBedrockMaterials,
         !!(javaReferences?.referenced.has(cube) || javaSprites?.aliases.has(cube)))
     : undefined;
   if (command) filePaths = Object.keys(sourceFiles).filter(p => !p.endsWith('/')).sort();
@@ -1464,6 +1469,11 @@ export async function convertBuffer(
     }
     if (skipModelAsset?.(relativePath) || (foxAsset && !options.enableModelConversion)) {
       recordTrackedSkip(path, '3D Model conversion is disabled (Beta)', 'UNSUPPORTED_TARGET');
+      continue;
+    }
+
+    if (holdBedrockMaterials && classifyJavaLabPbrPath(relativePath.replace(/\.mcmeta$/i, ''))) {
+      holdOriginal(path, path.slice(packRoot.length), content, 'Texture sets require Bedrock 1.16.100 or later');
       continue;
     }
 
@@ -4364,7 +4374,7 @@ export async function convertBuffer(
       const pbrCapabilities =
         options.enablePbrConversion &&
           bedrockPbrSets.size > 0 &&
-          compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 0]) >= 0
+          compareBedrockVersion(targetBedrockVersion.minEngineVersion, [1, 16, 200]) >= 0
           ? ['raytraced']
           : undefined;
 

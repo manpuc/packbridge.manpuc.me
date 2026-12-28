@@ -681,7 +681,10 @@ it('keeps turtle and armadillo scutes distinct even when a nearest mapping alias
       for (const to of ['1.12.0', '1.26.70']) {
         const be = await run(v, to, { [path + '.png']: first, [path + '_n.png']: second }, { enablePbrConversion: true }, reverse);
         expect(be.out[turtle + '.png']).toEqual(first);
-        expect(be.out[turtle + '.texture_set.json']).toBeDefined();
+        if (to === '1.12.0') {
+          expect(be.out[turtle + '.texture_set.json']).toBeUndefined();
+          expect(be.out['packbridge-originals/' + path + '_n.png']).toEqual(second);
+        } else expect(be.out[turtle + '.texture_set.json']).toBeDefined();
         expect(read(be.out[catalog]).texture_data.turtle_shell_piece.textures).toBe(turtle);
         expect(be.out[other + '.png']).toBeUndefined();
       }
@@ -838,12 +841,21 @@ it('resolves the two 1.14 flowers by the Bedrock array or the flattened key, nev
     for (const version of ['1.12.0', '1.26.70']) {
       const be = await run('1.14.0', version, { [java + '.png']: first, [java + '_n.png']: second }, { enablePbrConversion: true });
       expect(be.out[bedrock + '.png']).toEqual(first);
-      expect(be.out[bedrock + '.texture_set.json']).toBeDefined();
+      if (version === '1.12.0') {
+        expect(be.out[bedrock + '.texture_set.json']).toBeUndefined();
+        expect(be.out['packbridge-originals/' + java + '_n.png']).toEqual(second);
+      } else expect(be.out[bedrock + '.texture_set.json']).toBeDefined();
       const entries = read(be.out[terrain]).texture_data;
       expect(version === '1.12.0' ? entries.red_flower.textures[9 + names.indexOf(name)] : entries[name].textures).toBe(bedrock);
       const back = await run(version, '1.14.0', be.out, { enablePbrConversion: true });
       expect(back.out[java + '.png']).toEqual(first);
-      expect(back.out[java + '_n.png']).toBeDefined();
+      if (version === '1.12.0') {
+        expect(back.out[java + '_n.png']).toBeUndefined();
+        const supplied = await run(version, '1.14.0', {
+          [bedrock + '.png']: first, [bedrock + '_normal.png']: second,
+        }, { enablePbrConversion: true });
+        expect(supplied.out[java + '_n.png']).toBeDefined();
+      } else expect(back.out[java + '_n.png']).toBeDefined();
       for (const old of ['1.12.2', '1.13.0']) {
         const missing = await run(version, old, { [bedrock + '.png']: first });
         expect(missing.report.convertedCount).toBe(0);
@@ -1809,11 +1821,19 @@ it.each(['1.9.0', '1.12.2', '1.13.0', '26.4.0', 'BE:1.12.0', 'BE:1.26.70'])('exp
   for (const reverse of [false, true]) {
     const { out, report } = await run('1.8.0', target, files, { enablePbrConversion: true, enableModelConversion: false }, reverse);
     expect(report.totalFiles).toBe(4);
+    if (target === 'BE:1.12.0') {
+      const map = singleCommand + '_n.png';
+      expect(out['packbridge-originals/' + map]).toEqual(files[map]);
+      expect(report.details.filter(d => d.filename === map)).toEqual([
+        expect.objectContaining({ status: 'skipped', warning: true, reason: expect.stringContaining('1.16.100') }),
+      ]);
+    }
     for (const role of ['front', 'back', 'side', 'conditional']) {
       const name = 'command_block_' + role;
       const stem = normalized + name;
       expect(out[stem + '.png']).toEqual(commandSheet);
-      expect(decodePngToRgbaSync(out[stem + (be ? '_normal.png' : '_n.png')])?.rgba[0]).toBe(119);
+      if (target === 'BE:1.12.0') expect(out[stem + '_normal.png']).toBeUndefined();
+      else expect(decodePngToRgbaSync(out[stem + (be ? '_normal.png' : '_n.png')])?.rgba[0]).toBe(119);
       if (be) {
         const key = name + (role === 'conditional' ? '_side' : '');
         expect(read(out[terrain]).texture_data[key].textures).toBe(stem);
@@ -2372,4 +2392,36 @@ it('changes only the slab faces that actually use the old underside key', async 
   const block = read(out['blocks.json']).quartz_slab;
   expect(block.textures).toEqual({ ...override, up: 'packbridge_quartz_slab_bottom' });
   expect(read(out[terrain]).texture_data[block.textures.up]?.textures).toBe(quartzBottom);
+});
+
+it.each(['1.12.0', '1.14.0', '1.16.0', '1.17.0', '1.20.0', '1.26.70'])('gates Java LabPBR by the target Bedrock texture set format in %s', async target => {
+  const src = tex + 'block/stone', dst = blocks + 'stone';
+  const supported = ['1.17.0', '1.20.0', '1.26.70'].includes(target);
+  const aux = { [src + '_n.png']: second, [src + '_s.png']: first, [src + '_n.png.mcmeta']: frame };
+  const files = { [src + '.png']: first, ...aux };
+  for (const reverse of [true, false]) {
+    const { out, report } = await run('1.21.5', 'BE:' + target, files, { enablePbrConversion: true }, reverse);
+    expect(out[dst + '.png']).toEqual(first);
+    const list = read(out['textures/textures_list.json']);
+    expect(list).toEqual(Object.keys(out).filter(p => /^textures\/.*\.(png|tga)$/.test(p)).sort());
+    expect(read(out['manifest.json']).capabilities).toEqual(supported ? ['raytraced'] : undefined);
+    if (supported) {
+      expect(decodePngToRgbaSync(out[dst + '_normal.png'])!.rgba[0]).toBe(144);
+      expect(out[dst + '_mer.png']).toBeDefined();
+      expect(read(out[dst + '.texture_set.json'])['minecraft:texture_set']).toMatchObject({
+        color: 'stone', normal: 'stone_normal', metalness_emissive_roughness: 'stone_mer',
+      });
+    } else {
+      expect(Object.keys(out).filter(p => p.startsWith(dst))).toEqual([dst + '.png']);
+      for (const [path, bytes] of Object.entries(aux)) {
+        expect(out['packbridge-originals/' + path]).toEqual(bytes);
+        expect(report.details.filter(d => d.filename === path)).toEqual([
+          expect.objectContaining({ status: 'skipped', warning: true, reason: expect.stringContaining('1.16.100') }),
+        ]);
+      }
+    }
+    const off = await run('1.21.5', 'BE:' + target, files, { enablePbrConversion: false }, reverse);
+    expect(off.out[dst + '.png']).toEqual(first);
+    expect(off.out[dst + '.texture_set.json']).toBeUndefined();
+  }
 });

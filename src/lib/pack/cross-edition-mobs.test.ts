@@ -1847,7 +1847,9 @@ for (const camel of [false, true]) {
       [equipment + '.png']: saddle, [equipment + '_n.png']: sheet(w, w, 61), [equipment + '_s.png']: sheet(w, w, 76),
     };
     for (const order of orders(input)) {
-      const { out, report } = await convert(true, order, { bedrock: version });
+      // Old targets cannot read the material. Still exercise the reverse import
+      // of packs that already supply the same channels as newer releases.
+      const { out, report } = await convert(true, order, { bedrock: v2Tack.includes(version) ? '1.18.0' : version });
       same(out, b + '.png', full);
       expect(channel(out[b + '_normal.png'], offset)).toBe(camel ? 62 : 61);
       expect(channel(out[b + '_normal.png'], 0)).toBe(48);
@@ -2109,3 +2111,23 @@ for (const forward of [true, false]) {
     }
   });
 }
+
+it.each(v2Tack)('keeps the horse color and archives LabPBR channels before Bedrock texture sets in %s', async bedrock => {
+  const { body, full, saddle } = mountFixture(1, false);
+  const j = je + 'horse/horse_black', gear = je + 'equipment/horse_saddle/saddle';
+  const b = be + 'horse2/horse_black';
+  const maps = { [j + '_n.png']: sheet(64, 64, 25), [j + '_s.png']: sheet(64, 64, 99),
+    [gear + '_n.png']: sheet(64, 64, 74), [gear + '_s.png']: sheet(64, 64, 85) };
+  for (const order of orders({ [j + '.png']: body, [gear + '.png']: saddle, ...maps })) {
+    const { out, report } = await convert(true, order, { java: '1.21.5', bedrock });
+    same(out, b + '.png', full);
+    expect(Object.keys(out).filter(p => p.startsWith(b))).toEqual([b + '.png']);
+    expect(report.skippedCount).toBe(4);
+    for (const [key, bytes] of Object.entries(maps)) {
+      expect(out['packbridge-originals/' + key]).toEqual(bytes);
+      expect(report.details.filter(d => d.filename === key)).toEqual([
+        expect.objectContaining({ status: 'skipped', warning: true, reason: expect.stringContaining('1.16.100') }),
+      ]);
+    }
+  }
+});

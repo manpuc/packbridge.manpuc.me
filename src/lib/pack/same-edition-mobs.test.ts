@@ -1539,3 +1539,55 @@ it('never mistakes an independent skin or an unsupported pig material for a sadd
     }
   }
 });
+
+it.each([true, false])('reports a pig saddle conflict only when both version names are present, upgrade=%s', async upgrade => {
+  const [a, b] = upgrade ? ['1.21.50', '1.26.50'] : ['1.26.50', '1.21.50'];
+  const { input, src, dst } = pigPair(1, upgrade);
+  const other = pigPair(1, !upgrade).input;
+  for (const reverse of [false, true]) {
+    const files = { ...input, [dst + '.tga']: other[dst + '.tga'] };
+    const { out, report } = await run('be', a, b, files, true, true, reverse);
+    for (const key of [src + '.tga', dst + '.tga']) {
+      expect(out[key]).toEqual(files[key]);
+      expect(report.details.filter(d => d.filename === key)).toEqual([
+        expect.objectContaining({ warning: true, reason: expect.stringContaining('both versions') }),
+      ]);
+    }
+  }
+});
+
+it.each([true, false])('holds inactive pig sheets without activating stale destination names, upgrade=%s', async upgrade => {
+  const [src, dst] = upgrade ? ['1.21.50', '1.26.50'] : ['1.26.50', '1.21.50'];
+  const { from, input, src: saddle } = pigPair(1, !upgrade);
+  const stone = 'textures/blocks/stone.png';
+  const alias = saddle + '.tga';
+  const maps = { [alias]: input[alias], [saddle + '_normal.png']: png,
+    [saddle + '.texture_set.json']: json({ 'minecraft:texture_set': { color: saddle, normal: saddle + '_normal' } }),
+    [from + '.png']: input[from + '.png'] };
+  const files = { [stone]: alt, ...maps, 'textures/textures_list.json': json([stone, ...Object.keys(maps), from, saddle]) };
+  for (const reverse of [true, false]) {
+    const { out, report } = await run('be', src, dst, files, true, true, reverse);
+    expect(JSON.parse(strFromU8(out['textures/textures_list.json']))).toEqual([stone]);
+    for (const [path, bytes] of Object.entries(maps)) {
+      expect(out[path]).toBeUndefined();
+      expect(out['packbridge-originals/' + path]).toEqual(bytes);
+      expect(report.details.filter(d => d.filename === path)).toEqual([
+        expect.objectContaining({ status: 'skipped', warning: true, reason: expect.stringMatching(/inactive pig.*expected/i) }),
+      ]);
+    }
+    const lone = await run('be', src, dst, { [stone]: alt, [alias]: input[alias] }, true, false, reverse);
+    expect(lone.out[alias]).toBeUndefined();
+    expect(lone.out['packbridge-originals/' + alias]).toEqual(input[alias]);
+    expect(lone.report.skippedCount).toBe(1);
+    const only = await run('be', src, dst, { [alias]: input[alias] }, true, true, reverse);
+    expect(only.report.convertedCount).toBe(0);
+    expect(only.out).toEqual({});
+    for (const model of [true, false, null]) {
+      const custom: Record<string, Uint8Array> = model
+        ? { 'render_controllers/test.json': json({ render_controllers: { 'controller.render.saddle': {} } }) } : {};
+      const keep = await run('be', src, dst, { [stone]: alt, [alias]: input[alias], ...custom }, model, true, reverse);
+      expect(keep.out[alias]).toEqual(input[alias]);
+      expect(keep.report.details.find(d => d.filename === alias)?.reason).not.toMatch(/both versions/i);
+    }
+  }
+});

@@ -690,10 +690,19 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
     const changes = new Map<string, Uint8Array>();
     const ambiguous = (pig || muzzle) && (!hasColor ||
       new Set(primary.map(f => f.suffix.replace(/\.(?:png|tga)$/, ''))).size !== primary.length);
+    const mounted = pigSaddle?.from === from;
     if (pig) {
-      if (customPig || bindings.identifiers.has('minecraft:pig')) warning = custom;
-      else if (files.length !== primary.length) warning = 'Pig textures for both versions supplied; originals kept';
-      else if (ambiguous) warning = 'Missing or ambiguous pig texture or material; original files kept';
+      if (customPig || bindings.identifiers.has('minecraft:pig') || (mounted && customSaddle)) warning = custom;
+      else if (!primary.length && !warning) {
+        // The unused source name would silently become active in the destination.
+        for (const { path } of files) {
+          plan.set(path, { target: path, archive: true, skip: 'Inactive pig sheet or companion. Expected ' + from });
+          moves.set(path, null);
+          if (/\.(png|tga)$/.test(path)) moves.set(path.slice(0, -4), null);
+        }
+        continue;
+      } else if (files.length !== primary.length && !warning) warning = 'Pig textures for both versions supplied; originals kept';
+      else if (ambiguous) warning ??= 'Missing or ambiguous pig texture or material; original files kept';
       else warning ??= plan.get(from + '.texture_set.json')?.warning;
     }
     if (muzzle) {
@@ -772,12 +781,10 @@ export function planSameEditionMobs(edition: 'java' | 'bedrock', input: string |
         }
       }
     }
-    const mounted = pigSaddle?.from === from;
     if (pig && !warning) {
       if (mounted) {
         const skin = pigBody;
-        if (customSaddle) warning = custom;
-        else if (!skin || skin.files.some(f => plan.get(f.path)?.target !== skin.to + f.suffix)) {
+        if (!skin || skin.files.some(f => plan.get(f.path)?.target !== skin.to + f.suffix)) {
           warning = 'Pig saddle requires a compatible body selected for the same version; originals kept';
         } else warning = pigSaddleCanvas(primary, skin.files, src > dst, changes);
       } else if (!pigCanvas(primary, src > dst, changes, pigOriginals)) warning = layout;
