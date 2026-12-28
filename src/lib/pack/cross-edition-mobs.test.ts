@@ -2344,3 +2344,29 @@ it.each(v2Tack)('keeps the horse color and archives LabPBR channels before Bedro
     }
   }
 });
+
+it.each(['1.26.50', '1.26.60', '1.26.70'])('selects the referenced riptide layer before resolving competing formats on %s', async bedrock => {
+  const path = be + 'trident_riptide';
+  for (const bad of [false, true]) {
+    const input = { [path + '.png']: sheet(64, 64, 31), [path + '.tga']: bad ? new Uint8Array(2) : sheet(64, 64, 71, 127, true) };
+    for (const files of orders(input)) {
+      const { out, report } = await convert(false, files, { bedrock, java: '1.16.2' });
+      same(out, je + 'trident_riptide.png', input[path + (bad ? '.png' : '.tga')]);
+      const other = path + (bad ? '.tga' : '.png');
+      expect(out['packbridge-originals/' + other]).toEqual(input[other]);
+      expect(report.details.filter(d => d.filename === other)).toMatchObject([{ status: 'skipped', warning: true }]);
+    }
+  }
+});
+
+it('keeps both competing riptide originals if there is no verified reference', async () => {
+  const path = be + 'trident_riptide';
+  const input = { [path + '.png']: sheet(64, 64, 31), [path + '.tga']: sheet(64, 64, 71, 127, true) };
+  const { out, report } = await convert(false, { ...input, 'textures/blocks/stone.png': sheet(16, 16, 9) },
+    { bedrock: '1.21.50', java: '1.16.2' });
+  expect(out[je + 'trident_riptide.png']).toBeUndefined();
+  for (const [name, bytes] of Object.entries(input)) {
+    expect(out['packbridge-originals/' + name]).toEqual(bytes);
+    expect(report.details.find(d => d.filename === name)).toMatchObject({ status: 'skipped', warning: true });
+  }
+});

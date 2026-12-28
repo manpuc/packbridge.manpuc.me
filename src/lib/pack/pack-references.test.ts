@@ -2730,3 +2730,63 @@ it('archives single-face fletching strips, their channels and idle defaults befo
     expect(read(out[tex + 'block/fletching_table_top_n.png.mcmeta']).animation.frametime).toBe(7);
   }
 });
+
+it('archives unbound particles and unsupported LabPBR maps at their physical layer paths', async () => {
+  const bedrock = 'subpacks/hi/textures/blocks/straw_bed_particle.png';
+  const dust = 'ov/' + tex + 'particle/straw_bed_particle.png';
+  const map = 'ov/' + tex + 'block/stone_n.png';
+  for (const reverse of [false, true]) {
+    const fromBedrock = await run('BE:1.26.70', '26.4.0', {
+      'manifest.json': json({ format_version: 2, header: { min_engine_version: [1, 26, 70] },
+        modules: [{ type: 'resources' }], subpacks: [{ folder_name: 'hi', name: 'High' }] }),
+      [bedrock]: second, 'textures/blocks/stone.png': first,
+    }, {}, reverse);
+    const files = {
+      'pack.mcmeta': json({ pack: { pack_format: 55 }, overlays: { entries: [{ directory: 'ov', formats: 55 }] } }),
+      [dust]: second, [map]: second, [tex + 'block/stone.png']: first,
+    };
+    const old = await run('1.21.5', 'BE:1.16.0', files, { enablePbrConversion: true }, reverse);
+    const current = await run('1.21.5', 'BE:1.26.70', files, { enablePbrConversion: true }, reverse);
+    expect(current.out['textures/blocks/stone_normal.png']).toBeDefined();
+    for (const [result, name] of [[fromBedrock, bedrock], [old, dust], [old, map], [current, dust]] as const) {
+      const dest = 'packbridge-originals/' + name;
+      expect(result.report.details.filter(d => d.filename === name)).toMatchObject([
+        { status: 'skipped', warning: true, outputPath: dest },
+      ]);
+      expect(result.out[dest]).toEqual(second);
+      expect(result.out[dest.replace(/(?:subpacks\/hi|ov)\//, '')]).toBeUndefined();
+    }
+  }
+});
+
+it.each(['BE:1.26.70', '26.1.0'])('keeps inactive Java items/trident off the vanilla icon path for %s', async to => {
+  const plural = tex + 'items/trident';
+  const icon = tex + 'item/trident.png';
+  const items = { [plural + '.png']: first, [plural + '.png.mcmeta']: frame, [plural + '_n.png']: second };
+  const target = to.startsWith('BE:') ? 'textures/items/trident.png' : icon;
+  for (const reverse of [false, true]) for (const both of [false, true]) {
+    const files = { [tex + 'block/stone.png']: first, ...items, ...(both && { [icon]: second }) };
+    const { report, out } = await run('1.21.5', to, files, { enablePbrConversion: true }, reverse);
+    expect(out[target]).toEqual(both ? second : undefined);
+    expect(out[target + '.mcmeta']).toBeUndefined();
+    for (const [name, bytes] of Object.entries(items)) {
+      expect(out['packbridge-originals/' + name]).toEqual(bytes);
+      expect(report.details.find(d => d.filename === name)).toMatchObject({ status: 'skipped', warning: true });
+    }
+  }
+});
+
+it('keeps custom references to items/trident independent of the vanilla item/trident', async () => {
+  const model = root + 'models/item/diamond_sword.json';
+  const files = {
+    [model]: json({ parent: 'item/generated', textures: { layer0: 'items/trident' } }),
+    [tex + 'items/trident.png']: first,
+    [tex + 'item/trident.png']: second,
+    'assets/custom/textures/items/trident.png': first,
+  };
+  for (const to of ['1.21.5', '26.1.0']) {
+    const { out } = await run('1.21.5', to, files);
+    expect(read(out[model]).textures.layer0).toBe('items/trident');
+    for (const [k, bytes] of Object.entries(files)) if (k.endsWith('.png')) expect(out[k]).toEqual(bytes);
+  }
+});

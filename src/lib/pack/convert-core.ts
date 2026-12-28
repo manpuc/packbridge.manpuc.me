@@ -171,6 +171,7 @@ const MEDIA_EXTENSIONS = new Set(['.png', '.ogg', '.mp3', '.fsb', '.jpg', '.jpeg
 const PLAIN_SHIELD = 'assets/minecraft/textures/entity/shield/shield_base_nopattern';
 const FLAT_SHIELD = 'assets/minecraft/textures/entity/shield_base_nopattern';
 const INVALID_BE_SHIELD = /^textures\/entity\/(?:shield\/)?shield_base(?:_nopattern)?(?:_(?:normal|mers?|heightmap)(?:_weak)?|\.texture_set)?\.(?:png|tga|json(?:\.json)?)$/i;
+const SNOW_SIDE = 'textures/blocks/grass_side_snowed.png';
 // One Bedrock sheet serves multiple kinds of precipitation. The old
 // rain.png mapping is not a UV conversion, in either direction.
 const WEATHER = /^(?:assets\/minecraft\/)?textures\/environment\/(?:weather|rain|snow)(?:(?:_(?:[ns]|normal|mers?|heightmap)(?:_weak)?)?\.(?:png|tga)(?:\.mcmeta)?|\.texture_set\.json(?:\.json)?)$/i;
@@ -228,7 +229,7 @@ export async function convertBuffer(
     sourceFiles = normalizedFiles;
   }
   const targetFiles: Zippable = Object.create(null);
-  const heldOriginals: [string, Uint8Array, ConversionResult][] = [];
+  const heldOriginals: [bytes: Uint8Array, detail: ConversionResult, archiveName?: string][] = [];
 
   const report: PackReport = {
     totalFiles: 0,
@@ -278,10 +279,10 @@ export async function convertBuffer(
     if (evidence) zeroConversionEvidence.set(detail, evidence);
     trackedSkipDetails.set(filename, detail);
   };
-  const holdOriginal = (path: string, relativePath: string, content: Uint8Array, reason: string) => {
+  const holdOriginal = (path: string, content: Uint8Array, reason: string) => {
     recordTrackedSkip(path, reason, 'UNSUPPORTED_TARGET', true);
     const detail = trackedSkipDetails.get(path);
-    if (detail) heldOriginals.push([relativePath, content, detail]);
+    if (detail) heldOriginals.push([content, detail]);
   };
   const deferTrackedSkip = (
     filename: string,
@@ -416,7 +417,7 @@ export async function convertBuffer(
   const holdInvalidImage = (path: string, content: Uint8Array, reason: string) => {
     const source = overlaySources?.get(path) ?? path;
     const detail = recordClassifiedSkip(source, reason, 'FORMAT_OR_DECODE_FAILED', true);
-    heldOriginals.push([source.slice(packRoot.length), content, detail]);
+    heldOriginals.push([content, detail]);
   };
   // Exclude disguised textures before atlas and PBR discovery. Otherwise
   // the browser can consume a JPEG as a normal map and count the source twice.
@@ -458,7 +459,12 @@ export async function convertBuffer(
         direction === 'java-to-bedrock' ? targetBedrockVersion : targetJavaVersion, shouldSplitLegacyJavaGui, shouldComposeLegacyJavaGui)
     : undefined;
 
+  // Tridents postdate Java's plural folders. A supplied model can still
+  // name that file explicitly. Keep its reference distinct from item/trident.
+  const customTridentIcon = (path: string) => changingJavaVersion && sourcePackFormat >= 4 &&
+    targetJavaVersion.packFormat >= 4 && /^assets\/minecraft\/textures\/items\/trident(?:_[ns])?\.png(?:\.mcmeta)?$/.test(path);
   const formatTargetJavaPath = (jPath: string): string => {
+    if (customTridentIcon(jPath)) return jPath;
     if (direction === 'java-to-java' && !changingJavaVersion && /^assets\/minecraft\/textures\/(?:blocks?|items?)\//.test(jPath)) return jPath;
     if (direction === 'bedrock-to-java' || changingJavaVersion) {
       jPath = javaTextureForFormat(jPath, targetJavaVersion.packFormat, targetJavaVersion.id);
@@ -853,7 +859,10 @@ export async function convertBuffer(
       // whether it came from a root texture_set or a selected subpack.
       const modelSet = indexedSheet && options.enableModelConversion &&
         /^textures\/entity\/(?:sheep\/sheep|trident(?:_riptide)?)\.png$/.test(groupKey);
-      const snowSet = groupKey === 'textures/blocks/grass_side_snowed.png' && !direct;
+      // The two inputs to the snow composite must both honor explicit
+      // colors, even when the root also supplies a same-stem PNG.
+      const snowSet = groupKey === SNOW_SIDE || (groupKey === 'textures/blocks/dirt.png' &&
+        bedrockActiveFiles.has('textures/blocks/grass_side_snowed.texture_set.json'));
       const layerMaterial = (modelSet || snowSet || layerScope && layerImages.materials.has(groupKey)) &&
         !blockFace && !bedrockWater?.bindings.has(groupKey) && !bedrockAtlas?.held.has(groupKey) &&
         !bedrockAtlas?.hidden.has(groupKey);
@@ -879,7 +888,8 @@ export async function convertBuffer(
       const missing = (!colorHit && !parsedTs?.colorUniform) || (parsedTs?.normal && !normHit) ||
         (parsedTs?.heightmap && !hHit) || (parsedTs?.mer && !merHit);
       const invalidSet = layerMaterial && (oldLayer ? 'Texture sets require Bedrock 1.16.100 or later'
-        : parsedTs?.conflictingMer ? 'Invalid texture_set. MER and MERS cannot both be active'
+        : !parsedTs?.color && !parsedTs?.colorUniform ? 'Invalid texture_set. Expected a color image or four color channels'
+        : parsedTs.conflictingMer ? 'Invalid texture_set. MER and MERS cannot both be active'
         : unreadable ? 'Unreadable texture_set reference. No maps attached to the fallback'
         : badHeight ? 'Unsupported texture_set heightmap for this object or normal map'
         : actor && parsedTs?.colorUniform ? 'Uniform actor color has no verified UV layout. Kept the fallback image'
@@ -1307,16 +1317,17 @@ export async function convertBuffer(
 
     // Resolve the winning color before processing its animations or LabPBR
     // maps. The file index remains available after earlier bytes are released.
-    const unavailable = (crossEdition || changingJavaVersion) &&
+    const customIcon = customTridentIcon(relativePath) && javaReferences?.referenced.has('assets/minecraft/textures/items/trident.png');
+    const unavailable = (crossEdition || changingJavaVersion) && !customIcon &&
       unavailableEntityRole(relativePath, fromJava ? sourcePackFormat : undefined, toBedrock ? undefined : targetJavaVersion.packFormat);
     if (unavailable) {
-      holdOriginal(path, reportSource(path).slice(packRoot.length), content, unavailable);
+      holdOriginal(path, content, unavailable);
       continue;
     }
     const mob = sameEditionMobs?.get(relativePath);
     if (mob?.skip) {
       const detail = recordClassifiedSkip(path, mob.skip, 'UNSUPPORTED_TARGET', true);
-      if (mob.archive) heldOriginals.push([relativePath.replace(/^assets\/minecraft\/textures\/entity\//, ''), content, detail]);
+      if (mob.archive) heldOriginals.push([content, detail, relativePath.replace(/^assets\/minecraft\/textures\/entity\//, '')]);
       continue;
     }
     const spriteBase = (javaSprites || toBedrock && equipment?.aliases.size) && relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
@@ -1327,7 +1338,7 @@ export async function convertBuffer(
       recordTrackedSkip(path, 'Java item or block selects a different model texture', 'UNSUPPORTED_TARGET', true);
       continue;
     }
-    if (javaSourcePaths && !mob && !spriteRole) {
+    if (javaSourcePaths && !mob && !spriteRole && !customIcon) {
       // Up to 1.21.2 these UI placeholders live in item/. Resolve them
       // before ordinary item/PBR handling can emit an orphan texture set.
       const slot = javaSlotItem(relativePath);
@@ -1402,12 +1413,12 @@ export async function convertBuffer(
     }
 
     if (crossEdition && WEATHER.test(relativePath)) {
-      holdOriginal(path, reportSource(path).slice(packRoot.length), content, WEATHER_WARNING);
+      holdOriginal(path, content, WEATHER_WARNING);
       continue;
     }
     const scene = scenes.get(relativePath);
     if (scene) {
-      if ('hold' in scene) holdOriginal(path, reportSource(path).slice(packRoot.length), content, scene.hold);
+      if ('hold' in scene) holdOriginal(path, content, scene.hold);
       else if ('mergedInto' in scene) {
         report.details.push({ filename: path, status: 'converted', outputPath: scene.mergedInto, reason: 'Merged into a shared sheet' });
       } else {
@@ -1416,7 +1427,7 @@ export async function convertBuffer(
           const detail = targetFileDetails.get(Object.keys(scene.files)[0])!;
           detail.warning = true;
           detail.reason = scene.warning;
-          if (scene.keep) heldOriginals.push([layerImages ? reportSource(path).slice(packRoot.length) : relativePath, content, detail]);
+          if (scene.keep) heldOriginals.push([content, detail]);
         }
       }
       continue;
@@ -1462,7 +1473,7 @@ export async function convertBuffer(
     const atlasSlot = direction === 'bedrock-to-java' ? bedrockAtlas?.bound.get(atlasPath) : undefined;
     if (layerImages && /^textures\/blocks?\/(?:dirt|grass_side_snowed)\.png$/.test(atlasSlot?.canonical ?? atlasPath) &&
         !bedrockAtlas?.held.has(atlasPath) && !decodeImageToRgbaSync(content)) {
-      holdOriginal(path, reportSource(path).slice(packRoot.length), content, 'Unreadable dirt or snowy grass image. Not used for composition');
+      holdOriginal(path, content, 'Unreadable dirt or snowy grass image. Not used for composition');
       continue;
     }
     if (changingBedrockVersion) {
@@ -1480,7 +1491,7 @@ export async function convertBuffer(
       const base = color ?? relativePath.replace(/\.mcmeta$/, '');
       const role = (color && bedrockAtlas?.bound.get(color.toLowerCase())?.canonical) ?? atlasSlot?.canonical ?? base;
       if (unboundBlockParticle(role)) {
-        holdOriginal(path, relativePath, content, 'Block particle in an unbound folder. Kept outside the active atlas');
+        holdOriginal(path, content, 'Block particle in an unbound folder. Kept outside the active atlas');
         continue;
       }
       const required = displayTextureFormat(role);
@@ -1505,7 +1516,7 @@ export async function convertBuffer(
     }
 
     if (holdBedrockMaterials && classifyJavaLabPbrPath(relativePath.replace(/\.mcmeta$/i, ''))) {
-      holdOriginal(path, path.slice(packRoot.length), content, 'Texture sets require Bedrock 1.16.100 or later');
+      holdOriginal(path, content, 'Texture sets require Bedrock 1.16.100 or later');
       continue;
     }
 
@@ -1585,7 +1596,7 @@ export async function convertBuffer(
         /^(?:assets\/minecraft\/)?textures\/entity\/zombie\/(?:zombie|husk)\.(?:png|tga)$/i.test(relativePath);
       if (direction === 'bedrock-to-java' && options.enableModelConversion && adultSheep && !adultSheet) {
         const source = reportSource(path);
-        holdOriginal(path, source.slice(packRoot.length), layerOriginals.get(source) ?? content,
+        holdOriginal(path, layerOriginals.get(source) ?? content,
           'Unverified Bedrock sheep layout. A combined body and wool sheet cannot be used as the Java body');
         continue;
       }
@@ -1760,7 +1771,7 @@ export async function convertBuffer(
         const materialWarning = unsupportedMaterialMaps.get(lowerRel);
         if (!pbrClaim && !colorClaim && materialWarning) {
           if (materialWarning === WEATHER_WARNING || materialWarning === SCENE_MATERIAL_WARNING || materialWarning === layerAliasWarning) {
-            holdOriginal(path, reportSource(path).slice(packRoot.length), content, materialWarning);
+            holdOriginal(path, content, materialWarning);
           } else recordTrackedSkip(path, materialWarning, 'UNSUPPORTED_TARGET', true);
           continue;
         }
@@ -1774,7 +1785,7 @@ export async function convertBuffer(
         const legacyChannel = oldLayer && pbrInfo && layerImages?.materials.has(pbrInfo.baseBedrockTexturePath.toLowerCase());
         const preserve = held ?? (legacyChannel ? 'Texture sets require Bedrock 1.16.100 or later' : inactive);
         if (preserve && !water) {
-          holdOriginal(path, reportSource(path).slice(packRoot.length), content, preserve);
+          holdOriginal(path, content, preserve);
           continue;
         }
         if (!water && !atlasSlot && !pbrInfo && bedrockAtlas?.hidden.has(atlasPath)) {
@@ -2452,7 +2463,7 @@ export async function convertBuffer(
         targetPath = formatTargetJavaPath(targetPath);
         if (toLegacyCube && unsupportedCommandState(targetPath) &&
             !javaReferences?.referenced.has(relativePath.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png'))) {
-          holdOriginal(path, relativePath, content, 'Java 1.8 has no conditional state, chain or repeating command block');
+          holdOriginal(path, content, 'Java 1.8 has no conditional state, chain or repeating command block');
           continue;
         }
         if (direction === 'bedrock-to-java' && !reference && !vanillaTextureWarning && missingSprite(targetPath)) {
@@ -3135,7 +3146,7 @@ export async function convertBuffer(
         if (direction === 'bedrock-to-java' && /\/(?:grass_block_snow|grass_side_snowed)\.png$/.test(targetPath)) {
           snowSource = content;
         }
-        if (mob?.archive) heldOriginals.push([relativePath.replace(/^assets\/minecraft\/textures\/entity\//, ''), content, detail]);
+        if (mob?.archive) heldOriginals.push([content, detail, relativePath.replace(/^assets\/minecraft\/textures\/entity\//, '')]);
         const extra = sound?.extraDefinition ?? javaReference?.extraDefinition;
         if (extra && !targetFiles[extra.path]) {
           targetFiles[extra.path] = [extra.bytes, { level: getFileCompressionLevel(extra.path) }];
@@ -3732,6 +3743,13 @@ export async function convertBuffer(
   // Bedrock -> Java PBR Composition Phase (texture_set.json + MER/MERS/Normal/Heightmap -> LabPBR _s/_n)
   if (direction === 'bedrock-to-java' && pendingBedrockPbrGroups.size > 0) {
     const convertedMerCache = new Map<string, Uint8Array | null>();
+    // A dirt alias may itself be resolved here. Generate constant snow
+    // after it, regardless of capitalization or archive order.
+    const snow = pendingBedrockPbrGroups.get(SNOW_SIDE);
+    if (snow?.colorUniform) {
+      pendingBedrockPbrGroups.delete(SNOW_SIDE);
+      pendingBedrockPbrGroups.set(SNOW_SIDE, snow);
+    }
     for (const group of pendingBedrockPbrGroups.values()) {
       const primaryGroupSrc =
         group.textureSetSourcePath ||
@@ -3806,7 +3824,9 @@ export async function convertBuffer(
           (reference?.model === 'cow' || reference?.model === 'mooshroom');
         const entity = options.enableModelConversion && isVanillaEntityTexture(group.baseBedrockTexturePath.toLowerCase());
         const bed = isBedSheet(role);
-        const checkMaterial = !!atlasSlot || layerImages?.materials.has(material);
+        const layerMaterial = layerImages?.materials.has(material) ||
+          material === SNOW_SIDE && !!group.colorUniform;
+        const checkMaterial = !!atlasSlot || layerMaterial;
         const checkLayout = bed || checkMaterial || !!water || !!reference || !!display || entity || zombie || villager || group.baseBedrockTexturePath.toLowerCase() === 'textures/entity/shield.png';
         let producedAny = false;
 
@@ -3842,8 +3862,14 @@ export async function convertBuffer(
               else deferTrackedSkip(group.colorAliasFile.sourcePath, 'Failed to decode Bedrock PBR color texture');
             }
           } else if (group.colorUniform && !entity && !display && !bed) {
-            const channel = layerImages?.materials.has(material) && (group.normalFile ?? group.merFile ?? group.heightmapFile);
-            const dims = channel && (getPngDimensions(channel.bytes) ?? (channel.isTga && decodeTgaToRgba(channel.bytes)));
+            const channel = layerMaterial && (group.normalFile ?? group.merFile ?? group.heightmapFile);
+            let dims = channel && (getPngDimensions(channel.bytes) ?? (channel.isTga && decodeTgaToRgba(channel.bytes)));
+            // A constant has no texel grid of its own. Preserve the winning
+            // dirt frame beneath translucent snow, including its fine detail.
+            if (!channel && material === SNOW_SIDE && group.colorUniform[3] < 250) {
+              const soil = javaOutputPngDims.get(formatTargetJavaPath('assets/minecraft/textures/block/dirt.png'));
+              if (soil) dims = { width: soil.width, height: soil.height % soil.width === 0 ? soil.width : soil.height };
+            }
             const { width, height } = dims || { width: 16, height: 16 };
             const colorPng = synthesizeUniformColorPng(width, height, group.colorUniform);
             if (colorPng) {
@@ -4083,7 +4109,7 @@ export async function convertBuffer(
         if (!detail || !snowSource) return;
         detail.warning = true;
         detail.reason = (detail.reason ? detail.reason + '. ' : '') + reason;
-        heldOriginals.push([reportSource(detail.filename).slice(packRoot.length), snowSource, detail]);
+        heldOriginals.push([snowSource, detail]);
       };
       let fallback = false;
       try {
@@ -4834,12 +4860,12 @@ export async function convertBuffer(
   // Keep failed material channels (including incompatible UV/size) only
   // after resolving all owners. One alias may have another valid use.
   if (layerOriginals.size) {
-    for (const [, , detail] of heldOriginals) layerOriginals.delete(detail.filename);
+    for (const [, detail] of heldOriginals) layerOriginals.delete(detail.filename);
     for (const detail of report.details) if (detail.status === 'converted') layerOriginals.delete(detail.filename);
     for (const detail of report.details) {
       const bytes = layerOriginals.get(detail.filename);
       if (bytes && detail.status === 'skipped' && detail.warning) {
-        heldOriginals.push([detail.filename.slice(packRoot.length), bytes, detail]);
+        heldOriginals.push([bytes, detail]);
         layerOriginals.delete(detail.filename);
       }
     }
@@ -4850,7 +4876,7 @@ export async function convertBuffer(
   for (const [path, bytes, reason] of [...(command?.held ?? []), ...replacedColors]) {
     const input = overlaySources?.get(path) ?? path;
     const detail = recordClassifiedSkip(input, reason, 'UNSUPPORTED_TARGET', true);
-    heldOriginals.push([input.slice(packRoot.length), bytes, detail]);
+    heldOriginals.push([bytes, detail]);
   }
 
   // Never let an incompatible original override the renderer or count as
@@ -4859,8 +4885,10 @@ export async function convertBuffer(
     const used = new Set(Object.keys(targetFiles).map(key => key.split('/', 1)[0].toLowerCase()));
     let folder = 'packbridge-originals';
     for (let i = 2; used.has(folder); i++) folder = 'packbridge-originals-' + i;
-    for (const [name, bytes, detail] of heldOriginals) {
-      const path = folder + '/' + name;
+    // Use the same physical layer as the final report. Only the separate
+    // legacy mob archive uses a shortened name.
+    for (const [bytes, detail, name] of heldOriginals) {
+      const path = folder + '/' + (name ?? detail.filename.slice(packRoot.length));
       targetFiles[path] = [bytes, { level: getFileCompressionLevel(path) }];
       if (detail.status === 'skipped') detail.outputPath = path;
       detail.reason += ' Original stored outside assets at ' + path;

@@ -33,6 +33,10 @@
 | [26.1](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-1) 以降の検査版 | 本体・激流 | 上記2枚を `entity/trident/` 直下へ |
 | 1.13 以降の検査版 | アイコン | `item/trident.png`。モデル設定とは独立 |
 
+[1.13](https://github.com/InventivetalentDev/minecraft-assets/blob/b42fce915639d94144c62fffe940b000b81fe185/assets/minecraft/models/item/trident.json) と [26.4](https://github.com/misode/mcmeta/blob/b0868e027879f26de600f9b480102a2743d579e4/assets/minecraft/models/item/trident.json) の補助資料ではアイコンの参照は単数形。Java の選択肢32版の補助索引では、導入前の5版に両名ともなく、導入後の27版はすべて単数形。モデルと激流の配置は旧23版と新4版で異なる。変換時に複数形の `items/trident.png` と付属画像・アニメーションを標準アイコンに流用しない。Java 間でパックのモデルからその名前への参照を確認できる場合は、独立した依存画像として保持する。
+
+Bedrock の激流の色は [1.26.50](https://github.com/Mojang/bedrock-samples/blob/46ba6ea985fb5a92d79a9419198f10dda14c199d/resource_pack/textures/entity/trident_riptide.texture_set.json)、[1.26.60](https://github.com/Mojang/bedrock-samples/blob/15701fa9c13923f12662984c32c124327e40e3d3/resource_pack/textures/entity/trident_riptide.texture_set.json)、[1.26.70](https://github.com/Mojang/bedrock-samples/blob/8f675ac1018d3c170a8cc1027421275c7867ad2b/resource_pack/textures/entity/trident_riptide.texture_set.json) で同じ `trident_riptide`。[同じ参照の拡張子優先順](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/texturesetsreference/texturesetsconcepts/texturesetsintroduction?view=minecraft-bedrock-stable#referencing-texture-resources) をルートと選択層の両方で検査する。TGA が読めなければ PNG に戻す。競合時に標準定義も入力中の参照も確認できなければ、両原本を退避して理由を残す。退避は未解決であり、変換成功には含めない。
+
 [1.21.11](https://github.com/misode/mcmeta/tree/c5b876288e0df01b5cd5798434b066ab97eff88c/assets/minecraft/textures/entity) と [26.1](https://github.com/misode/mcmeta/tree/fe583fc51f0176c8aea4ad293167443887e5070e/assets/minecraft/textures/entity) の補助索引で変更一覧76件の前後の blob が一致した。矢は補助索引で確認した `spectral_arrow` と `tipped_arrow` を旧名とした。普通の矢へ上書きしない。Java 32×32 版組のうち、両方の索引に移動前か移動後の名前がある50,310条件で、同じ合成マーカーが期待先へ届いたのは修正前47,364、修正後49,724。ムーシュルームとコウモリの586条件は UV 世代差もあり、この単純な画素同一検査では未解決。個別に描画を確かめる必要がある。
 
 ## 再検査

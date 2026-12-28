@@ -174,14 +174,15 @@ const fileKey = (path: string) => path.toLowerCase().replace(/\.tga$/, '.png');
  * Sets extension order applies to one stem, never to similarly named folders. */
 export function resolveSubpackImages(
   files: Record<string, Uint8Array>, root: string, originals: ReadonlyMap<string, string>,
-  hold: (path: string, relative: string, bytes: Uint8Array, reason: string) => void,
+  hold: (path: string, bytes: Uint8Array, reason: string) => void,
   sourceId: string | undefined, target: JavaVersion, supportsSets: boolean, models: boolean,
 ) {
   const indexedActors = hasIndexedBedrockSheet(sourceId)
     ? ['textures/entity/trident.png', 'textures/entity/sheep/sheep.png'] : [];
   // The same reference can be supplied twice in the root alone. Resolve it
   // before splitting the sheet, not once for each Java output.
-  const rootActors = supportsSets && models ? indexedActors : [];
+  const riptide = 'textures/entity/trident_riptide.png';
+  const rootActors = models ? [...(supportsSets ? indexedActors : []), riptide] : [];
   if (!originals.size && !rootActors.some(key => files[root + key] && files[root + key.slice(0, -4) + '.tga'])) return;
   const materials = new Set<string>();
   const excludeImplicit = new Map<string, 'base' | 'selected' | 'both'>();
@@ -220,6 +221,9 @@ export function resolveSubpackImages(
       // The thrown-trident client entity and the adult sheep renderer use
       // these stems in both generations of the indexed Bedrock definitions.
       actorSheets = new Set(indexedActors);
+      // The riptide material is independent of the thrown trident.
+      // Only these pinned releases supply the same texture_set reference.
+      if (sourceId && ['1.26.50', '1.26.60', '1.26.70'].includes(sourceId)) actorSheets.add(riptide);
       const versions = mobVersions(target, sourceId);
       if (versions && !versions.horseOnly) {
         // Unchanged slots in the pinned eight releases (cross-edition-mob-slots.tsv)
@@ -251,12 +255,13 @@ export function resolveSubpackImages(
     const unbound = (actor || particle) && !known && !references.has(role) && !channels.has(key);
     const valid = !unbound && decodeImageToRgbaSync(files[tga]);
     if (unbound || (!valid && !decodeImageToRgbaSync(files[png]))) {
-      const reason = unbound ? 'Unverified subpack actor or particle reference. Neither image selected'
-        : 'Neither subpack image could be decoded';
+      const roleName = layered ? 'subpack ' : '';
+      const reason = unbound ? `Unverified ${roleName}actor or particle reference. Neither image selected`
+        : `Neither ${roleName}image could be decoded`;
       excludeImplicit.set(role, 'both');
       for (const file of [png, tga]) {
         const physical = originals.get(file) ?? file;
-        hold(physical, physical.slice(root.length), files[file], reason);
+        hold(physical, files[file], reason);
         delete files[file];
       }
       continue;
@@ -270,7 +275,7 @@ export function resolveSubpackImages(
     const reason = layered
       ? valid ? 'Duplicate Bedrock reference (TGA before PNG after subpack overlay)' : 'Unreadable TGA in subpack overlay. Falling back to PNG'
       : valid ? 'Duplicate Bedrock actor reference (TGA before PNG)' : 'Unreadable actor TGA. Falling back to PNG';
-    hold(physical, physical.slice(root.length), files[other], reason + '. Using ' + (originals.get(winner) ?? winner));
+    hold(physical, files[other], reason + '. Using ' + (originals.get(winner) ?? winner));
     delete files[other];
   }
   return { materials, excludeImplicit, references, channels };

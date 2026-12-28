@@ -70,6 +70,9 @@ export function unavailableEntityRole(path: string, sourceJava: number | undefin
   const first = Math.min(sourceJava ?? Infinity, targetJava ?? Infinity);
   if (/^(?:entity\/trident(?:_riptide)?|items?\/trident)$/.test(role)) {
     if (first < 4) return 'Trident icons, held/thrown models and riptide were introduced in Java 1.13';
+    if (sourceJava !== undefined && role === 'items/trident') {
+      return 'Inactive Java trident icon. The vanilla item has used item/trident since Java 1.13';
+    }
     if (alias && (sourceJava !== undefined && sourceJava >= alias.since ? alias.after : alias.before) !== match[1]) {
       return 'This trident path is inactive in the source version. Not substituted for the active model';
     }

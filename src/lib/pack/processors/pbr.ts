@@ -380,7 +380,7 @@ function parseHexUniform(hex: string, defaultAlpha: number): [number, number, nu
       defaultAlpha
     ];
   }
-  // shortcut: assumes #RRGGBBAA hex order when 8-digit hex is used in texture_set.json
+  // Leave hex components in input order until the layer is known.
   if (/^#[0-9a-f]{8}$/i.test(clean)) {
     return [
       parseInt(clean.slice(1, 3), 16),
@@ -427,7 +427,16 @@ export function parseTextureSetJson(jsonStr: string): ParsedTextureSet | null {
     const result: ParsedTextureSet = {};
     const colorField = parseTextureSetField(ts.color, 255);
     if (colorField.ref) result.color = colorField.ref;
-    if (colorField.uniform) result.colorUniform = colorField.uniform;
+    if (colorField.uniform) {
+      // Texture Sets specify a numeric RGBA vector or a hexadecimal ARGB
+      // color. A malformed color must not replace the direct image.
+      if (typeof ts.color === 'string' && ts.color.trim().length === 9) {
+        const [a, r, g, b] = colorField.uniform;
+        result.colorUniform = [r, g, b, a];
+      } else if (Array.isArray(ts.color) && ts.color.length === 4 && ts.color.every(Number.isFinite)) {
+        result.colorUniform = colorField.uniform;
+      }
+    }
 
     if (ts.metalness_emissive_roughness_subsurface !== undefined) {
       if (ts.metalness_emissive_roughness !== undefined) {

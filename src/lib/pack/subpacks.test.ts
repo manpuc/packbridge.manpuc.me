@@ -951,3 +951,70 @@ it('does not substitute another strip for a missing or ambiguous fire binding',a
     for(const f of [direct,alias]) expectPreserved(res,files,f);
   }
 });
+
+it.each([false, true])('uses the same explicit uniform for snowy grass at root and in a layer (PBR %s)', async enablePbrConversion => {
+  const stem = 'textures/blocks/grass_side_snowed';
+  const definition = material([117, 231, 250, 99], {});
+  const dest = target + 'grass_block_snow.png';
+  for (const prefix of ['', selected]) for (const soil of [false, true]) {
+    const image = prefix + stem + '.png';
+    const set = prefix + stem + '.texture_set.json';
+    const files = { [set]: definition, [image]: high, [stone]: base, ...(soil && { [dirt]: low }) };
+    const result = await run(archive(prefix ? [hi] : undefined, files, soil), { enablePbrConversion });
+    expectPreserved(result, files, image);
+    const detail = result.report.details.filter(d => d.filename === root + set);
+    expect(detail).toMatchObject([{ status: 'converted', outputPath: dest }]);
+    if (soil) {
+      const snow = decodePngToRgbaSync(result.out[dest])!;
+      expect(Array.from(snow.rgba.slice(0, 4))).toEqual([106, 150, 158, 255]);
+      expect(detail[0].warning).toBeFalsy();
+    } else {
+      expect(detail[0].reason).toContain('Approximate fallback');
+      expect(result.out['packbridge-originals/' + set]).toEqual(definition);
+    }
+  }
+});
+
+it('reads the four-channel ARGB color and keeps a real snow image when an explicit set is invalid', async () => {
+  const stem = 'textures/blocks/grass_side_snowed';
+  const dest = target + 'grass_block_snow.png';
+  for (const prefix of ['', selected]) {
+    const image = prefix + stem + '.png', set = prefix + stem + '.texture_set.json';
+    const input = { [image]: high, [dirt]: low };
+    const runSet = (definition: Uint8Array) => run(archive(prefix ? [hi] : undefined, { ...input, [set]: definition }));
+    const direct = await run(archive(prefix ? [hi] : undefined, input));
+    const argb = await runSet(material('#6375e7fa', {}));
+    expect(Array.from(decodePngToRgbaSync(argb.out[dest])!.rgba.slice(0, 4))).toEqual([106, 150, 158, 255]);
+    for (const invalid of [material([1, 2, 3], {}), material([117, 231, 250, 99], { normal: 'absent' })]) {
+      const result = await runSet(invalid);
+      expect(result.out[dest]).toEqual(direct.out[dest]);
+      expectPreserved(result, { [set]: invalid }, set);
+    }
+  }
+});
+
+it('blends uniform snow on the actual dirt grid unless an authored channel fixes the size', async () => {
+  const snow = 'textures/blocks/grass_side_snowed';
+  const pixels = new Uint8Array(32 * 32 * 4);
+  for (let i = 0; i < 32 * 32; i++) pixels.set([i % 2 ? 199 : 19, 51, 201, 255], i * 4);
+  const soil = encodeRgbaToPngSync(32, 32, pixels);
+  const dest = target + 'grass_block_snow.png';
+  for (const layer of ['', selected]) for (const reverse of [false, true]) {
+    const path = layer + (reverse ? snow.toUpperCase() : snow);
+    const convert = (maps: Record<string, unknown>, channels: Files = {}) => run(archive(layer ? [hi] : undefined, {
+      [dirt]: low,
+      [layer + 'textures/blocks/paint.png']: soil,
+      [layer + 'textures/blocks/dirt.texture_set.json']: material('paint', {}),
+      ...channels, [path + '.png']: high,
+      [path + '.texture_set.json']: material([117, 231, 250, 99], maps),
+    }, reverse), { enablePbrConversion: true });
+    const { out } = await convert({ metalness_emissive_roughness: [0, 0, 0] });
+    const result = decodePngToRgbaSync(out[dest])!;
+    expect(result.width).toBe(32);
+    expect(Array.from(result.rgba.slice(0, 8))).toEqual([57, 121, 220, 255, 167, 121, 220, 255]);
+    expect(decodePngToRgbaSync(out[target + 'grass_block_snow_s.png'])?.width).toBe(32);
+    const fixed = await convert({ normal: 'detail' }, { [layer + 'textures/blocks/detail.png']: high });
+    expect(decodePngToRgbaSync(fixed.out[dest])?.width).toBe(64);
+    expect(decodePngToRgbaSync(fixed.out[target + 'grass_block_snow_n.png'])?.width).toBe(64);
+  }
+});
