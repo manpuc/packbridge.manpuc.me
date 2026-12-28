@@ -53,7 +53,13 @@ for (const name of commands) {
     commandStems.set(getBedrockAtlasTile(stem), stem);
   }
 }
-const named = new Map(namedAtlasSprites.map(sprite => ['textures/' + sprite.bedrock, sprite]));
+// Fire only needs input binding here. Java → Bedrock already has both
+// canonical names and must not gain new atlas output on regeneration.
+const faceSprites = [...namedAtlasSprites,
+  { bedrock: 'blocks/fire_0', block: 'fire', key: 'fire_0', sides: ['up', 'north', 'south', 'east', 'west'] },
+  { bedrock: 'blocks/fire_1', block: 'fire', key: 'fire_1', sides: ['down'] },
+];
+const named = new Map(faceSprites.map(sprite => ['textures/' + sprite.bedrock, sprite]));
 // All these roles are resolved by bindFace, including those visited later.
 const faceFiles = new Set([
   ...named.keys(), ...commandStems.values(), ...Object.values(pistonTiles).map(id => 'textures/blocks/' + id),
@@ -97,7 +103,7 @@ export function bedrockSlots(id?: string, engine?: [number, number, number]): Be
   };
   const blocks = 'textures/blocks/';
   const items = 'textures/items/';
-  for (const [stem, { key }] of named) put(key, [stem]);
+  for (const { bedrock, key } of namedAtlasSprites) put(key, ['textures/' + bedrock]);
   for (const [key, file] of Object.entries(pistonTiles)) {
     const stem = blocks + file;
     slots.set(stem, { key, textures: [stem], index: 0 });
@@ -755,15 +761,27 @@ export function planBedrockAtlas(
       const keys = sides?.map(s => faceKey((bare ?? scoped)?.textures, s, tile)) ?? [tile];
       if (bare && scoped && sides) keys.push(...sides.map(s => faceKey(scoped.textures, s, tile)));
       const key = keys[0];
-      const valid = (block ? !invalidAtlas && !(bare && scoped) && !(block === 'campfire' && invalidBook) : validItems) &&
+      const valid = (block ? !invalidAtlas && !(bare && scoped) && !((block === 'campfire' || block === 'fire') && invalidBook) : validItems) &&
         typeof key === 'string' && key && !isUnsafeObjectKey(key) && keys.every(k => k === key);
       const explicit = valid && table && Object.hasOwn(table, key);
       const entries = valid && block ? strips.get(key) : undefined;
-      const fallback = valid && namedAtlasSprites.find(s => s.key === key && s.block === block);
+      const fallback = valid && faceSprites.find(s => s.key === key && s.block === block);
       const image = explicit ? table[key]?.textures : fallback ? 'textures/' + fallback.bedrock : undefined;
       const selected = entries ? entries.length === 1 && entries[0].first ? entries[0].path : undefined : image;
       const errorFile = entries ? entries[0].file : explicit ? file : (bare && scoped) || keys.some(k => k !== tile) ? 'blocks.json' : undefined;
       holdAliases(keys, file, 'Unused or ambiguous Bedrock material for ' + tile + '. Original kept outside the Java atlas');
+      if (block === 'fire') {
+        // A legacy Java filename is not a Bedrock binding. A real atlas or
+        // flipbook reference can still claim it through bindFace below.
+        const legacy = canonical.replace('/fire_', '/fire_layer_');
+        if (material(legacy.slice(0, -4))) {
+          held.set(legacy, 'No active Bedrock ' + tile + ' reference to this legacy Java filename');
+          if (!src && material(stem)) {
+            held.set(canonical, 'Unverified Bedrock fire layout. Neither competing image selected');
+            continue;
+          }
+        }
+      }
       if (!src) {
         // A default filename can be kept with a warning. Never activate it in
         // place of an explicit override from an unverified layout.

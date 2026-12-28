@@ -310,6 +310,12 @@ export function getVanillaJavaAnimationMcmeta(
   javaPngPath: string,
   frameCount: number
 ): { mcmeta: string; warning?: string } | null {
+  // Only the first of the two vanilla fire strips starts half a cycle
+  // ahead. Keep custom strip lengths and explicit timings independent.
+  if (frameCount === 32 && /^assets\/minecraft\/textures\/(?:blocks\/fire_layer_0|block\/fire_0)(?:_[ns])?\.png$/.test(javaPngPath)) {
+    const frames = Array.from({ length: 32 }, (_, i) => (i + 16) % 32);
+    return { mcmeta: JSON.stringify({ animation: { frames } }, null, 2) };
+  }
   const base = javaPngPath.split('/').pop()?.replace(/\.png$/i, '').toLowerCase() ?? '';
   const def = Object.hasOwn(VANILLA_JAVA_ANIMATION_DEFAULTS, base)
     ? VANILLA_JAVA_ANIMATION_DEFAULTS[base]

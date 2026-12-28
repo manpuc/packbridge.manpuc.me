@@ -888,3 +888,66 @@ it('finishes progress at the physical input count for a virtual actor color', as
   expect(report.details.find(d=>d.outputPath===java+'entity/creeper/creeper.png')?.filename).toBe(root+alias);
   expect(samples.at(-1)).toEqual([4,4]);
 });
+
+const flame = 'textures/blocks/fire_', book = 'textures/flipbook_textures.json';
+const burning = (tag: number, frames = 32) => {
+  const rgba = new Uint8Array(16 * 16 * frames * 4);
+  for (let p = 0; p < rgba.length; p += 4) rgba.set([tag, (p >> 2) % 16, p >> 10, p % 12 ? 221 : 0], p);
+  return encodeRgbaToPngSync(16, 16 * frames, rgba);
+};
+
+it.each(['26.4.0', '1.12.2'])('keeps the active Bedrock fire binding, source layer and phase for %s', async javaVersionId => {
+  for (const reverse of [false, true]) for (const layer of [selected, '']) {
+    const files: Files = { [stone]: base };
+    for (const i of [0,1]) {
+      files[layer+flame+i+'.png'] = burning(12);
+      files[selected+flame+'layer_'+i+'.png'] = burning(90+i,16);
+    }
+    const result = await run(withEngine('1.21.0',files,reverse), { javaVersionId });
+    for (const i of [0,1]) {
+      const alias = selected+flame+'layer_'+i+'.png';
+      const path = (javaVersionId === '1.12.2' ? java+'blocks/fire_layer_' : target+'fire_')+i+'.png';
+      const active = layer+flame+i+'.png';
+      expect(result.out[path]).toEqual(files[active]);
+      expect(result.report.details.find(d=>d.outputPath===path)).toMatchObject({filename:root+active,status:'converted'});
+      expectPreserved(result,files,alias);
+      const animation = JSON.parse(strFromU8(result.out[path+'.mcmeta'])).animation;
+      expect(animation.frames ?? Array.from({length:32},(_,k)=>k)).toEqual(Array.from({length:32},(_,k)=>(k+(i?0:16))%32));
+    }
+  }
+});
+
+it.each(['atlas','flipbook','base','both','only-map'])('keeps the active fire image and map together (%s)', async mode => {
+  const direct=flame+'0', alias=flame+'layer_0';
+  const active = mode === 'base' || mode === 'both' || mode === 'only-map' ? direct : alias;
+  for (const reverse of [false,true]) {
+    const files: Files = {
+      [direct+'.png']:burning(15,3), [direct+'_normal.png']:burning(41,3),
+      [(mode==='only-map'?'':selected)+alias+'.png']:burning(89,3),
+      [selected+alias+'_normal.png']:burning(182,3), [stone]:base,
+    };
+    if (mode==='atlas') files[selected+'textures/terrain_texture.json']=json({texture_data:{fire_0:{textures:alias}}});
+    if (mode==='both') files[selected+direct+'.png']=burning(85,3);
+    if (mode==='flipbook'||mode==='base') files[selected+book]=json([{flipbook_texture:active,atlas_tile:'fire_0',frames:[2,1,0],ticks_per_frame:5}]);
+    const {out} = await run(archive([hi],files,reverse),{enablePbrConversion:true});
+    const dest=target+'fire_0';
+    expect(decodePngToRgbaSync(out[dest+'.png'])!.rgba[0]).toBe(active===alias?89:mode==='both'?85:15);
+    expect(decodePngToRgbaSync(out[dest+'_n.png'])!.rgba[0]).toBe(active===alias?182:41);
+    if (mode==='flipbook'||mode==='base') for(const suffix of ['','_n']) {
+      expect(JSON.parse(strFromU8(out[dest+suffix+'.png.mcmeta'])).animation).toEqual({frames:[2,1,0],frametime:5});
+    }
+    expect(out[target+'fire_layer_0.png']).toBeUndefined();
+  }
+});
+
+it('does not substitute another strip for a missing or ambiguous fire binding',async()=>{
+  const direct=flame+'1.png',alias=selected+flame+'layer_1.png';
+  for(const names of [['missing'],['fire_layer_1','fire_1']]){
+    const files:Files = {[stone]:base,[direct]:burning(14),[alias]:burning(91),
+      [selected+book]:json(names.map(name=>({flipbook_texture:'textures/blocks/'+name,atlas_tile:'fire_1'})))};
+    const res=await run(archive([hi],files));
+    expect(res.out[target+'fire_1.png']).toBeUndefined();
+    expect(res.out[target+'fire_1.png.mcmeta']).toBeUndefined();
+    for(const f of [direct,alias]) expectPreserved(res,files,f);
+  }
+});
