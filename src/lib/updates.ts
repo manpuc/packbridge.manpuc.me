@@ -35,3 +35,45 @@ export function claimUpdate(
     return false;
   }
 }
+
+// Tabs without Web Locks can read stale localStorage. Overlapping readwrite
+// transactions run in order, and only the latest reserved version is retained.
+export function reserveFallbackUpdate(current: string, active: () => boolean): Promise<boolean> {
+  return new Promise(resolve => {
+    const open = indexedDB.open(LAST_SEEN_KEY);
+    open.onerror = () => resolve(false);
+    open.onupgradeneeded = () => {
+      try {
+        open.result.createObjectStore('notice');
+      } catch {
+        resolve(false);
+      }
+    };
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('notice', 'readwrite');
+        const store = tx.objectStore('notice');
+        const read = store.get('version');
+        let reserved = false;
+        tx.onabort = () => resolve(false);
+        tx.oncomplete = () => resolve(reserved);
+        read.onsuccess = () => {
+          const last: unknown = read.result;
+          if (last !== undefined && (typeof last !== 'string' || (compareVersions(current, last) ?? 0) <= 0)) return;
+          try {
+            if (!active()) return;
+            store.put(current, 'version');
+            reserved = true;
+          } catch {
+            resolve(false);
+          }
+        };
+      } catch {
+        resolve(false);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}

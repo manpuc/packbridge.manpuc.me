@@ -27,9 +27,9 @@ const copy = changelog[lang];
 </div>
 
 <script>
-	import { claimUpdate, compareVersions, LAST_SEEN_KEY } from "@/lib/updates";
+	import { claimUpdate, compareVersions, LAST_SEEN_KEY, reserveFallbackUpdate } from "@/lib/updates";
 
-	function display(toast: HTMLElement, release: () => void) {
+	function display(toast: HTMLElement, release?: () => void) {
 		const slot = toast.parentElement!;
 		const listeners = new AbortController();
 		const { signal } = listeners;
@@ -39,7 +39,7 @@ const copy = changelog[lang];
 			toast.hidden = true;
 			observer.disconnect();
 			listeners.abort();
-			release();
+			release?.();
 		}
 
 		function place() {
@@ -89,14 +89,27 @@ const copy = changelog[lang];
 			if (seen === version) return;
 			// Snapshot before waiting. A conversion completed during this visit is not a prior visit.
 			const priorCount = seen === null ? localStorage.getItem("pb_anon_conversion_count") : null;
-			const claim = () => {
-				if (!toast.isConnected || !claimUpdate(localStorage, version, priorCount)) return;
-				// Keep the lock until dismissal. Other tabs can briefly read stale storage after a write.
-				return new Promise<void>(release => display(toast, release));
-			};
-			// An open notice in an old tab must not block a newer release.
-			if (navigator.locks) await navigator.locks.request(`${LAST_SEEN_KEY}:${version}`, claim);
-			else await claim();
+			const claim = () => toast.isConnected && claimUpdate(localStorage, version, priorCount);
+			if (navigator.locks) {
+				// Keep the version-specific lock until dismissal, without blocking newer releases.
+				await navigator.locks.request(`${LAST_SEEN_KEY}:${version}`, () => {
+					if (claim()) return new Promise<void>(release => display(toast, release));
+				});
+			} else if (seen === null ? !priorCount : (compareVersions(version, seen) ?? 0) <= 0) {
+				// First visits and rollbacks don't need a cross-tab reservation.
+				claim();
+			} else {
+				let left = false;
+				const leave = () => { left = true; };
+				window.addEventListener("pagehide", leave);
+				try {
+					const active = () => !left && toast.isConnected && !document.hidden;
+					const won = await reserveFallbackUpdate(version, active);
+					if (won && active() && claim()) display(toast);
+				} finally {
+					window.removeEventListener("pagehide", leave);
+				}
+			}
 		} catch {
 			// Storage and locks can be unavailable in private or embedded browsers.
 		}

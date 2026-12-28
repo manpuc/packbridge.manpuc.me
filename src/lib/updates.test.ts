@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { changelog, getReleases } from './i18n/changelog';
 import { SUPPORTED_LANGUAGES } from './i18n/config';
 import { APP_VERSION } from './i18n/report';
-import { claimUpdate, LAST_SEEN_KEY } from './updates';
+import { claimUpdate, LAST_SEEN_KEY, reserveFallbackUpdate } from './updates';
 
 function storage(previous: string | null, count: string | null = null) {
   const data = new Map([[LAST_SEEN_KEY, previous], ['pb_anon_conversion_count', count]]);
@@ -65,6 +65,47 @@ describe('update notice', () => {
       expect(valid.getItem(LAST_SEEN_KEY)).toBe('1.6.10');
     }
   );
+
+  it('serializes stale tabs without Web Locks and waits for the transaction to commit', async () => {
+    const read = { result: undefined as string | undefined, onsuccess: () => {} };
+    const put = vi.fn();
+    const tx = { objectStore: () => ({ get: () => read, put }), oncomplete: () => {}, onabort: () => {} };
+    const db = { transaction: vi.fn(() => tx), close: vi.fn() };
+    const open = { result: db, onsuccess: () => {} };
+    vi.stubGlobal('indexedDB', { open: () => open });
+    try {
+      // Each transaction sees the preceding commit, but each tab reads a stale 1.6.10.
+      const tabs = [
+        ['1.7.0', 'departed'], ['1.7.0', 'abort'], ['1.7.0', 'win'],
+        ['1.7.0', 'duplicate'], ['1.6.11', 'rollback'], ['1.8.0', 'win'],
+      ] as const;
+      for (const [current, outcome] of tabs) {
+        const expected = outcome === 'win';
+        const local = storage('1.6.10');
+        const done = vi.fn();
+        const pending = reserveFallbackUpdate(current, () => outcome !== 'departed')
+          .then(won => won && claimUpdate(local, current)).then(done);
+        open.onsuccess();
+        read.onsuccess();
+        await Promise.resolve();
+        expect(done).not.toHaveBeenCalled();
+        expect(local.getItem(LAST_SEEN_KEY)).toBe('1.6.10');
+        expect(put).toHaveBeenCalledTimes(expected || outcome === 'abort' ? 1 : 0);
+        if (expected) read.result = put.mock.calls[0][0];
+        put.mockClear();
+        if (outcome === 'abort') tx.onabort();
+        else tx.oncomplete();
+        await pending;
+        expect(done).toHaveBeenCalledWith(expected);
+        expect(local.getItem(LAST_SEEN_KEY)).toBe(expected ? current : '1.6.10');
+      }
+      expect(db.transaction).toHaveBeenCalledWith(expect.any(String), 'readwrite');
+      expect(db.close).toHaveBeenCalledTimes(tabs.length);
+      expect(read.result).toBe('1.8.0');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('stays silent if storage fails or silently discards the write', () => {
     const denied = () => { throw new Error('storage unavailable'); };
