@@ -1,15 +1,15 @@
 import type { Translation } from "./types";
 
 const zh: Translation = {
-	title: "我的世界资源包与材质包转换器 | PackBridge",
+	title: "免费我的世界资源包与材质包转换器 | PackBridge",
 	heading: "PackBridge",
-	description: "在 Java 版和基岩版之间转换我的世界资源包与材质包。所有操作都在您的浏览器中完成；您的文件绝不会上传到服务器。",
+	description: "在 Java 版和基岩版之间免费转换我的世界资源包与材质包。所有操作都在您的浏览器中完成；您的文件绝不会上传到服务器。",
 	metaDescription: "免费在线我的世界（Minecraft）资源包与材质包转换器。在 Java 版和基岩版（Bedrock）之间轻松转换，在浏览器本地处理，安全且快速。",
 	h1Title: "我的世界资源包 / 材质包转换器",
 
 	// SEO Content
 	introTitle: "什么是 PackBridge？",
-	introDescription: "PackBridge 是一款功能强大的在线工具，旨在不同版本的我的世界（Java ⇄ 基岩版）之间转换资源包与材质包。我们自动化了复杂的资源映射过程，让您可以在任何设备上享受喜爱的材质。",
+	introDescription: "PackBridge 是一款免费的在线工具，用于在不同版本的我的世界（Java ⇄ 基岩版）之间转换资源包与材质包。它自动化了复杂的资源映射过程，让您可以在任何设备上使用喜爱的材质。",
 	introFeaturesTitle: "主要功能",
 	introFeature1: "本地处理：您的文件绝不会离开您的计算机。转换完全在您的网络浏览器中进行。",
 	introFeature2: "双向转换：支持 Java 版与基岩版之间资源包和材质包的双向无缝转换。",
@@ -45,6 +45,10 @@ const zh: Translation = {
 	subpackBaseExcluded: "仅提取基础包时已排除",
 	subpackOverridden: "所选子包已覆盖基础文件",
 	conversionCountNote: "转换数包含生成的文件。拆分或合并资源也会使转换数与输入文件数不同。",
+	versionLatest: "最新",
+	versionRecommended: "推荐",
+	btnCancel: "取消",
+	btnReconvert: "使用其他条件重新转换",
 	autoDetected: "已自动检测",
 	uploadToAutoDetect: "上传文件以自动检测",
 
@@ -149,11 +153,11 @@ const zh: Translation = {
 	enablePbrConversion: 'PBR / 光影贴图转换 (RTX ⇄ LabPBR)',
 	enableModelConversion: '3D 自定义模型转换 (Geo ⇄ JSON/CEM)',
 	enableFontConversion: '字体转换（默认关闭）',
-	betaWarningFontConversion: '关闭时将跳过资源包中的自定义字体。开启后，部分字符可能缺失或显示异常。',
-	betaWarningAudioReencode: '首次使用时加载约 10MB 的 FFmpeg 库，在保留单声道/立体声的同时将 .wav/.mp3 及非 44.1kHz/非 Vorbis 的 .ogg 重新编码（会增加转换时间与 CPU 占用）。',
-	betaWarningGuiConversion: '会动态裁剪 icons.png 和 widgets.png，高清包可能会消耗更多内存。此外由于 Java 版与基岩版 GUI 结构差异，部分物品栏或容器界面可能无法完全对齐。',
-	betaWarningPbrConversion: '在基岩版 RTX/Deferred PBR 贴图 (_mer/_normal) 与 Java 版 LabPBR 光影贴图 (_s/_n) 之间相互转换。逐像素重映射会增加处理时间，且 Java 版需配合 Iris/OptiFine 等光影模组使用。',
-	betaWarningModelConversion: '实验性转换 3D 方块/物品模型与实体几何 (.geo.json ⇄ .json / OptiFine CEM .jem)。模型或实体的显示可能会损坏。如果出现损坏，请将其关闭 (OFF)。 关闭 (OFF) 时不会转换目标模型/实体纹理，将以原版样式显示。',
+	betaWarningFontConversion: '转换资源包中的自定义字体。部分字符可能缺失或显示异常（关闭时跳过）。',
+	betaWarningAudioReencode: '在保留单声道/立体声的同时重新编码 .wav/.mp3 及非标准 .ogg。首次使用加载约 10MB，并会增加转换时间与 CPU 占用。',
+	betaWarningGuiConversion: '转换物品栏与 HUD 等 GUI 贴图。由于 UI 结构差异，部分界面可能无法对齐，高清包也可能消耗更多内存。',
+	betaWarningPbrConversion: '在基岩版 RTX/Deferred (_mer/_normal) 与 Java 版 LabPBR (_s/_n) 之间相互转换。会增加处理时间，且 Java 版需配合 Iris/OptiFine 等光影模组使用。',
+	betaWarningModelConversion: '转换 3D 模型与实体几何 (.geo.json ⇄ .json / CEM .jem)。如果显示损坏，请关闭 (OFF)（将以原版样式显示）。',
 };
 
 export default zh;

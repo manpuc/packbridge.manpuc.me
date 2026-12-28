@@ -1,15 +1,15 @@
 import type { Translation } from "./types";
 
 const ko: Translation = {
-	title: "마인크래프트 리소스 팩 & 텍스처 팩 변환기 | PackBridge",
+	title: "마인크래프트 리소스 팩 & 텍스처 팩 무료 변환기 | PackBridge",
 	heading: "PackBridge",
-	description: "마인크래프트 리소스 팩과 텍스처 팩을 자바 에디션과 베드락 에디션 간에 상호 변환합니다. 모든 변환은 브라우저 내에서 이루어지며, 파일이 서버로 전송되지 않습니다.",
+	description: "마인크래프트 리소스 팩과 텍스처 팩을 자바 에디션과 베드락 에디션 간에 무료로 상호 변환합니다. 모든 변환은 브라우저 내에서 이루어지며, 파일이 서버로 전송되지 않습니다.",
 	metaDescription: "무료 온라인 마인크래프트(Minecraft) 리소스 팩 및 텍스처 팩 변환기. 자바와 베드락 에디션 간에 간편하게 변환하세요. 브라우저 로컬 처리로 안전하고 빠릅니다.",
 	h1Title: "마인크래프트 리소스 팩 / 텍스처 팩 변환기",
 
 	// SEO Content
 	introTitle: "PackBridge란?",
-	introDescription: "PackBridge는 마인크래프트의 서로 다른 에디션(자바 에디션 ⇄ 베드락 에디션) 간에 리소스 팩 및 텍스처 팩을 변환하기 위한 강력한 도구입니다. 복잡한 파일 구조의 변환을 자동화하여 원하는 텍스처를 어떤 기기에서든 즐길 수 있게 해줍니다.",
+	introDescription: "PackBridge는 마인크래프트의 서로 다른 에디션(자바 에디션 ⇄ 베드락 에디션) 간에 리소스 팩 및 텍스처 팩을 무료로 변환할 수 있는 온라인 도구입니다. 복잡한 파일 구조의 변환을 자동화하여 원하는 텍스처를 어떤 기기에서든 사용할 수 있게 해줍니다.",
 	introFeaturesTitle: "주요 특징",
 	introFeature1: "브라우저 내 처리: 파일은 서버로 전송되지 않으며 사용자의 브라우저 내에서 안전하게 처리됩니다.",
 	introFeature2: "상호 변환 지원: 자바 ⇄ 베드락 간 리소스 팩 및 텍스처 팩의 양방향 변환을 지원합니다.",
@@ -46,6 +46,10 @@ const ko: Translation = {
 	subpackBaseExcluded: "기본 팩만 추출하여 제외됨",
 	subpackOverridden: "선택한 서브팩이 기본 파일을 덮어씀",
 	conversionCountNote: "변환 건수에는 생성된 파일도 포함됩니다. 리소스를 나누거나 합치면 입력 파일 수와 달라질 수 있습니다.",
+	versionLatest: "최신",
+	versionRecommended: "권장",
+	btnCancel: "취소",
+	btnReconvert: "다른 조건으로 재변환",
 	autoDetected: "자동 감지됨",
 	uploadToAutoDetect: "자동 감지를 위해 파일 업로드",
 
@@ -150,11 +154,11 @@ const ko: Translation = {
 	enablePbrConversion: 'PBR / 셰이더 맵 변환 (RTX ⇄ LabPBR)',
 	enableModelConversion: '3D 커스텀 모델 변환 (Geo ⇄ JSON/CEM)',
 	enableFontConversion: '글꼴 변환 (기본값 꺼짐)',
-	betaWarningFontConversion: '끄면 팩의 사용자 지정 글꼴을 변환하지 않습니다. 켜면 일부 문자가 누락되거나 잘못 표시될 수 있습니다.',
-	betaWarningAudioReencode: '최초 실행 시 약 10MB의 FFmpeg 라이브러리를 로드하여 .wav/.mp3 및 비 44.1kHz/비 Vorbis .ogg를 모노/스테레오 채널을 유지한 채 재인코딩합니다(변환 시간과 CPU 부하 증가).',
-	betaWarningGuiConversion: 'icons.png와 widgets.png를 동적으로 잘라내므로 고해상도 팩에서 메모리 사용량이 늘어날 수 있습니다. 또한 Java와 Bedrock 간의 GUI 구조 차이로 인해 일부 보관함 또는 컨테이너 화면이 완벽하게 맞지 않을 수 있습니다.',
-	betaWarningPbrConversion: 'Bedrock RTX/Deferred PBR 맵(_mer/_normal)과 Java LabPBR 셰이더 맵(_s/_n)을 상호 변환합니다. 픽셀 단위 연산으로 처리 시간이 늘어나며 Java에서는 Iris/OptiFine 등의 모드가 필요합니다.',
-	betaWarningModelConversion: '3D 블록/아이템 모델 및 엔티티 지오메트리(.geo.json ⇄ .json / OptiFine CEM .jem)를 실험적으로 변환합니다. 모델이나 엔티티 표시가 깨질 수 있습니다. 깨져 보이면 OFF로 해주세요. OFF에서는 대상 모델/엔티티 텍스처를 변환하지 않으며 바닐라로 표시됩니다.',
+	betaWarningFontConversion: '팩에 포함된 사용자 지정 글꼴을 변환합니다. 일부 문자가 누락되거나 잘못 표시될 수 있습니다(끄면 건너뜀).',
+	betaWarningAudioReencode: '.wav/.mp3 및 비표준 .ogg를 모노/스테레오 그대로 재인코딩합니다. 최초 실행 시 약 10MB를 로드하며 변환 시간과 CPU 부하가 증가합니다.',
+	betaWarningGuiConversion: '보관함 및 HUD 등의 GUI 이미지를 변환합니다. UI 구조 차이로 일부 화면이 어긋나거나 고해상도 팩에서 메모리 사용량이 늘어날 수 있습니다.',
+	betaWarningPbrConversion: 'Bedrock RTX/Deferred(_mer/_normal)와 Java LabPBR(_s/_n)을 상호 변환합니다. 처리 시간이 늘어나며 Java에서는 Iris/OptiFine 등의 셰이더 모드가 필요합니다.',
+	betaWarningModelConversion: '3D 모델 및 엔티티 지오메트리(.geo.json ⇄ .json / CEM .jem)를 변환합니다. 표시가 깨지면 OFF로 해주세요(바닐라로 표시).',
 };
 
 export default ko;

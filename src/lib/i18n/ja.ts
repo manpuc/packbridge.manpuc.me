@@ -1,15 +1,15 @@
 import type { Translation } from "./types";
 
 const ja: Translation = {
-	title: "マイクラ リソースパック・テクスチャパック 変換ツール | PackBridge",
+	title: "マイクラ リソースパック・テクスチャパック 無料変換ツール | PackBridge",
 	heading: "PackBridge",
-	description: "Minecraft のリソースパックやテクスチャパックを Java Edition と Bedrock Edition の間で相互に変換します。変換はすべてブラウザ内で行われ、ファイルがサーバーに送信されることはありません。",
+	description: "Minecraft のリソースパックやテクスチャパックを Java Edition と Bedrock Edition の間で無料で相互変換します。変換はすべてブラウザ内で行われ、ファイルがサーバーに送信されることはありません。",
 	metaDescription: "マイクラ（Minecraft）のJava版と統合版（Bedrock）の間でリソースパックやテクスチャパック（テクスチャ）を相互変換できる無料オンラインツールです。ブラウザ上で安全に、素早く変換できます。",
 	h1Title: "Minecraft リソースパック / テクスチャパック変換ツール",
 
 	// SEO Content
 	introTitle: "PackBridge とは？",
-	introDescription: "PackBridgeは、Minecraftの異なるエディション間（Java版 ⇄ 統合版）でリソースパックやテクスチャパック（テクスチャ）を変換するための強力なオンラインツールです。複雑なファイル構造の変換を自動化し、あなたの好みのテクスチャをどのデバイスでも楽しめるようにします。",
+	introDescription: "PackBridgeは、Minecraftの異なるエディション間（Java版 ⇄ 統合版）でリソースパックやテクスチャパック（テクスチャ）を無料で変換できるオンラインツールです。複雑なファイル構造の変換を自動化し、好みのテクスチャをどのデバイスでも使えるようにします。",
 	introFeaturesTitle: "主な特徴",
 	introFeature1: "ブラウザ完結：ファイルはサーバーに送信されず、手元のブラウザで安全に処理されます。",
 	introFeature2: "相互変換：Java版 ⇄ 統合版（Bedrock）でのリソースパック・テクスチャパックの双方向変換に対応。",
@@ -36,7 +36,7 @@ const ja: Translation = {
 	subpackPrompt: "サブパックを選択",
 	subpackAll: "すべてを一括変換（乞うご期待）",
 	subpackRequired: "変換するサブパックを選んでください。",
-	subpackUnavailable: "使えるサブパックがありません。パックを確認するか、ベータ機能の「ベースのみ抽出」をオンにしてください。",
+	subpackUnavailable: "manifest.json に宣言された有効なサブパックが見つかりませんでした。続行するにはベースのみ抽出(ベータ)を有効にしてください。",
 	extractBaseOnly: "ベースのみ抽出",
 	baseOnlyDescription: "このパックのベース素材だけを変換します。すべてのサブパックを除外します。",
 	subpackMissing: "宣言されたサブパックのフォルダーが見つかりません。",
@@ -47,6 +47,10 @@ const ja: Translation = {
 	subpackBaseExcluded: "ベースのみ抽出のため除外",
 	subpackOverridden: "選択したサブパックがベース素材を上書き",
 	conversionCountNote: "ファイルの生成や分割・合成で、変換件数が入力数と異なる場合があります。",
+	versionLatest: "最新",
+	versionRecommended: "推奨",
+	btnCancel: "取消",
+	btnReconvert: "別条件で再変換",
 	autoDetected: "自動検出済み",
 	uploadToAutoDetect: "ファイルをアップロードして自動検出",
 
@@ -151,11 +155,11 @@ const ja: Translation = {
 	enablePbrConversion: 'PBR・シェーダーマップ変換 (RTX ⇄ LabPBR)',
 	enableModelConversion: '3Dカスタムモデル変換 (Geo ⇄ JSON/CEM)',
 	enableFontConversion: 'フォント変換（既定OFF）',
-	betaWarningFontConversion: 'OFFではパックのフォントを変換しません。ONでも一部の文字が欠けたり、正しく表示されなかったりする場合があります。',
-	betaWarningAudioReencode: '初回に約10MBのFFmpegライブラリを読み込み、.wav/.mp3や非44.1kHz/非Vorbisの.oggをモノラル/ステレオを維持したまま再エンコードします（変換時間とCPU負荷が増加します）。',
-	betaWarningGuiConversion: 'icons.png / widgets.png の動的切り抜きを行うため高解像度パックではメモリ消費が増加します。また、Java版とBedrock版でGUIのレイアウト構造が異なるため、インベントリやコンテナ画面で一部表示崩れが生じる場合があります。',
-	betaWarningPbrConversion: '統合版RTX/Deferred PBRマップ（_mer/_normal）とJava版シェーダー規格（LabPBR _s/_n）を相互変換します。ピクセル単位の再計算を行うため処理時間が増加し、Java版ではIrisやOptiFine等のシェーダーModが必要です。',
-	betaWarningModelConversion: 'ブロック・アイテムの3Dモデルおよびエンティティジオメトリ（.geo.json ⇄ .json / OptiFine CEM .jem）を実験的に変換します。モデルやエンティティの表示が崩れることがあります。崩れる場合はOFFにしてください。 OFFでは対象のモデル・エンティティテクスチャを変換せず、バニラ表示になります。',
+	betaWarningFontConversion: 'パックに含まれるカスタムフォントを変換します。一部の文字が欠けたり、正しく表示されなかったりする場合があります（OFFではスキップ）。',
+	betaWarningAudioReencode: '.wav/.mp3や非標準.oggをモノラル/ステレオのまま再エンコードします。初回に約10MB読み込み、変換時間とCPU負荷が増加します。',
+	betaWarningGuiConversion: 'インベントリやHUDなどのGUI画像を変換します。UI構造の違いにより一部表示が崩れたり、高解像度パックではメモリ消費が増えたりする場合があります。',
+	betaWarningPbrConversion: '統合版RTX/Deferred（_mer/_normal）とJava版LabPBR（_s/_n）を相互変換します。処理時間が増加し、Java版ではIrisやOptiFine等のシェーダーModが必要です。',
+	betaWarningModelConversion: '3Dモデルやエンティティジオメトリ（.geo.json ⇄ .json / CEM .jem）を変換します。表示が崩れる場合はOFFにしてください（OFFではバニラ表示）。',
 };
 
 export default ja;

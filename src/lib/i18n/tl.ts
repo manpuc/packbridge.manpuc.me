@@ -1,15 +1,15 @@
 import type { Translation } from "./types";
 
 const tl: Translation = {
-	title: "Minecraft Resource Pack & Texture Pack Converter | PackBridge",
+	title: "Libreng Minecraft Resource Pack & Texture Pack Converter | PackBridge",
 	heading: "PackBridge",
-	description: "I-convert ang mga Minecraft resource pack at texture pack sa pagitan ng Java Edition at Bedrock Edition. Ang lahat ay nangyayari sa iyong browser; ang iyong mga file ay hindi kailanman ina-upload sa isang server.",
+	description: "I-convert nang libre ang mga Minecraft resource pack at texture pack sa pagitan ng Java Edition at Bedrock Edition. Ang lahat ay nangyayari sa iyong browser; ang iyong mga file ay hindi kailanman ina-upload sa isang server.",
 	metaDescription: "Libreng online na tool para i-convert ang Minecraft resource packs at texture packs sa pagitan ng Java Edition at Bedrock Edition. Ligtas at mabilis sa iyong browser.",
 	h1Title: "Minecraft Resource Pack & Texture Pack Converter",
 
 	// SEO Content
 	introTitle: "Ano ang PackBridge?",
-	introDescription: "Ang PackBridge ay isang mahusay na tool para i-convert ang mga Minecraft resource pack at texture pack sa pagitan ng iba't ibang edisyon (Java ⇄ Bedrock). Awtomatiko naming binabago ang mga asset para ma-enjoy mo ang iyong paboritong textures sa anumang device.",
+	introDescription: "Ang PackBridge ay isang libreng online na tool para i-convert ang mga Minecraft resource pack at texture pack sa pagitan ng iba't ibang edisyon (Java ⇄ Bedrock). Awtomatiko nitong inaayos ang mga asset para magamit mo ang iyong paboritong textures sa anumang device.",
 	introFeaturesTitle: "Pangunahing Tampok",
 	introFeature1: "Lokal na Pagproseso: Ang iyong mga file ay hindi umaalis sa iyong computer. Ang conversion ay nangyayari sa loob ng iyong web browser.",
 	introFeature2: "Bidirectional: Madaling mag-convert ng resource pack at texture pack mula Java patungong Bedrock at Bedrock patungong Java.",
@@ -46,6 +46,10 @@ const tl: Translation = {
 	subpackBaseExcluded: "Hindi isinama dahil base lang ang kinuha",
 	subpackOverridden: "Pinalitan ng napiling subpack ang base file",
 	conversionCountNote: "Kasama sa bilang ng na-convert ang mga nabuong file. Maaari ring magbago ang bilang kapag hinati o pinagsama ang mga asset.",
+	versionLatest: "Pinakabago",
+	versionRecommended: "Inirerekomenda",
+	btnCancel: "Kanselahin",
+	btnReconvert: "I-convert gamit ang ibang setting",
 	autoDetected: "Auto-detected",
 	uploadToAutoDetect: "Mag-upload ng file para ma-auto-detect",
 
@@ -150,11 +154,11 @@ const tl: Translation = {
 	enablePbrConversion: 'PBR / Shader Map Conversion (RTX ⇄ LabPBR)',
 	enableModelConversion: '3D Custom Model Conversion (Geo ⇄ JSON/CEM)',
 	enableFontConversion: 'Pag-convert ng font (naka-off bilang default)',
-	betaWarningFontConversion: 'Kapag naka-off, lalaktawan ang mga custom na font. Kapag naka-on, maaaring may mga character na mawala o hindi lumabas nang tama.',
-	betaWarningAudioReencode: 'Magda-download ng ~10MB na FFmpeg library sa unang paggamit at ire-re-encode ang .wav/.mp3 o non-44.1kHz/non-Vorbis .ogg habang pinapanatili ang mono/stereo channels (nagpapataas ng oras ng conversion at CPU load).',
-	betaWarningGuiConversion: 'Dinamikong pinuputol ang icons.png at widgets.png, na maaaring magpataas ng paggamit ng memory sa mga HD pack. Dahil sa pagkakaiba ng istraktura sa pagitan ng Java at Bedrock UI, maaaring hindi perpektong mag-align ang ilang screen.',
-	betaWarningPbrConversion: 'Kino-convert ang Bedrock RTX/Deferred PBR maps (_mer/_normal) at Java LabPBR shader maps (_s/_n). Maaaring magpatagal sa pagproseso at nangangailangan ng shader mod (Iris/OptiFine) sa Java.',
-	betaWarningModelConversion: 'Eksperimental na kino-convert ang mga 3D model at entity geometry (.geo.json ⇄ .json / OptiFine CEM .jem). Maaaring masira ang itsura ng mga model o entity. Kung mukhang sira, i-OFF ito. Kapag OFF, hindi kino-convert ang mga target na model/entity texture at vanilla ang itsura.',
+	betaWarningFontConversion: 'Kino-convert ang mga custom na font sa pack. Maaaring may mga character na mawala o hindi lumabas nang tama (lalaktawan kapag naka-off).',
+	betaWarningAudioReencode: 'Ire-re-encode ang .wav/.mp3 at non-standard .ogg habang pinapanatili ang mono/stereo channels. Magda-download ng ~10MB sa unang paggamit at tataas ang oras at CPU load.',
+	betaWarningGuiConversion: 'Kino-convert ang mga GUI texture tulad ng inventory at HUD. Maaaring hindi mag-align ang ilang screen dahil sa pagkakaiba ng UI at tumaas ang gamit na memory sa HD pack.',
+	betaWarningPbrConversion: 'Kino-convert ang Bedrock RTX/Deferred (_mer/_normal) at Java LabPBR (_s/_n). Nagpapatagal sa pagproseso at kailangan ng shader mod (Iris/OptiFine) sa Java.',
+	betaWarningModelConversion: 'Kino-convert ang mga 3D model at entity geometry (.geo.json ⇄ .json / CEM .jem). I-OFF ito kung mukhang sira (babalik sa vanilla).',
 };
 
 export default tl;

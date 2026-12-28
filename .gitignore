@@ -36,11 +36,10 @@ Thumbs.db
 # dev
 devfile/
 scratch/
-DESIGN.md
 fetch_test.js
-PRODUCT.md
 test.html
 map.html
+.impeccable/
 
 # Python
 *.py

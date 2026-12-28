@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo, type ChangeEvent } from 'react';
+import { useState, useEffect, useMemo, useRef, type ChangeEvent } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronDown, Search, Download } from '@/components/ui/Icons';
+import { SPRING_SNAPPY, SPRING_MORPH, FADE_FAST } from '@/lib/motion';
 import { PackFallbackIcon } from './DropZone';
 import type { PackReport, ConversionResult } from '@/lib/pack/types';
 import type { Translation } from '@/lib/i18n';
@@ -17,6 +18,7 @@ interface ConversionReportCardProps {
   story?: { sourceText: string; targetText: string } | null;
   showDetails: boolean;
   onToggleDetails: () => void;
+  onReconvert: () => void;
   onReset: () => void;
   t: Translation;
 }
@@ -31,8 +33,10 @@ interface ConversionReportDrawerProps {
   t: Translation;
 }
 
-const glideTransition = { type: "spring", stiffness: 360, damping: 34 } as const;
-const filterThumbTransition = { type: "spring", stiffness: 420, damping: 30, mass: 0.85 } as const;
+const glideTransition = SPRING_MORPH;
+const filterThumbTransition = SPRING_SNAPPY;
+const ctaMorphTransition = SPRING_MORPH;
+const ctaTextTransition = FADE_FAST;
 const PAGE_SIZE = 10;
 
 export function ConversionReportCard({
@@ -45,14 +49,24 @@ export function ConversionReportCard({
   story,
   showDetails,
   onToggleDetails,
+  onReconvert,
   onReset,
   t
 }: ConversionReportCardProps) {
   const [iconError, setIconError] = useState(false);
+  const downloadAnimTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setIconError(false);
   }, [iconUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (downloadAnimTimerRef.current !== null) {
+        window.clearTimeout(downloadAnimTimerRef.current);
+      }
+    };
+  }, []);
 
   const nonConvertedCount = useMemo(() => {
     return report.details.filter((d: ConversionResult) => d.status !== 'converted' || Boolean(d.warning)).length;
@@ -99,26 +113,50 @@ export function ConversionReportCard({
 
       <motion.div
         key="complete-body"
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22, ease: "easeOut" }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.2, ease: "easeOut" }}
         className="report-complete-body"
       >
         {inputWarnings.map(message => (
           <p key={message} role="status" className="converter-message is-warning">{message}</p>
         ))}
         {downloadUrl && (
-          <a
+          <motion.a
+            layoutId="pb-primary-cta"
+            transition={ctaMorphTransition}
+            style={{ borderRadius: 23 }}
+            whileTap={{ scale: 0.98 }}
             href={downloadUrl}
             download={outputFileName}
-            onClick={() => {
+            onClick={(e) => {
+              const el = e.currentTarget;
+              el.classList.remove('is-downloading');
+              void el.offsetWidth;
+              el.classList.add('is-downloading');
+              if (downloadAnimTimerRef.current !== null) {
+                window.clearTimeout(downloadAnimTimerRef.current);
+              }
+              downloadAnimTimerRef.current = window.setTimeout(() => {
+                el.classList.remove('is-downloading');
+                downloadAnimTimerRef.current = null;
+              }, 700);
               trackEvent('pack_download', { format: outputExt, direction });
             }}
             className="report-download-btn primary"
           >
-            <Download size={17} className="report-btn-icon" aria-hidden="true" />
-            <span>{t.btnDownload}</span>
-          </a>
+            <motion.span
+              key="cta-download"
+              layout="position"
+              initial={{ opacity: 0, filter: 'blur(3px)' }}
+              animate={{ opacity: 1, filter: 'blur(0px)' }}
+              transition={ctaTextTransition}
+              className="cta-label-inner"
+            >
+              <Download size={17} className="report-btn-icon" aria-hidden="true" />
+              <span>{t.btnDownload}</span>
+            </motion.span>
+          </motion.a>
         )}
 
         <div className="report-utility-row">
@@ -134,13 +172,22 @@ export function ConversionReportCard({
             </span>
           </button>
 
-          <button
-            type="button"
-            className="report-ghost-btn"
-            onClick={onReset}
-          >
-            <span>{t.btnReset}</span>
-          </button>
+          <div className="report-utility-actions">
+            <button
+              type="button"
+              className="report-ghost-btn"
+              onClick={onReconvert}
+            >
+              <span>{t.btnReconvert}</span>
+            </button>
+            <button
+              type="button"
+              className="report-ghost-btn is-muted"
+              onClick={onReset}
+            >
+              <span>{t.btnReset}</span>
+            </button>
+          </div>
         </div>
       </motion.div>
     </>

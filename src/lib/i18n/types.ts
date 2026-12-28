@@ -50,6 +50,10 @@ export interface Translation {
 	subpackBaseExcluded: string;
 	subpackOverridden: string;
 	conversionCountNote: string;
+	versionLatest: string;
+	versionRecommended: string;
+	btnCancel: string;
+	btnReconvert: string;
 	autoDetected: string;
 	uploadToAutoDetect: string;
 

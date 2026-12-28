@@ -14,9 +14,8 @@ interface Props {
 const { lang } = Astro.props;
 const hubCopy = getConvertHubCopy(lang);
 const allPages = getAllVersionPages();
-const j2bPages = allPages.filter((p) => p.direction === "java-to-bedrock");
-const b2jPages = allPages.filter((p) => p.direction === "bedrock-to-java");
-const updatePages = allPages.filter((p) => p.direction === "java-to-java" || p.direction === "bedrock-to-bedrock");
+const topPages = allPages.slice(0, 4);
+const morePages = allPages.slice(4);
 const hubHref = getConvertHubHref(lang);
 ---
 
@@ -28,64 +27,44 @@ const hubHref = getConvertHubHref(lang);
 		<p class="popular-desc">{hubCopy.popularSectionDesc}</p>
 	</div>
 
-	<div class="popular-groups">
-		<div class="popular-group">
-			<div class="group-label">Java → Bedrock</div>
-			<div class="pill-grid">
-				{
-					j2bPages.map((spec) => (
-						<a
-							href={getVersionPageHref(lang, spec)}
-							class="version-pill"
-							data-astro-prefetch="tap"
-						>
-							<span class="pill-main">
-								Java {spec.slugFrom} → Bedrock {spec.slugTo}
-							</span>
-						</a>
-					))
-				}
-			</div>
-		</div>
-
-		<div class="popular-group">
-			<div class="group-label">Bedrock → Java</div>
-			<div class="pill-grid">
-				{
-					b2jPages.map((spec) => (
-						<a
-							href={getVersionPageHref(lang, spec)}
-							class="version-pill"
-							data-astro-prefetch="tap"
-						>
-							<span class="pill-main">
-								Bedrock {spec.slugFrom} → Java {spec.slugTo}
-							</span>
-						</a>
-					))
-				}
-			</div>
-		</div>
-
-		<div class="popular-group">
-			<div class="group-label">{hubCopy.updateHeading}</div>
-			<div class="pill-grid">
-				{
-					updatePages.map((spec) => (
-						<a
-							href={getVersionPageHref(lang, spec)}
-							class="version-pill"
-							data-astro-prefetch="tap"
-						>
-							<span class="pill-main">
-								{spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction === "java-to-java" ? "Java" : "Bedrock"} {spec.slugTo}
-							</span>
-						</a>
-					))
-				}
-			</div>
-		</div>
+	<div class="pill-grid">
+		{
+			topPages.map((spec) => (
+				<a
+					href={getVersionPageHref(lang, spec)}
+					class="version-pill"
+					data-astro-prefetch="tap"
+				>
+					<span class="pill-main">
+						{spec.direction.startsWith("java") ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction.endsWith("java") ? "Java" : "Bedrock"} {spec.slugTo}
+					</span>
+				</a>
+			))
+		}
 	</div>
+
+	{
+		morePages.length > 0 && (
+			<details class="popular-more">
+				<summary class="popular-more-toggle">
+					{hubCopy.popularViewAll} ({allPages.length})
+				</summary>
+				<div class="pill-grid popular-more-list">
+					{morePages.map((spec) => (
+						<a
+							href={getVersionPageHref(lang, spec)}
+							class="version-pill"
+							data-astro-prefetch="tap"
+						>
+							<span class="pill-main">
+								{spec.direction.startsWith("java") ? "Java" : "Bedrock"} {spec.slugFrom} → {spec.direction.endsWith("java") ? "Java" : "Bedrock"} {spec.slugTo}
+							</span>
+						</a>
+					))}
+				</div>
+			</details>
+		)
+	}
 
 	<div class="popular-footer">
 		<a href={hubHref} class="hub-link" data-astro-prefetch="tap">
@@ -196,6 +175,40 @@ const hubHref = getConvertHubHref(lang);
 		text-decoration-color: currentColor;
 	}
 
+
+	.popular-more {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.popular-more-toggle {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		padding: 8px 12px;
+		border-radius: var(--radius-sm);
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--color-text-muted);
+		cursor: pointer;
+		list-style: none;
+		transition: color 0.15s ease, background-color 0.15s ease;
+	}
+
+	.popular-more-toggle::-webkit-details-marker {
+		display: none;
+	}
+
+	.popular-more-toggle:hover,
+	.popular-more-toggle:focus-visible {
+		color: var(--color-text);
+		background-color: var(--color-surface);
+	}
+
+	.popular-more-list {
+		margin-top: 4px;
+	}
 
 	.popular-footer {
 		padding-top: 4px;

@@ -1,15 +1,15 @@
 import type { Translation } from "./types";
 
 const en: Translation = {
-	title: "Minecraft Resource Pack & Texture Pack Converter | PackBridge",
+	title: "Free Minecraft Resource Pack & Texture Pack Converter | PackBridge",
 	heading: "PackBridge",
-	description: "Convert Minecraft resource packs and texture packs between Java Edition and Bedrock Edition. Everything happens in your browser; your files are never uploaded to a server.",
+	description: "Convert Minecraft resource packs and texture packs for free between Java Edition and Bedrock Edition. Everything happens in your browser; your files are never uploaded to a server.",
 	metaDescription: "Free online tool to convert Minecraft resource packs and texture packs between Java Edition and Bedrock Edition. Process files locally in your browser for maximum speed and privacy.",
 	h1Title: "Minecraft Resource Pack & Texture Pack Converter",
 
 	// SEO Content
 	introTitle: "What is PackBridge?",
-	introDescription: "PackBridge is a powerful tool designed to convert Minecraft resource packs and texture packs between different editions (Java ⇄ Bedrock). We automate the complex process of remapping assets so you can enjoy your favorite textures on any device.",
+	introDescription: "PackBridge is a free online tool designed to convert Minecraft resource packs and texture packs between different editions (Java ⇄ Bedrock). It automates the complex process of remapping assets so you can use your favorite textures on any device.",
 	introFeaturesTitle: "Key Features",
 	introFeature1: "Local Processing: Your files never leave your computer. Conversion happens entirely within your web browser.",
 	introFeature2: "Bidirectional: Seamlessly convert resource packs and texture packs between Java and Bedrock editions.",
@@ -47,6 +47,10 @@ const en: Translation = {
 	subpackBaseExcluded: "Excluded by base-only extraction",
 	subpackOverridden: "Base file overridden by the selected subpack",
 	conversionCountNote: "The converted count includes generated files. Splitting or combining assets can also change the count.",
+	versionLatest: "Latest",
+	versionRecommended: "Recommended",
+	btnCancel: "Cancel",
+	btnReconvert: "Convert with different settings",
 	autoDetected: "Auto-detected",
 	uploadToAutoDetect: "Upload a file to auto-detect",
 
@@ -151,11 +155,11 @@ const en: Translation = {
 	enablePbrConversion: 'PBR / Shader Map Conversion (RTX ⇄ LabPBR)',
 	enableModelConversion: '3D Custom Model Conversion (Geo ⇄ JSON/CEM)',
 	enableFontConversion: 'Font conversion (off by default)',
-	betaWarningFontConversion: 'When off, PackBridge skips custom fonts. When on, some characters may be missing or appear incorrectly.',
-	betaWarningAudioReencode: 'Downloads ~10MB of FFmpeg libraries on first use and re-encodes .wav/.mp3 or non-44.1kHz/non-Vorbis .ogg while preserving mono/stereo channels (increases conversion time and CPU load).',
-	betaWarningGuiConversion: 'Dynamically crops icons.png and widgets.png, which may increase memory usage on HD packs. Due to structural differences between Java and Bedrock UI, some inventory or container screens may not align perfectly.',
-	betaWarningPbrConversion: 'Converts between Bedrock RTX/Deferred PBR maps (_mer/_normal) and Java LabPBR shader maps (_s/_n). Increases processing time due to per-pixel channel remapping and requires a shader mod (Iris/OptiFine) on Java.',
-	betaWarningModelConversion: 'Experimentally converts 3D block/item models and entity geometry (.geo.json ⇄ .json / OptiFine CEM .jem). Models or entities may render incorrectly. If they look broken, turn this OFF. When OFF, the target model/entity textures are not converted and render as vanilla.',
+	betaWarningFontConversion: 'Converts custom fonts in the pack. Some characters may be missing or appear incorrectly (skipped when off).',
+	betaWarningAudioReencode: 'Re-encodes .wav/.mp3 and non-standard .ogg while preserving mono/stereo channels. Downloads ~10MB on first use and increases conversion time and CPU load.',
+	betaWarningGuiConversion: 'Converts GUI textures such as inventory and HUD elements. Some screens may misalign due to UI differences, and HD packs may use more memory.',
+	betaWarningPbrConversion: 'Converts between Bedrock RTX/Deferred (_mer/_normal) and Java LabPBR (_s/_n) maps. Increases processing time and requires a shader mod (Iris/OptiFine) on Java.',
+	betaWarningModelConversion: 'Converts 3D models and entity geometry (.geo.json ⇄ .json / CEM .jem). Turn this OFF if models look broken (reverts to vanilla).',
 };
 
 export default en;
