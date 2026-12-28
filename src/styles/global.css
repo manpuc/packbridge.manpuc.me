@@ -907,6 +907,7 @@ button.icon-btn.active {
       max-height: min(440px, calc(100dvh - 180px));
       overflow-y: auto;
       padding: 8px;
+      border-radius: inherit;
       --sb-left: 4px;
       --sb-color: var(--color-scroll-thumb);
       transition:
@@ -914,17 +915,22 @@ button.icon-btn.active {
         --sb-color var(--duration-quick) var(--ease-smooth-out);
     }
 
-    .opt-list-scroll:hover {
+    .opt-list-scroll[data-scrollable='true'] {
+      padding-right: 2px;
+    }
+
+    .opt-list-scroll.is-sb-hover {
       --sb-left: 1px;
       --sb-color: var(--color-scroll-thumb-hover);
     }
 
     .opt-list-scroll::-webkit-scrollbar {
-      width: 12px;
+      width: 10px;
     }
 
     .opt-list-scroll::-webkit-scrollbar-track {
       background: transparent;
+      margin-block: 12px;
     }
 
     .opt-list-scroll::-webkit-scrollbar-thumb {
@@ -932,7 +938,7 @@ button.icon-btn.active {
       border-radius: var(--radius-full);
       border-style: solid;
       border-color: transparent;
-      border-width: 3px 4px 3px var(--sb-left);
+      border-width: 2px 3px 2px var(--sb-left);
       background-clip: content-box;
     }
 

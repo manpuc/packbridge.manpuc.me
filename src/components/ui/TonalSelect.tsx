@@ -130,9 +130,21 @@ export function TonalSelect({
     const updateScrollFades = () => {
       if (!sc) return;
       const canScroll = sc.scrollHeight > sc.clientHeight + 2;
+      sc.dataset.scrollable = canScroll ? 'true' : 'false';
       sc.dataset.fadeTop = canScroll && sc.scrollTop > 2 ? 'true' : 'false';
       sc.dataset.fadeBottom =
         canScroll && sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2 ? 'true' : 'false';
+    };
+
+    const handleScrollPointerMove = (e: PointerEvent) => {
+      if (!sc) return;
+      const r = sc.getBoundingClientRect();
+      const onBar = sc.scrollHeight > sc.clientHeight + 2 && e.clientX >= r.right - 16;
+      sc.classList.toggle('is-sb-hover', onBar);
+    };
+
+    const handleScrollPointerLeave = () => {
+      sc?.classList.remove('is-sb-hover');
     };
 
     const syncPillOnOpen = () => {
@@ -154,6 +166,7 @@ export function TonalSelect({
 
     const handleBlur = () => {
       deltaAcc = 0;
+      sc?.classList.remove('is-sb-hover');
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -256,6 +269,8 @@ export function TonalSelect({
     sel.addEventListener('wheel', handleWheel, { passive: false });
     if (sc) {
       sc.addEventListener('scroll', updateScrollFades, { passive: true });
+      sc.addEventListener('pointermove', handleScrollPointerMove);
+      sc.addEventListener('pointerleave', handleScrollPointerLeave);
     }
     if (inner) {
       inner.addEventListener('pointerover', handlePointerOver);
@@ -270,6 +285,9 @@ export function TonalSelect({
       sel.removeEventListener('wheel', handleWheel);
       if (sc) {
         sc.removeEventListener('scroll', updateScrollFades);
+        sc.removeEventListener('pointermove', handleScrollPointerMove);
+        sc.removeEventListener('pointerleave', handleScrollPointerLeave);
+        sc.classList.remove('is-sb-hover');
       }
       if (inner) {
         inner.removeEventListener('pointerover', handlePointerOver);
