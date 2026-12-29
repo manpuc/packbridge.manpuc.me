@@ -3,7 +3,7 @@ import { APP_VERSION } from './i18n/report';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from './pack/versions';
 
 export const REPORT_PREVIEW = import.meta.env.DEV || import.meta.env.PB_REPORT_PREVIEW === true;
-const REPORT_ENDPOINT = 'https://formspree.io/f/moejyrpk';
+const REPORT_ENDPOINT = import.meta.env.PB_REPORT_PREVIEW === true ? null : 'https://formspree.io/f/moejyrpk';
 
 export type ReportKind = 'conversion' | 'ui' | 'other';
 export type ReportEdition = '' | 'java' | 'bedrock';
@@ -155,7 +155,7 @@ export type ReportSubmitOutcome =
   | { status: 'unknown'; reason: 'timeout' | 'network' | 'ambiguous_response' }
   | {
       status: 'rejected';
-      reason: 'offline' | 'validation' | 'rate_limited' | 'http_rejected';
+      reason: 'offline' | 'validation' | 'rate_limited' | 'http_rejected' | 'preview';
       retryAfterSec?: number;
       field?: string;
     };
@@ -782,6 +782,8 @@ export async function submitReportOnce(
     isOnline = () => (typeof navigator === 'undefined' ? true : navigator.onLine),
   }: SubmitReportOptions = {}
 ): Promise<ReportSubmitOutcome> {
+  // Strip the real destination from Preview even if a caller bypasses the mock UI.
+  if (!REPORT_ENDPOINT) return { status: 'rejected', reason: 'preview' };
   if (!isOnline()) {
     return { status: 'rejected', reason: 'offline' };
   }
