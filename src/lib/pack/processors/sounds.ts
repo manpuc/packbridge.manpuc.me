@@ -2,6 +2,10 @@ import { getActiveMappings, getFallbackMappings } from '../rules';
 import { isUnsafeObjectKey } from '../security';
 import { parseJsonc } from '../metadata';
 import { compareBedrockVersion, type BedrockSemver } from './gui';
+import {
+  java113Events, java112Events, java18ToBedrock, bedrockToJava18, javaResourceEvents, resourceEvents,
+  java19Events, java18Events, originalJava18Case,
+} from './sound-events';
 
 const EXTRA_JAVA_TO_BEDROCK_EVENTS: Record<string, string> = {
   'entity.fishing_bobber.retrieve': 'random.bowhit',
@@ -66,7 +70,33 @@ function isValidJavaEventKey(key: string): boolean {
   return !key.split('/').some(seg => seg === '.' || seg === '..');
 }
 
-function normalizeSoundPath(raw: unknown): string | null {
+interface SoundReferences {
+  file?: (name: string) => string;
+  warn?: (message: string) => void;
+}
+
+const UNSUPPORTED_ENTRY = 'Skipped unsupported sound type, path, namespace or unresolved event';
+const CUSTOM_EVENT = 'Preserved sound definition; automatic playback on target is not verified';
+const EVENT_COLLISION = 'Multiple sound events map to one target; preferred the source-version event or merged aliases';
+
+function eventIndexOf(parsed: Record<string, unknown>, refs?: SoundReferences) {
+  const index = new Map<string, Record<string, any>>();
+  for (const [raw, entry] of Object.entries(parsed)) {
+    const key = normalizeEventKey(raw);
+    if (!isValidJavaEventKey(key) || !isPlainObject(entry)) {
+      refs?.warn?.(UNSUPPORTED_ENTRY);
+      continue;
+    }
+    if (index.has(key)) {
+      refs?.warn?.(EVENT_COLLISION);
+      if (raw !== key) continue;
+    }
+    index.set(key, entry);
+  }
+  return index;
+}
+
+function normalizeSoundPath(raw: unknown, refs?: SoundReferences): string | null {
   if (typeof raw !== 'string') return null;
   let p = raw.trim().replace(/\\/g, '/');
   if (!p) return null;
@@ -81,7 +111,7 @@ function normalizeSoundPath(raw: unknown): string | null {
   p = p.replace(/^(?:\.\/|\/)+/, '').replace(/^sounds\//i, '').replace(AUDIO_EXT_RE, '').toLowerCase();
   if (!p || p.endsWith('/') || p.includes('//') || !/^[a-z0-9/._-]+$/.test(p)) return null;
   if (p.split('/').some(seg => seg === '.' || seg === '..')) return null;
-  return p;
+  return refs?.file?.(p) ?? p;
 }
 
 function round4(n: number): number {
@@ -97,7 +127,9 @@ function normalizePositiveNumber(val: unknown): number | null {
   return null;
 }
 
-function lookupJavaToBedrockEvent(ev: string): string | undefined {
+function lookupJavaToBedrockEvent(ev: string, bedrockId?: string): string | undefined {
+  if (bedrockId === '1.26.70' && /^entity\.painting\.(break|place)$/.test(ev)) return ev.replace('entity.', 'block.');
+  if (resourceEvents.has(ev)) return resourceEvents.get(ev);
   const active = getActiveMappings();
   if (active.sounds_java_to_bedrock && Object.hasOwn(active.sounds_java_to_bedrock, ev)) {
     return active.sounds_java_to_bedrock[ev];
@@ -109,7 +141,9 @@ function lookupJavaToBedrockEvent(ev: string): string | undefined {
   return Object.hasOwn(EXTRA_JAVA_TO_BEDROCK_EVENTS, ev) ? EXTRA_JAVA_TO_BEDROCK_EVENTS[ev] : undefined;
 }
 
-function lookupBedrockToJavaEvent(ev: string): string | undefined {
+function lookupBedrockToJavaEvent(ev: string, bedrockId?: string): string | undefined {
+  if (bedrockId === '1.26.70' && /^block\.painting\.(break|place)$/.test(ev)) return ev.replace('block.', 'entity.');
+  if (javaResourceEvents.has(ev)) return javaResourceEvents.get(ev);
   const active = getActiveMappings();
   if (active.sounds_bedrock_to_java && Object.hasOwn(active.sounds_bedrock_to_java, ev)) {
     return active.sounds_bedrock_to_java[ev];
@@ -127,37 +161,49 @@ function upgradeJava18EventToBedrock(ev: string): string {
   if (ev === 'game.tnt.primed' || ev === 'creeper.primed') return 'random.fuse';
   if (ev === 'game.neutral.hurt' || ev === 'game.hostile.hurt') return 'random.hurt';
   if (ev === 'game.neutral.die' || ev === 'game.hostile.die') return 'game.player.die';
-  return ev;
+  return java18ToBedrock.get(ev) ?? ev;
 }
 
 export function isPre116ModernJavaSounds(packFormat?: number, versionId?: string): boolean {
   return packFormat === 4 || (packFormat === 5 && typeof versionId === 'string' && /^1\.15(?:\.|$)/.test(versionId));
 }
 
-function upgradeJava112EventTo113(ev: string, usePigman = false): string {
+// 1.12–1.16 resource packs use a flat root. The 1.17 layout is unverified.
+export function flatBedrockSounds(engine: BedrockSemver) {
+  return compareBedrockVersion(engine, [1, 17, 0]) < 0;
+}
+
+// The generated table can contain a modern counterpart even if the target
+// release has no trigger for it. Retain the pack's definition with a warning.
+export function missingBedrockTrigger(id: string, engine: BedrockSemver) {
+  if (/^(block\.painting|mob\.puffer_fish)\./.test(id)) return engine.join('.') !== '1.26.70';
+  return /^(mob\.glow_squid\.|mob\.squid\.ink_squirt$)/.test(id) && compareBedrockVersion(engine, [1, 18, 0]) < 0;
+}
+
+function missingJavaTrigger(id: string, format: number) {
+  return (format < 7 && id.startsWith('entity.glow_squid.')) ||
+    (format < 4 && /^(entity\.puffer_fish\.|entity\.squid\.squirt$)/.test(id)) ||
+    (format === 1 && /^(block\.painting\.|mob\.cow\.milk$|mob\.horse\.eat$|ambient\.weather\.lightning\.impact$)/.test(id));
+}
+
+function upgradeJava112EventTo113(ev: string): string {
   if (ev.startsWith('record.')) return `music_disc.${ev.slice('record.'.length)}`;
   if (ev.startsWith('block.note.')) return `block.note_block.${ev.slice('block.note.'.length)}`;
-  if (ev.startsWith('entity.bobber.')) return `entity.fishing_bobber.${ev.slice('entity.bobber.'.length)}`;
-  if (ev.startsWith('entity.enderdragon.')) return `entity.ender_dragon.${ev.slice('entity.enderdragon.'.length)}`;
-  if (ev.startsWith('entity.endermen.')) return `entity.enderman.${ev.slice('entity.endermen.'.length)}`;
-  if (ev.startsWith('entity.zombie_pig.')) return `${usePigman ? 'entity.zombie_pigman.' : 'entity.zombified_piglin.'}${ev.slice('entity.zombie_pig.'.length)}`;
-  return ev;
+  if (ev.startsWith('entity.zombie_pig.')) return `entity.zombified_piglin.${ev.slice('entity.zombie_pig.'.length)}`;
+  return java113Events.get(ev) ?? ev;
 }
 
 function downgradeJava113EventTo112(ev: string): string {
   if (ev.startsWith('music_disc.')) return `record.${ev.slice('music_disc.'.length)}`;
   if (ev.startsWith('block.note_block.')) return `block.note.${ev.slice('block.note_block.'.length)}`;
-  if (ev.startsWith('entity.fishing_bobber.')) return `entity.bobber.${ev.slice('entity.fishing_bobber.'.length)}`;
-  if (ev.startsWith('entity.ender_dragon.')) return `entity.enderdragon.${ev.slice('entity.ender_dragon.'.length)}`;
-  if (ev.startsWith('entity.enderman.')) return `entity.endermen.${ev.slice('entity.enderman.'.length)}`;
   if (ev.startsWith('entity.zombified_piglin.')) return `entity.zombie_pig.${ev.slice('entity.zombified_piglin.'.length)}`;
   if (ev.startsWith('entity.zombie_pigman.')) return `entity.zombie_pig.${ev.slice('entity.zombie_pigman.'.length)}`;
-  return ev;
+  return java112Events.get(ev) ?? ev;
 }
 
 function bedrockEventToJava18(ev: string): string {
   if (ev.startsWith('record.')) return `records.${ev.slice('record.'.length)}`;
-  return ev;
+  return bedrockToJava18.get(ev) ?? ev;
 }
 
 function inferBedrockCategory(bedrockEvent: string, javaEvent: string, explicitCategory?: unknown): string {
@@ -273,27 +319,39 @@ function resolveJavaSoundEntries(
   eventIndex: Map<string, Record<string, any>>,
   normKey: string,
   visited: Set<string>,
-  state: { steps: number } = { steps: 0 },
+  state: SoundReferences & { steps: number },
   budget = MAX_RESOLVED_SOUNDS
 ): ResolvedJavaSounds {
-  if (!normKey || isUnsafeObjectKey(normKey) || visited.has(normKey)) return { sounds: [] };
-  if (budget <= 0 || state.steps >= MAX_EVENT_RESOLVE_STEPS) return { sounds: [] };
+  if (!normKey || isUnsafeObjectKey(normKey) || visited.has(normKey) || budget <= 0 || state.steps >= MAX_EVENT_RESOLVE_STEPS) {
+    state.warn?.(UNSUPPORTED_ENTRY);
+    return { sounds: [] };
+  }
   state.steps++;
   const data = eventIndex.get(normKey);
-  if (!data || !Array.isArray(data.sounds)) return { sounds: [] };
+  if (!data || !Array.isArray(data.sounds)) {
+    state.warn?.(UNSUPPORTED_ENTRY);
+    return { sounds: [] };
+  }
 
   visited.add(normKey);
   const out: unknown[] = [];
   let maxDist: number | undefined;
 
   for (const s of data.sounds) {
-    if (out.length >= budget) break;
+    if (out.length >= budget) {
+      state.warn?.('Sound event expansion limit reached');
+      break;
+    }
     if (typeof s === 'string') {
-      const clean = normalizeSoundPath(s);
+      const clean = normalizeSoundPath(s, state);
       if (clean) out.push(`sounds/${clean}`);
+      else state.warn?.(UNSUPPORTED_ENTRY);
       continue;
     }
-    if (!isPlainObject(s)) continue;
+    if (!isPlainObject(s) || (s.type !== undefined && s.type !== 'file' && s.type !== 'sound' && s.type !== 'event')) {
+      state.warn?.(UNSUPPORTED_ENTRY);
+      continue;
+    }
 
     if (s.type === 'event') {
       if (typeof s.name !== 'string') continue;
@@ -333,8 +391,11 @@ function resolveJavaSoundEntries(
       continue;
     }
 
-    const clean = normalizeSoundPath(s.name);
-    if (!clean) continue;
+    const clean = normalizeSoundPath(s.name, state);
+    if (!clean) {
+      state.warn?.(UNSUPPORTED_ENTRY);
+      continue;
+    }
 
     if (typeof s.attenuation_distance === 'number' && Number.isFinite(s.attenuation_distance) && s.attenuation_distance >= 1) {
       const dist = Math.round(s.attenuation_distance);
@@ -362,7 +423,7 @@ function resolveJavaSoundEntries(
  */
 export function javaToBedrockSounds(
   jsonContent: string,
-  options?: { sourcePackFormat?: number; targetBedrockMinEngine?: BedrockSemver }
+  options?: SoundReferences & { sourcePackFormat?: number; targetBedrockMinEngine?: BedrockSemver }
 ): string | null {
   let parsed: unknown;
   try {
@@ -372,43 +433,67 @@ export function javaToBedrockSounds(
   }
   if (!isPlainObject(parsed)) return null;
 
-  const eventIndex = new Map<string, Record<string, any>>();
-  for (const [k, v] of Object.entries(parsed)) {
-    if (isUnsafeObjectKey(k) || !isPlainObject(v)) continue;
-    const nk = normalizeEventKey(k);
-    if (nk && !isUnsafeObjectKey(nk)) eventIndex.set(nk, v);
-  }
+  const eventIndex = eventIndexOf(parsed, options);
 
   const sourcePackFormat = options?.sourcePackFormat;
+  const targetBedrockId = options?.targetBedrockMinEngine?.join('.');
   const definitions: Record<string, any> = Object.create(null);
   const primaryWritten = new Set<string>();
 
-  for (const [rawEvent, data] of Object.entries(parsed)) {
-    if (isUnsafeObjectKey(rawEvent) || !isPlainObject(data)) continue;
-    const normalizedKey = normalizeEventKey(rawEvent);
-    if (!normalizedKey || isUnsafeObjectKey(normalizedKey) || /[\r\n\0]/.test(normalizedKey)) continue;
-
-    const resolved = resolveJavaSoundEntries(eventIndex, normalizedKey, new Set());
-    if (resolved.sounds.length === 0) continue;
+  for (const [normalizedKey, data] of eventIndex) {
+    const resolved = resolveJavaSoundEntries(eventIndex, normalizedKey, new Set(), { ...options, steps: 0 });
+    if (resolved.sounds.length === 0) {
+      options?.warn?.(UNSUPPORTED_ENTRY);
+      continue;
+    }
+    if (data.replace === false) options?.warn?.('Bedrock definitions cannot preserve Java replace:false layering');
 
     let lookupKey = normalizedKey;
     let mappedEvent: string;
     if (sourcePackFormat === 1) {
       const upgraded = upgradeJava18EventToBedrock(normalizedKey);
       mappedEvent = lookupJavaToBedrockEvent(upgraded) || upgraded;
+      if (!lookupBedrockToJavaEvent(mappedEvent)) options?.warn?.(CUSTOM_EVENT);
     } else {
       if (sourcePackFormat !== undefined && sourcePackFormat <= 3) {
         lookupKey = upgradeJava112EventTo113(normalizedKey);
       } else if (lookupKey.startsWith('entity.zombie_pigman.')) {
         lookupKey = `entity.zombified_piglin.${lookupKey.slice('entity.zombie_pigman.'.length)}`;
       }
-      mappedEvent = lookupJavaToBedrockEvent(lookupKey) || lookupKey;
+      const mapped = lookupJavaToBedrockEvent(lookupKey, targetBedrockId);
+      mappedEvent = mapped || lookupKey;
+      if (!mapped) options?.warn?.(CUSTOM_EVENT);
+      // Mojang bedrock-samples v1.26.70.3, resource_pack/sounds.json, entity_sounds.
+      if (options?.targetBedrockMinEngine && compareBedrockVersion(options.targetBedrockMinEngine, [1, 26, 70]) >= 0) {
+        if (lookupKey === 'entity.experience_bottle.throw' || lookupKey === 'entity.lingering_potion.throw') {
+          mappedEvent = 'entity.potion.throw';
+        } else if (lookupKey === 'entity.splash_potion.throw') {
+          mappedEvent = lookupKey;
+        }
+      }
     }
 
     if (isUnsafeObjectKey(mappedEvent) || /[\r\n\0]/.test(mappedEvent)) continue;
+    if (options?.targetBedrockMinEngine && missingBedrockTrigger(mappedEvent, options.targetBedrockMinEngine)) {
+      options.warn?.(CUSTOM_EVENT);
+    }
 
-    const canonicalJava = lookupBedrockToJavaEvent(mappedEvent);
-    const isPrimary = canonicalJava === lookupKey || mappedEvent === normalizedKey;
+    const canonicalJava = lookupBedrockToJavaEvent(mappedEvent, targetBedrockId);
+    // A new 1.13 spelling can still point to a many-to-one fallback. Don't
+    // overwrite the distinct old event when the canonical action is present.
+    if (sourcePackFormat === 2 || sourcePackFormat === 3) {
+      const canonicalOld = canonicalJava && downgradeJava113EventTo112(canonicalJava);
+      if (canonicalOld && canonicalJava !== lookupKey && eventIndex.has(canonicalOld) &&
+          (java113Events.has(normalizedKey) || java113Events.has(canonicalOld))) {
+        mappedEvent = normalizedKey;
+        options?.warn?.(CUSTOM_EVENT);
+      }
+    }
+    const laterAlias = sourcePackFormat !== undefined && sourcePackFormat <= 3 && java112Events.has(normalizedKey);
+    const native18 = sourcePackFormat === 1 && bedrockToJava18.get(mappedEvent);
+    const isPrimary = native18 ? native18 === normalizedKey :
+      !laterAlias && (canonicalJava === lookupKey || (!canonicalJava && mappedEvent === normalizedKey));
+    if (definitions[mappedEvent]) options?.warn?.(EVENT_COLLISION);
 
     upsertEventEntry(
       definitions,
@@ -432,7 +517,11 @@ export function javaToBedrockSounds(
     );
   }
 
-  if (options?.targetBedrockMinEngine && compareBedrockVersion(options.targetBedrockMinEngine, [1, 14, 0]) < 0) {
+  if (!Object.keys(definitions).length) {
+    options?.warn?.('No supported sound definitions');
+    return null;
+  }
+  if (options?.targetBedrockMinEngine && flatBedrockSounds(options.targetBedrockMinEngine)) {
     return JSON.stringify(definitions, null, 2);
   }
 
@@ -442,12 +531,74 @@ export function javaToBedrockSounds(
   }, null, 2);
 }
 
-/**
- * Converts Bedrock Edition sound_definitions.json to Java Edition sounds.json
- */
+// The root sounds.json selects *definitions*. It is neither a second definitions
+// file nor an audio path list. Resolve all bindings against the original index
+// before replacing any defaults (two actions can even exchange definitions).
+function bindBedrockTriggers(
+  definitions: Map<string, Record<string, any>>, root: string, options: SoundReferences & { sourceBedrockId?: string }
+) {
+  let data: any;
+  try {
+    data = parseJsonc(root);
+  } catch {
+    options.warn?.('Invalid Bedrock sound trigger JSON');
+    return;
+  }
+  const index = new Map(definitions);
+  const unresolved = new Set<string>();
+  const entities = data?.entity_sounds?.entities;
+  const groups: [any, Record<string, string>][] = [
+    [entities?.zombie, { ambient: 'mob.zombie.say', hurt: 'mob.zombie.hurt', death: 'mob.zombie.death', step: 'mob.zombie.step' }],
+    [entities?.ghast, { hurt: 'mob.ghast.scream', warn: 'mob.ghast.charge', shoot: 'mob.ghast.fireball' }],
+    [entities?.skeleton_horse, { hurt: 'mob.horse.skeleton.hit' }],
+    [entities?.lightning_bolt, { thunder: 'ambient.weather.thunder', explode: 'ambient.weather.lightning.impact' }],
+    [data?.individual_event_sounds, { milk: 'mob.cow.milk', remedy: 'mob.zombie.remedy', unfect: 'mob.zombie.unfect' }],
+  ];
+  if (options.sourceBedrockId === '1.26.70') {
+    groups.push([data?.block_sounds?.painting, { place: 'block.painting.place', break: 'block.painting.break' }]);
+  }
+
+  for (const [group, roles] of groups) {
+    if (!isPlainObject(group?.events)) continue;
+    for (const [action, role] of Object.entries(roles)) {
+      if (!Object.hasOwn(group.events, action)) continue;
+      const entry = group.events[action];
+      const id = typeof entry === 'string' ? entry : entry?.sound;
+      const source = typeof id === 'string' ? index.get(normalizeEventKey(id)) : null;
+      // A missing or conditional override should not activate a dormant default.
+      definitions.delete(role);
+      if (group.variants !== undefined || !source || !Array.isArray(source.sounds) || !source.sounds.length ||
+          (entry?.volume ?? group.volume) === 0) {
+        unresolved.add(role);
+        options.warn?.('Unresolved, muted or conditional Bedrock sound trigger; no substitute selected');
+        continue;
+      }
+      const controls: Record<string, number> = {};
+      for (const field of ['volume', 'pitch']) {
+        const factor = entry?.[field] ?? group[field];
+        if (factor === undefined || factor === 1) continue;
+        if (typeof factor === 'number' && factor > 0 && Number.isFinite(factor)) controls[field] = factor;
+        else options.warn?.('Bedrock trigger ranges and expressions cannot be represented exactly');
+      }
+      const sounds = source.sounds.map((s: unknown) => {
+        if (!Object.keys(controls).length) return s;
+        const item: Record<string, unknown> | null = typeof s === 'string' ? { name: s } : isPlainObject(s) ? { ...s } : null;
+        if (!item) return s;
+        for (const [key, factor] of Object.entries(controls)) {
+          item[key] = round4((normalizePositiveNumber(item[key]) ?? 1) * factor);
+        }
+        return item;
+      });
+      definitions.set(role, { ...source, sounds });
+    }
+  }
+  return unresolved;
+}
+
+/** Converts Bedrock Edition sound_definitions.json to Java Edition sounds.json. */
 export function bedrockToJavaSounds(
   jsonContent: string,
-  options?: { targetPackFormat?: number; targetVersionId?: string }
+  options?: SoundReferences & { targetPackFormat?: number; targetVersionId?: string; sourceBedrockId?: string; root?: string }
 ): string | null {
   let bedrockData: unknown;
   try {
@@ -467,12 +618,17 @@ export function bedrockToJavaSounds(
     definitions = bedrockData;
   }
 
+  const index = eventIndexOf(definitions, options);
+  const unresolved = options?.root === undefined ? undefined : bindBedrockTriggers(index, options.root, options);
   const targetPackFormat = options?.targetPackFormat;
   const javaData: Record<string, any> = Object.create(null);
   const primaryWritten = new Set<string>();
 
-  for (const [soundEvent, data] of Object.entries(definitions)) {
-    if (isUnsafeObjectKey(soundEvent) || !isPlainObject(data) || !Array.isArray(data.sounds)) continue;
+  for (const [normBedrock, data] of index) {
+    if (!Array.isArray(data.sounds)) {
+      options?.warn?.(UNSUPPORTED_ENTRY);
+      continue;
+    }
 
     let attenuationDistance: number | undefined;
     if (
@@ -488,12 +644,12 @@ export function bedrockToJavaSounds(
     const jSounds = data.sounds
       .map((s: any) => {
         if (typeof s === 'string') {
-          const clean = normalizeSoundPath(s);
+          const clean = normalizeSoundPath(s, options);
           if (!clean) return null;
           return attenuationDistance !== undefined ? { name: clean, attenuation_distance: attenuationDistance } : clean;
         }
-        if (!isPlainObject(s)) return null;
-        const cleanName = normalizeSoundPath(s.name);
+        if (!isPlainObject(s) || (s.type !== undefined && s.type !== 'file' && s.type !== 'sound')) return null;
+        const cleanName = normalizeSoundPath(s.name, options);
         if (!cleanName) return null;
         const newObj: Record<string, any> = { name: cleanName };
         const vol = s.volume !== undefined && s.volume !== null ? normalizePositiveNumber(s.volume) : null;
@@ -507,15 +663,18 @@ export function bedrockToJavaSounds(
       })
       .filter(Boolean);
 
+    if (jSounds.length !== data.sounds.length || jSounds.length === 0) options?.warn?.(UNSUPPORTED_ENTRY);
     if (jSounds.length === 0) continue;
 
-    const normBedrock = normalizeEventKey(soundEvent);
     let mappedEvent: string;
     let modernJava: string | undefined;
     if (targetPackFormat === 1) {
-      mappedEvent = bedrockEventToJava18(normBedrock);
+      mappedEvent = originalJava18Case(bedrockEventToJava18(normBedrock));
+      if (!lookupBedrockToJavaEvent(normBedrock)) options?.warn?.(CUSTOM_EVENT);
     } else {
-      modernJava = (lookupBedrockToJavaEvent(normBedrock) || normBedrock).toLowerCase();
+      const mapped = lookupBedrockToJavaEvent(normBedrock, options?.sourceBedrockId);
+      if (!mapped) options?.warn?.(CUSTOM_EVENT);
+      modernJava = (mapped || normBedrock).toLowerCase();
       if (targetPackFormat !== undefined && targetPackFormat <= 3) {
         mappedEvent = downgradeJava113EventTo112(modernJava);
       } else if (
@@ -528,11 +687,23 @@ export function bedrockToJavaSounds(
       }
     }
 
-    if (!isValidJavaEventKey(mappedEvent)) continue;
+    if (targetPackFormat && missingJavaTrigger(mappedEvent, targetPackFormat)) options?.warn?.(CUSTOM_EVENT);
+    if (!isValidJavaEventKey(mappedEvent.toLowerCase())) {
+      options?.warn?.(UNSUPPORTED_ENTRY);
+      continue;
+    }
+    if (javaData[mappedEvent]) options?.warn?.(EVENT_COLLISION);
 
-    const isPrimary = modernJava !== undefined
-      ? (lookupJavaToBedrockEvent(modernJava) === normBedrock || modernJava === normBedrock)
-      : true;
+    // An alias already spelled like a legacy target must compete with the
+    // Bedrock event for that action, not with the literal Java 1.12 name.
+    const canonical = modernJava === undefined ? java18ToBedrock.get(mappedEvent.toLowerCase())
+      : lookupJavaToBedrockEvent(
+        (targetPackFormat ?? 46) <= 3 ? upgradeJava112EventTo113(modernJava) : modernJava, options?.sourceBedrockId
+      );
+    if (canonical && unresolved?.has(canonical)) continue;
+    const targetAlias = modernJava === normBedrock && normBedrock.startsWith('entity.') &&
+      canonical && canonical !== normBedrock && index.has(canonical);
+    const isPrimary = canonical === normBedrock || (modernJava === undefined ? !canonical : modernJava === normBedrock && !targetAlias);
 
     upsertEventEntry(
       javaData,
@@ -551,6 +722,10 @@ export function bedrockToJavaSounds(
     );
   }
 
+  if (!Object.keys(javaData).length) {
+    options?.warn?.('No supported sound definitions');
+    return null;
+  }
   return JSON.stringify(javaData, null, 2);
 }
 
@@ -561,7 +736,7 @@ export function migrateJavaSounds(
   jsonContent: string,
   sourcePackFormat: number,
   targetPackFormat: number,
-  options?: { sourceVersionId?: string; targetVersionId?: string }
+  options?: SoundReferences & { sourceVersionId?: string; targetVersionId?: string; otherNamespace?: boolean }
 ): string | null {
   let parsed: unknown;
   try {
@@ -576,7 +751,7 @@ export function migrateJavaSounds(
     let modernKey: string;
     if (sourcePackFormat === 1) {
       const b = upgradeJava18EventToBedrock(k);
-      modernKey = lookupBedrockToJavaEvent(b) || b;
+      modernKey = java19Events.get(k) ?? lookupBedrockToJavaEvent(b) ?? b;
     } else if (sourcePackFormat <= 3) {
       modernKey = upgradeJava112EventTo113(k);
     } else if (k.startsWith('entity.zombie_pigman.')) {
@@ -587,7 +762,9 @@ export function migrateJavaSounds(
 
     let targetKey: string;
     if (targetPackFormat === 1) {
-      if (modernKey === 'ui.button.click') {
+      if (java18Events.has(modernKey)) {
+        targetKey = java18Events.get(modernKey)!;
+      } else if (modernKey === 'ui.button.click') {
         targetKey = 'gui.button.press';
       } else {
         const b = lookupJavaToBedrockEvent(modernKey) || modernKey;
@@ -603,17 +780,46 @@ export function migrateJavaSounds(
     } else {
       targetKey = modernKey;
     }
-    return { modernKey: modernKey.toLowerCase(), targetKey: targetKey.toLowerCase() };
+    return { modernKey, targetKey: targetPackFormat === 1 ? originalJava18Case(targetKey) : targetKey };
   };
+
+  const remapEntry = (s: any) => {
+    const name = typeof s === 'string' ? s : s?.name;
+    if (typeof name !== 'string') return s;
+    const local = name.replace(/^minecraft:/i, '');
+    if (local.includes(':') || (options?.otherNamespace && local === name)) return s;
+    const prefix = local !== name && (options?.otherNamespace || (s.type !== 'event' && targetPackFormat > 3))
+      ? 'minecraft:' : '';
+    const next = s.type === 'event' ? toModernAndTarget(local).targetKey : options?.file?.(local) ?? local;
+    if (s.type === 'event' && !isValidJavaEventKey(next.toLowerCase())) return s;
+    if (name === prefix + next) return s;
+    return typeof s === 'string' ? prefix + next : { ...s, name: prefix + next };
+  };
+  if (options?.otherNamespace) {
+    // Only explicit references to minecraft are ours to migrate. Preserve the
+    // owner's IDs and original bytes when it doesn't use a changed reference.
+    let changed = false;
+    for (const entry of Object.values(parsed)) {
+      if (!isPlainObject(entry) || !Array.isArray(entry.sounds)) continue;
+      entry.sounds = entry.sounds.map((s: unknown) => {
+        const next = remapEntry(s);
+        if (next !== s) changed = true;
+        return next;
+      });
+    }
+    return changed ? JSON.stringify(parsed, null, 2) : jsonContent;
+  }
 
   const out: Record<string, any> = Object.create(null);
   const primaryWritten = new Set<string>();
 
-  for (const [rawKey, data] of Object.entries(parsed)) {
-    if (isUnsafeObjectKey(rawKey) || !isPlainObject(data)) continue;
-    const rawNorm = normalizeEventKey(rawKey);
-    const { modernKey, targetKey } = toModernAndTarget(rawKey);
-    if (!isValidJavaEventKey(targetKey)) continue;
+  const index = eventIndexOf(parsed, options);
+  for (const [rawNorm, data] of index) {
+    const { modernKey, targetKey } = toModernAndTarget(rawNorm);
+    if (!isValidJavaEventKey(targetKey.toLowerCase())) continue;
+    if ((sourcePackFormat === 1 && rawNorm === targetKey) || missingJavaTrigger(targetKey, targetPackFormat)) {
+      options?.warn?.(CUSTOM_EVENT);
+    }
 
     const nextData: Record<string, any> = { ...data };
     if (targetPackFormat === 1) {
@@ -629,32 +835,26 @@ export function migrateJavaSounds(
     if (Array.isArray(data.sounds)) {
       nextData.sounds = data.sounds
         .filter((s: unknown) => typeof s === 'string' || (isPlainObject(s) && typeof s.name === 'string'))
-        .map((s: any) => {
-          if (isPlainObject(s) && s.type === 'event' && typeof s.name === 'string') {
-            if (!s.name.includes(':') || /^minecraft:/i.test(s.name)) {
-              const rewritten = toModernAndTarget(s.name).targetKey;
-              if (isValidJavaEventKey(rewritten)) return { ...s, name: rewritten };
-            }
-            return s;
-          }
-          if (targetPackFormat <= 3) {
-            if (typeof s === 'string') return s.replace(/^minecraft:/i, '');
-            if (isPlainObject(s) && typeof s.name === 'string') {
-              return { ...s, name: s.name.replace(/^minecraft:/i, '') };
-            }
-          }
-          return s;
-        });
+        .map(remapEntry);
     }
 
     let isPrimary: boolean;
-    if (targetPackFormat === 1) {
+    if (out[targetKey]) options?.warn?.(EVENT_COLLISION);
+    const key = targetKey.toLowerCase();
+    const known18 = targetPackFormat === 1 && (java18ToBedrock.has(key) || java19Events.has(key));
+    if ((sourcePackFormat === 1 || known18) && index.has(key)) {
+      isPrimary = rawNorm !== key;
+    } else if (sourcePackFormat <= 3 && targetPackFormat > 3 && java112Events.has(targetKey)) {
+      isPrimary = java113Events.get(rawNorm) === targetKey;
+    } else if (targetPackFormat <= 3 && sourcePackFormat > 3 && java113Events.has(targetKey)) {
+      isPrimary = java112Events.get(rawNorm) === targetKey;
+    } else if (targetPackFormat === 1) {
       const bKey = targetKey.startsWith('records.')
         ? `record.${targetKey.slice('records.'.length)}`
         : targetKey === 'gui.button.press'
           ? 'random.click'
           : targetKey;
-      isPrimary = lookupBedrockToJavaEvent(bKey) === modernKey || modernKey === targetKey;
+      isPrimary = java18Events.has(modernKey) || lookupBedrockToJavaEvent(bKey) === modernKey || modernKey === targetKey;
     } else {
       const upgraded18 = upgradeJava18EventToBedrock(rawNorm);
       isPrimary = (sourcePackFormat === 1 && rawNorm === 'gui.button.press') ||

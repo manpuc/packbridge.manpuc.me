@@ -498,18 +498,52 @@ describe('3D Custom Model Converter (Geo <-> JSON/CEM)', () => {
           bones: [{ name: 'body', pivot: [0, 24, 0], cubes: [{ origin: [-4, 12, -3], size: [8, 12, 6], uv: [16, 20] }] }],
         },
       });
-      const res = await convertBuffer(
-        toArrayBuffer(zipSync({
-          'manifest.json': manifest,
-          'models/entity/villager_v2.geo.json': strToU8(v2Geo),
-          'models/mobs.json': strToU8(legacyGeo),
-        })),
-        'villager.mcpack',
-        { ...baseOptions, direction: 'bedrock-to-java' }
-      );
-      const out = unzipSync(res.buffer);
-      const jem = JSON.parse(strFromU8(out['assets/minecraft/optifine/cem/villager.jem']));
-      expect(jem.models[0].id).toBe('head');
+      for (const v2First of [true, false]) {
+        const winner = v2First ? 'models/entity/a.geo.json' : 'models/entity/b.geo.json';
+        const loser = v2First ? 'models/entity/b.geo.json' : 'models/entity/a.geo.json';
+        const { buffer, report } = await convertBuffer(
+          toArrayBuffer(zipSync({
+            'manifest.json': manifest,
+            [winner]: strToU8(v2Geo),
+            [loser]: strToU8(legacyGeo),
+          })),
+          'villager.mcpack',
+          { ...baseOptions, direction: 'bedrock-to-java' }
+        );
+        const outPath = 'assets/minecraft/optifine/cem/villager.jem';
+        expect(JSON.parse(strFromU8(unzipSync(buffer)[outPath])).models[0].id).toBe('head');
+        expect(report.convertedCount).toBe(2); // model + pack.mcmeta
+        expect(report.skippedCount).toBe(1);
+        expect(report.details.filter(d => d.status === 'converted' && d.outputPath === outPath).map(d => d.filename)).toEqual([winner]);
+        expect(report.details.find(d => d.filename === loser)).toMatchObject({
+          status: 'skipped', warning: true, reason: expect.stringContaining('Output path collision'),
+        });
+      }
+    });
+
+    it('counts only the winning CEM model and its referenced parts', async () => {
+      const opti = 'assets/minecraft/optifine/cem/cow.jem';
+      const legacy = 'assets/minecraft/mcpatcher/cem/cow.jem';
+      const part = 'assets/minecraft/mcpatcher/cem/old.jpm';
+      const boxes = [{ coordinates: [-4, -8, -4, 8, 8, 8], textureOffset: [0, 0] }];
+      const models = {
+        [legacy]: strToU8(JSON.stringify({ models: [{ part: 'head', model: 'old.jpm' }] })),
+        [part]: strToU8(JSON.stringify({ boxes })),
+        [opti]: strToU8(JSON.stringify({ models: [{ part: 'body', boxes }] })),
+      };
+      for (const entries of [Object.entries(models), Object.entries(models).reverse()]) {
+        const { buffer, report } = await convertBuffer(toArrayBuffer(zipSync({
+          'pack.mcmeta': strToU8(JSON.stringify({ pack: { pack_format: 46, description: 'Models' } })),
+          ...Object.fromEntries(entries),
+        })), 'cow.zip', { ...baseOptions, direction: 'java-to-bedrock' });
+        const geo = JSON.parse(strFromU8(unzipSync(buffer)['models/entity/cow.geo.json']));
+        expect(geo['minecraft:geometry'][0].bones[0].name).toBe('body');
+        expect(report.convertedCount).toBe(2); // model + manifest.json
+        expect(report.skippedCount).toBe(2);
+        expect(report.details.filter(d => d.status === 'converted' && d.outputPath?.endsWith('.geo.json')).map(d => d.filename)).toEqual([opti]);
+        expect(report.details.find(d => d.filename === legacy)).toMatchObject({ status: 'skipped', warning: true });
+        expect(report.details.find(d => d.filename === part)?.status).toBe('skipped');
+      }
     });
   });
 });

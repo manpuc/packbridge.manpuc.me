@@ -36,12 +36,14 @@ Thumbs.db
 # dev
 devfile/
 scratch/
-DESIGN.md
 fetch_test.js
-PRODUCT.md
 test.html
 map.html
+.impeccable/
 
 # Python
 *.py
 __pycache__/
+# PDD Kit / LemmaScript (local toolchain and build output)
+.pdd-kit/
+.lake/

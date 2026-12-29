@@ -126,4 +126,42 @@ describe('grass texture processor', () => {
     const splitTransparent = splitBedrockGrassSideForJava(allTransparent);
     expect(splitTransparent?.overlayPng).toBeNull();
   });
+
+  it('splitBedrockGrassSideForJava treats near-zero alpha (e.g. 2) as untinted dirt mask', () => {
+    // John Smith Legacy Bedrock authors dirt pixels with alpha=2, grass with alpha=255
+    const masked = encodeRgbaToPngSync(2, 1, new Uint8Array([
+      80, 60, 40, 2,
+      200, 200, 200, 255,
+    ]));
+    const split = splitBedrockGrassSideForJava(masked);
+    expect(split?.overlayPng).not.toBeNull();
+    const side = decodePngToRgbaSync(split!.sidePng)!;
+    // Dirt pixel keeps its RGB and becomes fully opaque
+    expect(Array.from(side.rgba.slice(0, 4))).toEqual([80, 60, 40, 255]);
+    expect(side.rgba[7]).toBe(255);
+    const overlay = decodePngToRgbaSync(split!.overlayPng!)!;
+    expect(overlay.rgba[3]).toBe(0);
+    expect(Array.from(overlay.rgba.slice(4, 8))).toEqual([200, 200, 200, 255]);
+
+    // All low-alpha (no tinted pixels) still becomes an opaque side, no overlay
+    const allLow = encodeRgbaToPngSync(1, 1, new Uint8Array([80, 60, 40, 2]));
+    const splitLow = splitBedrockGrassSideForJava(allLow);
+    expect(splitLow?.overlayPng).toBeNull();
+    expect(Array.from(decodePngToRgbaSync(splitLow!.sidePng)!.rgba)).toEqual([80, 60, 40, 255]);
+  });
+
+  it('splitBedrockGrassSideForJava opacifies all-semi-transparent tint mask (alpha 128-254)', () => {
+    const semi = encodeRgbaToPngSync(2, 1, new Uint8Array([
+      200, 200, 200, 128,
+      200, 200, 200, 254,
+    ]));
+    const split = splitBedrockGrassSideForJava(semi);
+    expect(split?.overlayPng).not.toBeNull();
+    const side = decodePngToRgbaSync(split!.sidePng)!;
+    expect(side.rgba[3]).toBe(255);
+    expect(side.rgba[7]).toBe(255);
+    const overlay = decodePngToRgbaSync(split!.overlayPng!)!;
+    expect(overlay.rgba[3]).toBe(255);
+    expect(overlay.rgba[7]).toBe(255);
+  });
 });

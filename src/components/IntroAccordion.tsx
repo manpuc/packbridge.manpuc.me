@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronDown, Info } from 'lucide-react';
+import { ChevronDown } from '@/components/ui/Icons';
 import type { Translation } from '@/lib/i18n';
 
 interface IntroAccordionProps {
@@ -44,7 +44,6 @@ export default function IntroAccordion({ t }: IntroAccordionProps) {
         aria-expanded={isOpen}
       >
         <div className="intro-summary-content">
-          <Info size={18} className="intro-summary-icon" />
           <span className="intro-summary-title">{t.introTitle}</span>
         </div>
         <div

@@ -1,0 +1,124 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import Footer from "@/components/Footer.astro";
+import { ArrowLeft, ChevronDown } from "@/components/ui/Icons";
+import { getTranslation, SUPPORTED_LANGUAGES, type Language } from "@/lib/i18n";
+import { changelog, getReleases } from "@/lib/i18n/changelog";
+import { APP_VERSION } from "@/lib/i18n/report";
+
+export function getStaticPaths() {
+	return SUPPORTED_LANGUAGES.map((lang) => ({ params: { lang } }));
+}
+
+const lang = Astro.params.lang as Language;
+const t = getTranslation(lang);
+const copy = changelog[lang];
+const releases = getReleases(lang, APP_VERSION);
+---
+
+<Layout
+	title={`${copy.title} - PackBridge`}
+	description={copy.description}
+	lang={lang}
+	breadcrumbs={[{ name: copy.title, path: `/${lang}/changelog` }]}
+>
+	<main class="container">
+		<header>
+			<a href={`/${lang}`} class="footer-link" data-astro-reload data-astro-prefetch="tap">
+				<ArrowLeft size={16} />{t.backToHome}
+			</a>
+			<h1>{copy.title}</h1>
+		</header>
+
+		<div class="releases">
+			{releases.map(({ version, notes }, index) => (
+				<details open={index === 0}>
+					<summary>
+						v{version}
+						{index === 0 && <span class="latest">{copy.latest}</span>}
+						<span class="t-acc-chevron"><ChevronDown size={18} /></span>
+					</summary>
+					<ul>
+						{notes.map(note => <li>{note}</li>)}
+					</ul>
+				</details>
+			))}
+		</div>
+
+		<Footer t={t} lang={lang} />
+	</main>
+</Layout>
+
+<style>
+	header {
+		padding-inline: 20px;
+		text-align: start;
+	}
+	header a {
+		gap: 8px;
+		padding: 0;
+		margin-bottom: 8px;
+	}
+	h1 {
+		margin: 0;
+	}
+	.releases {
+		background: #fff;
+		border-radius: var(--radius-card);
+		padding: 12px 20px;
+		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+		font-size: 15px;
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+	:global([data-theme="dark"]) .releases {
+		background: var(--color-surface);
+		box-shadow: none;
+	}
+	summary {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 48px;
+		list-style: none;
+		cursor: pointer;
+		font-variant-numeric: tabular-nums;
+		font-weight: 700;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	.latest {
+		color: var(--color-text-muted);
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.t-acc-chevron {
+		margin-inline-start: auto;
+		color: var(--color-text-muted);
+	}
+	details[open] .t-acc-chevron {
+		transform: rotate(180deg);
+	}
+	summary:is(:hover, :focus-visible) .t-acc-chevron {
+		color: var(--color-text);
+	}
+	:is(summary, header a):focus-visible {
+		outline: 2px solid var(--color-accent-blue);
+		outline-offset: 2px;
+	}
+	ul {
+		padding: 0 0 20px 20px;
+	}
+	li + li {
+		margin-top: 8px;
+	}
+	li::marker {
+		color: var(--color-text-muted);
+	}
+	@media (max-width: 600px) {
+		.releases {
+			border-radius: 20px;
+		}
+	}
+</style>

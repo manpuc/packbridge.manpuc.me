@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, TriangleAlert, X } from 'lucide-react';
+import { ExternalLink, TriangleAlert, X } from '@/components/ui/Icons';
 import type { Translation } from '@/lib/i18n';
 import { buildExternalBrowserUrl, useInAppBrowser } from '@/lib/inAppBrowser';
 import { trackEvent } from '@/lib/analytics';
@@ -85,7 +85,7 @@ export function InAppBrowserNotice({ t }: { t: Translation }) {
           background: var(--color-surface);
           backdrop-filter: blur(24px) saturate(180%);
           -webkit-backdrop-filter: blur(24px) saturate(180%);
-          border: 1px solid var(--color-border);
+          border: none;
           border-radius: var(--radius-md);
           box-shadow: var(--shadow-md);
           color: var(--color-text);
@@ -114,7 +114,7 @@ export function InAppBrowserNotice({ t }: { t: Translation }) {
           flex-shrink: 0;
           transform-origin: 50% 85%;
           /* 登場後に目立つ弾むアニメーションで視線を引く */
-          animation: inAppNoticeWiggle 0.9s cubic-bezier(0.25, 1, 0.5, 1) 0.5s 1 both;
+          animation: inAppNoticeWiggle 0.9s var(--ease-smooth-out) 0.5s 1 both;
         }
         .in-app-notice-text {
           display: flex;
@@ -162,7 +162,7 @@ export function InAppBrowserNotice({ t }: { t: Translation }) {
           font-weight: 700;
           text-decoration: none;
           border-radius: var(--radius-sm);
-          transition: transform 0.15s ease, opacity 0.15s ease;
+          transition: transform var(--duration-quick) ease, opacity var(--duration-quick) ease;
         }
         .in-app-notice-button:active { transform: scale(0.97); opacity: 0.9; }
         @keyframes inAppNoticeIn {

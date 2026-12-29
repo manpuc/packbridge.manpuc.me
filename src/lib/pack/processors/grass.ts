@@ -16,7 +16,8 @@ import { decodeImageToRgba, decodeImageToRgbaSync, encodeRgbaToPngSync, encodeRg
  */
 export async function compositeSnowyGrassSide(
   snowBytes: Uint8Array,
-  dirtBytes?: Uint8Array | null
+  dirtBytes?: Uint8Array | null,
+  onFallback?: () => void
 ): Promise<Uint8Array | null> {
   const snowImg = await decodeImageToRgba(snowBytes);
   if (!snowImg) return null;
@@ -38,6 +39,7 @@ export async function compositeSnowyGrassSide(
   // 2. Decode pack's dirt texture, or generate fallback dirt
   let dirtImg = dirtBytes ? await decodeImageToRgba(dirtBytes) : null;
   if (!dirtImg) {
+    onFallback?.();
     dirtImg = generateFallbackDirtRgba(snowImg.width, snowImg.height);
   }
 
@@ -171,16 +173,35 @@ export function splitBedrockGrassSideForJava(
 
   const { width, height, rgba } = img;
   const totalPixels = width * height;
-  let hasZeroAlpha = false;
+  // Bedrock alpha here is a biome-tint mask, not real transparency. Some packs
+  // (e.g. John Smith Legacy) author untinted dirt with near-zero alpha (2)
+  // instead of exactly 0, so treat anything below the tint threshold as mask-off.
+  let hasLowAlpha = false;
   let hasHighAlpha = false;
   for (let i = 3; i < rgba.length; i += 4) {
-    if (rgba[i] === 0) hasZeroAlpha = true;
-    else if (rgba[i] >= 128) hasHighAlpha = true;
-    if (hasZeroAlpha && hasHighAlpha) break;
+    if (rgba[i] < 128) hasLowAlpha = true;
+    else hasHighAlpha = true;
+    if (hasLowAlpha && hasHighAlpha) break;
   }
 
-  if (!hasZeroAlpha || !hasHighAlpha) {
-    return { sidePng: encodeRgbaToPngSync(width, height, rgba), overlayPng: null };
+  if (!hasLowAlpha) {
+    // All pixels are tint-masked. Fully opaque input passes through; any
+    // semi-transparent alpha (128-254) must still split, otherwise the Java
+    // block side would stay transparent.
+    let allOpaque = true;
+    for (let i = 3; i < rgba.length; i += 4) {
+      if (rgba[i] !== 255) { allOpaque = false; break; }
+    }
+    if (allOpaque) {
+      return { sidePng: encodeRgbaToPngSync(width, height, rgba), overlayPng: null };
+    }
+  }
+
+  if (!hasHighAlpha) {
+    // No tinted pixels: just make the side fully opaque, no overlay needed.
+    const sideRgba = new Uint8Array(rgba);
+    for (let i = 3; i < sideRgba.length; i += 4) sideRgba[i] = 255;
+    return { sidePng: encodeRgbaToPngSync(width, height, sideRgba), overlayPng: null };
   }
 
   const sideRgba = new Uint8Array(totalPixels * 4);

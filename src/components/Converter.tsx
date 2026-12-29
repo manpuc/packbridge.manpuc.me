@@ -1,14 +1,15 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
-import { Upload } from 'lucide-react';
+import { motion, AnimatePresence, MotionConfig, LayoutGroup } from 'framer-motion';
+import { SPRING_MORPH } from '@/lib/motion';
+import { TonalSelect } from '@/components/ui/TonalSelect';
 import { convertPackWithWorker, WORKER_FILE, WorkerLoadError, type WorkerAttempt, type WorkerConversionError } from '@/lib/pack/worker-client';
 import type { PackReport, ConversionDirection, ConversionOptions } from '@/lib/pack/types';
 import type { Translation, Language } from '@/lib/i18n';
-import { JAVA_VERSIONS, BEDROCK_VERSIONS, getJavaVersionByPackFormat, getBedrockVersionByEngineVersion, extractPackFormat, detectEditionAutoSwitch } from '@/lib/pack/versions';
-import { parseJsonc } from '@/lib/pack/metadata';
+import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
+import { selectSubpack, type InvalidSubpack, type Subpack } from '@/lib/pack/subpacks';
+import { inspectPack, resolveBedrockSource, type PackInput } from '@/lib/pack/pack-input';
 import { useFileDrop } from '@/hooks/useFileDrop';
-import { Bug } from 'lucide-react';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
   trackEvent,
@@ -31,12 +32,12 @@ import {
   getWorkerRetryForAnalytics,
   getExtClass
 } from '@/lib/analytics';
-import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipPreviewMetadata, type ZipPreviewLimitError } from '@/lib/pack/security';
+import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipSafetyError, type ZipPreviewLimitError } from '@/lib/pack/security';
 
 // Sub-components
-import { DirectionSettings } from './converter/DirectionSettings';
-import { DropZone } from './converter/DropZone';
-import { ConversionReport } from './converter/ConversionReport';
+import { TargetControls, BetaFeaturesSection } from './converter/DirectionSettings';
+import { DropZone, PackUploadIcon } from './converter/DropZone';
+import { ConversionReportCard, ConversionReportDrawer } from './converter/ConversionReport';
 import { InAppBrowserNotice } from './converter/InAppBrowserNotice';
 
 interface ConverterProps {
@@ -45,50 +46,76 @@ interface ConverterProps {
   initialDirection?: ConversionDirection;
   initialJavaVersion?: string;
   initialBedrockVersion?: string;
+  initialSourceJavaVersion?: string;
+  initialSourceBedrockVersion?: string;
+}
+
+function packErrorMessage(code: string, t: Translation) {
+  switch (code) {
+    case 'SUBPACK_REQUIRED':
+    case 'SUBPACK_INVALID': return t.subpackRequired;
+    case 'SUBPACK_MISSING': return t.subpackUnavailable;
+    case 'INVALID_PACK_MULTIPLE': return t.errorMultiplePacks;
+    case 'INVALID_PACK_JAVA': return t.errorJavaStructure;
+    case 'INVALID_PACK_BEDROCK': return t.errorBedrockStructure;
+    case 'UNSUPPORTED_PACK_VERSION': return t.errorUnsupportedVersion;
+    case 'INVALID_PACK_EDITION':
+    case 'INVALID_PACK': return t.errorInvalidPack;
+  }
+}
+
+function subpackLabel({ name, folderName }: Subpack) {
+  return name === folderName ? name : name + ' (' + folderName + ')';
+}
+
+function subpackWarnings(t: Translation, invalid: InvalidSubpack[] = []) {
+  const reasons = new Set(invalid.map(item => item.reason));
+  return [...reasons].map(reason => {
+    const names = [...new Set(invalid.filter(item => item.reason === reason && item.folderName).map(item => item.folderName))];
+    return t[reason] + (names.length ? ' ' + names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : '') : '');
+  });
 }
 
 export default function Converter({
   t,
   lang: initialLang,
   initialDirection = 'java-to-bedrock',
-  initialJavaVersion = JAVA_VERSIONS[0].id,
-  initialBedrockVersion = BEDROCK_VERSIONS[0].id,
+  initialJavaVersion = DEFAULT_JAVA_VERSION_ID,
+  initialBedrockVersion = DEFAULT_BEDROCK_VERSION_ID,
+  initialSourceJavaVersion,
+  initialSourceBedrockVersion,
 }: ConverterProps) {
-  const [direction, setDirection] = useState<ConversionDirection>(initialDirection);
+  const [requestedDirection, setDirection] = useState<ConversionDirection>(initialDirection);
   const [file, setFile] = useState<File | null>(null);
-  const [zipPreview, setZipPreview] = useState<Omit<ZipPreviewMetadata, 'iconBytes'> | null>(null);
+  const [pack, setPack] = useState<PackInput | null>(null);
+  // Pack-specific decisions must never be applied to the next upload.
+  const [selectedSubpackFolder, setSelectedSubpackFolder] = useState<string | null>(null);
+  const [extractBaseOnly, setExtractBaseOnly] = useState(false);
+  const subpackSelect = useRef<HTMLSelectElement>(null);
+  const subpackWrapRef = useRef<HTMLDivElement>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [report, setReport] = useState<PackReport | null>(null);
+  const [report, setReport] = useState<(PackReport & { direction: ConversionDirection }) | null>(null);
+  const [showReportDetails, setShowReportDetails] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
-  const [selectedJavaVersion, setSelectedJavaVersion] = useState(initialJavaVersion);
-  const [selectedBedrockVersion, setSelectedBedrockVersion] = useState(initialBedrockVersion);
-  const [sourceJavaVersion, setSourceJavaVersion] = useState(initialJavaVersion);
-  const [sourceBedrockVersion, setSourceBedrockVersion] = useState(initialBedrockVersion);
+  const [javaTarget, setSelectedJavaVersion] = useState(initialJavaVersion);
+  const [bedrockTarget, setSelectedBedrockVersion] = useState(initialBedrockVersion);
+  const [manualJava, setSourceJavaVersion] = useState<string>();
+  const [manualBedrock, setSourceBedrockVersion] = useState<string>();
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [warning, setWarning] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [sizeWarning, setWarning] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
-  const [isAutoDetected, setIsAutoDetected] = useState(false);
   const [enableGuiConversion, setEnableGuiConversion] = useState(false);
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
   const [enablePbrConversion, setEnablePbrConversion] = useState(false);
-  const [enableModelConversion, setEnableModelConversion] = useState(false);
+  const [enableModelConversion, setEnableModelConversion] = useState(true);
+  const [enableFontConversion, setEnableFontConversion] = useState(false);
   const [dropOrigin, setDropOrigin] = useState<{ x: number; y: number; seq: number } | null>(null);
 
-  const hasTrackedInteractRef = useRef(false);
   const lastInputMethodRef = useRef<'drop' | 'file_picker'>('drop');
   const fileBufferRef = useRef<ArrayBuffer | null>(null);
-  const autoSwitchedFileRef = useRef<File | null>(null);
-
-  const trackUploadInteract = useCallback((action: 'picker_open' | 'drag_enter') => {
-    if (hasTrackedInteractRef.current) return;
-    hasTrackedInteractRef.current = true;
-    trackEvent('upload_interact', {
-      action,
-      ui_lang: initialLang,
-    });
-  }, [initialLang]);
+  const manualJavaVersionRef = useRef(false);
+  const manualBedrockVersionRef = useRef(false);
 
   const BETA_KEY_PREFIX = 'pb_beta_v2_';
 
@@ -104,8 +131,11 @@ export default function Converter({
       const savedPbr = localStorage.getItem(`${BETA_KEY_PREFIX}pbr`);
       if (savedPbr !== null) setEnablePbrConversion(savedPbr === 'true');
 
-      const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model`);
+      // An explicit saved preference, including OFF, takes precedence over the UI default.
+      const savedModel = localStorage.getItem(`${BETA_KEY_PREFIX}model_v2`);
       if (savedModel !== null) setEnableModelConversion(savedModel === 'true');
+
+      setEnableFontConversion(localStorage.getItem(`${BETA_KEY_PREFIX}font`) === 'true');
     } catch (e) {
       // Ignore localStorage errors (e.g., in incognito mode)
     }
@@ -118,12 +148,27 @@ export default function Converter({
     } catch { /* ignore */ }
   };
 
-  const handleFile = useCallback((selectedFile: File, inputMethod: 'drop' | 'file_picker' = 'drop', coords?: { x: number; y: number }) => {
-    lastInputMethodRef.current = inputMethod;
+  const clearInput = useCallback(() => {
     fileBufferRef.current = null;
-    autoSwitchedFileRef.current = null;
-    setNotice(null);
+    setPack(null);
+    setSelectedSubpackFolder(null);
+    setExtractBaseOnly(false);
+    setFile(null);
+    setReport(null);
+    setShowReportDetails(false);
+    setIconUrl(null);
+    setDownloadUrl(null);
+    setSourceJavaVersion(undefined);
+    setSourceBedrockVersion(undefined);
+    setWarning(null);
+    setError(null);
     try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
+  }, []);
+
+  const handleFile = useCallback((selectedFile: File, inputMethod: 'drop' | 'file_picker' = 'drop', coords?: { x: number; y: number }) => {
+    if (isProcessing) return;
+    clearInput();
+    lastInputMethodRef.current = inputMethod;
     const lowerName = selectedFile.name.toLowerCase();
 
     if (lowerName.endsWith('.zip') || lowerName.endsWith('.mcpack')) {
@@ -133,13 +178,6 @@ export default function Converter({
         setDropOrigin(null);
       }
       setFile(selectedFile);
-      setZipPreview(null); // Reset preview, will be loaded in preview useEffect
-      setReport(null);
-      setDownloadUrl(null);
-      setError(null);
-      setSourceJavaVersion(initialJavaVersion);
-      setSourceBedrockVersion(initialBedrockVersion);
-      setIsAutoDetected(false);
 
       if (selectedFile.size > LARGE_FILE_WARN_THRESHOLD_BYTES) {
         const mb = (selectedFile.size / (1024 * 1024)).toFixed(0);
@@ -147,8 +185,6 @@ export default function Converter({
           ? `ファイルサイズが大容量（${mb}MB）です。端末のメモリ状況によって処理が遅延またはクラッシュする可能性があります。`
           : `Large file (${mb}MB). May cause high memory usage or crash depending on device resources.`;
         setWarning(largeFileWarn);
-      } else {
-        setWarning(null);
       }
 
       trackEvent('file_selected', {
@@ -158,7 +194,6 @@ export default function Converter({
       });
     } else {
       setError(t.errorInvalidFile);
-      setWarning(null);
       trackEvent('file_rejected', {
         stage: 'extension_check',
         reason: 'unsupported_extension',
@@ -167,18 +202,19 @@ export default function Converter({
         ...(selectedFile.size > 0 ? { size_tier: getSizeTier(selectedFile.size) } : {}),
       });
     }
-  }, [t, initialLang]);
+  }, [t, initialLang, isProcessing, clearInput]);
 
   const handleEmptyDrop = useCallback(() => {
+    if (isProcessing) return;
+    clearInput();
     setError(t.errorInvalidFile);
-    setWarning(null);
     trackEvent('file_rejected', {
       stage: 'extension_check',
       reason: 'empty_drop',
       ext_class: 'folder_or_none',
       input_method: 'drop',
     });
-  }, [t.errorInvalidFile]);
+  }, [t.errorInvalidFile, isProcessing, clearInput]);
 
   // Window-wide drag and drop hook
   const onFileDrop = useCallback((files: FileList, coords?: { x: number; y: number }) => {
@@ -193,33 +229,11 @@ export default function Converter({
   const { isDragging } = useFileDrop({
     onDrop: onFileDrop,
     onEmptyDrop: handleEmptyDrop,
-    onDragStartFiles: () => trackUploadInteract('drag_enter'),
   });
-
-  // Track abandonment on page unload if file is loaded but not converted
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (file && !report && !isProcessing) {
-        trackEvent('file_abandoned', {
-          reason: 'page_unload',
-          has_warning: !!warning,
-        });
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [file, report, isProcessing, warning]);
 
   // Load ZIP once when file changes (with safety limits against Zip Bombs)
   useEffect(() => {
-    if (!file) {
-      setIconUrl(null);
-      setZipPreview(null);
-      setIsAutoDetected(false);
-      return;
-    }
+    if (!file) return;
 
     let isMounted = true;
     let currentIconUrl: string | null = null;
@@ -230,34 +244,16 @@ export default function Converter({
         const rawBuffer = await file.arrayBuffer();
         if (!isMounted) return;
 
-        let preview: ZipPreviewMetadata;
-        try {
-          preview = inspectZipPreview(rawBuffer);
-        } catch (previewErr) {
-          const safetyReason = (previewErr as Partial<ZipPreviewLimitError> | null)?.safetyReason;
-          if (safetyReason === 'too_many_files' || safetyReason === 'uncompressed_too_large') {
-            setError(t.errorConversion);
-            setFile(null);
-            trackEvent('file_rejected', {
-              stage: 'safety_limit',
-              reason: safetyReason,
-              ext_class: getExtClass(file.name),
-              input_method: lastInputMethodRef.current,
-              size_tier: getSizeTier(file.size),
-            });
-            return;
-          }
-          throw previewErr;
+        const preview = inspectZipPreview(rawBuffer);
+        const input = inspectPack(preview);
+        if (input.editions.length === 1 && !(input.editions[0] === 'java' ? input.javaChoices : input.bedrockChoices).length) {
+          throw new Error('UNSUPPORTED_PACK_VERSION');
         }
 
         if (file.size <= MAX_PRELOAD_BUFFER_BYTES) {
           fileBufferRef.current = rawBuffer;
         }
-        setZipPreview({
-          fileKeys: preview.fileKeys,
-          packMcmetaText: preview.packMcmetaText,
-          manifestText: preview.manifestText,
-        });
+        setPack(input);
 
         if (preview.iconBytes) {
           const blob = new Blob([new Uint8Array(preview.iconBytes)], { type: 'image/png' });
@@ -265,14 +261,17 @@ export default function Converter({
           setIconUrl(currentIconUrl);
         }
       } catch (e) {
-        console.error("Failed to process file", e);
         if (!isMounted) return;
-        setError(t.errorInvalidFile);
-        setWarning(null);
-        setFile(null);
+        const code = e instanceof Error ? e.message : '';
+        const packError = packErrorMessage(code, t);
+        const limit = (e as Partial<ZipPreviewLimitError>)?.safetyReason ??
+          ((e as Partial<ZipSafetyError>)?.isZipSafetyError ? 'compression_ratio' : undefined);
+        clearInput();
+        setError(limit ? t.errorArchiveLimit : packError ??
+          (e instanceof Error && e.name === 'NotFoundError' ? (t.errorFileExpired || t.errorConversion) : t.errorInvalidArchive));
         trackEvent('file_rejected', {
-          stage: 'archive_parse',
-          reason: 'corrupt_or_unreadable',
+          stage: limit ? 'safety_limit' : packError ? 'pack_validation' : 'archive_parse',
+          reason: limit ?? (packError ? (code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack') : 'corrupt_or_unreadable'),
           ext_class: getExtClass(file.name),
           input_method: lastInputMethodRef.current,
           size_tier: getSizeTier(file.size),
@@ -286,154 +285,66 @@ export default function Converter({
       fileBufferRef.current = null;
       if (currentIconUrl) URL.revokeObjectURL(currentIconUrl);
     };
-  }, [file, t.errorConversion, t.errorInvalidFile]);
+  }, [file, t, clearInput]);
 
-  // Content Analysis & Version Detection (re-evaluates on direction change without re-unzipping)
-  useEffect(() => {
-    if (!file || !zipPreview) return;
+  // Use the same declarations and compatibility list as the Worker. Changing
+  // the target must not reset a user's choice among matching source releases.
+  const direction = (pack && detectEditionAutoSwitch(requestedDirection, pack.editions)) ?? requestedDirection;
+  const fromJava = direction.startsWith('java');
+  const javaDefault = pack?.javaDefault?.id ?? (direction === initialDirection ? initialSourceJavaVersion : undefined);
+  const bedrockDefault = pack?.engine?.join('.') ?? (direction === initialDirection ? initialSourceBedrockVersion : undefined);
+  const sourceJavaVersion = manualJava ?? javaDefault;
+  const bedrockSource = resolveBedrockSource(pack, manualBedrock ?? bedrockDefault);
+  const sourceBedrockVersion = bedrockSource.id;
+  const sourceChoices = (fromJava ? pack?.javaChoices : pack?.bedrockChoices) ?? [];
+  const sourceDefault = fromJava ? javaDefault : bedrockDefault;
+  const automaticSource = !!pack && (fromJava ? !!pack.javaDefault && !manualJava : !!pack.engine && !manualBedrock);
+  const unsupported = pack && !sourceChoices.length;
+  const selectedJavaVersion = sourceJavaVersion
+    ? resolveTargetVersionAfterDetect(direction, 'java', sourceJavaVersion, javaTarget, manualJavaVersionRef.current, initialJavaVersion)
+    : javaTarget;
+  const selectedBedrockVersion = sourceBedrockVersion
+    ? resolveTargetVersionAfterDetect(direction, 'bedrock', bedrockSource.unlisted ? 'unknown' : sourceBedrockVersion,
+      bedrockTarget, manualBedrockVersionRef.current, initialBedrockVersion)
+    : bedrockTarget;
+  const javaMcpack = pack?.editions.length === 1 && fromJava && file?.name.toLowerCase().endsWith('.mcpack');
+  const subpacks = direction === 'bedrock-to-java' && (pack?.subpacks.declaredCount || pack?.subpacks.hasMismatch)
+    ? pack.subpacks : null;
+  const isMismatchOnly = Boolean(subpacks && subpacks.hasMismatch && subpacks.validSubpacks.length === 0);
 
-    const analyzeZipMetadata = () => {
-      try {
-        const hasMcmeta = zipPreview.packMcmetaText !== null;
-        const hasManifest = zipPreview.manifestText !== null;
+  const selection = subpacks ? selectSubpack(subpacks, { selectedSubpackFolder, extractBaseOnly }) : null;
+  const applied = report?.subpack ?? selection?.applied;
+  const subpackText = applied?.mode === 'base-only' ? t.extractBaseOnly
+    : applied ? t.subpack + ' · ' + subpackLabel(applied) : undefined;
+  const inputWarnings = (report?.inputWarnings ?? []).map(code => t[code]);
+  inputWarnings.push(...subpackWarnings(t, report?.invalidSubpacks));
+  if (javaMcpack) inputWarnings.push(t.warnJavaMcpack);
+  const warning = [
+    sizeWarning, ...(pack?.warnings.map(code => t[code]) ?? []),
+    isMismatchOnly && !extractBaseOnly && error !== t.subpackUnavailable && t.subpackUnavailable,
+    ...subpackWarnings(t, subpacks?.invalidFolders),
+    !fromJava && !unsupported && bedrockSource.unlisted && t.warnUnlistedBedrock,
+    javaMcpack && t.warnJavaMcpack,
+  ].filter(Boolean).join(' ') || null;
 
-        const isVersionUpdate = direction === 'java-to-java' || direction === 'bedrock-to-bedrock';
-        let actualSource = direction.startsWith('java') ? 'java' : 'bedrock';
-
-        if (isVersionUpdate) {
-          if (hasManifest || file.name.toLowerCase().endsWith('.mcpack')) {
-            actualSource = 'bedrock';
-            if (direction !== 'bedrock-to-bedrock') setDirection('bedrock-to-bedrock');
-          } else if (hasMcmeta) {
-            actualSource = 'java';
-            if (direction !== 'java-to-java') setDirection('java-to-java');
-          }
-        }
-
-        const sourceEdition = actualSource;
-
-        if (!isVersionUpdate && autoSwitchedFileRef.current !== file) {
-          const switched = detectEditionAutoSwitch(direction, hasMcmeta, hasManifest, file.name);
-          if (switched) {
-            autoSwitchedFileRef.current = file;
-            setDirection(switched);
-            setNotice(
-              switched === 'bedrock-to-java'
-                ? (t.noticeAutoSwitchedToBedrockToJava || null)
-                : (t.noticeAutoSwitchedToJavaToBedrock || null)
-            );
-            return;
-          }
-        }
-
-        const isLargeFile = file.size > LARGE_FILE_WARN_THRESHOLD_BYTES;
-        const mb = (file.size / (1024 * 1024)).toFixed(0);
-        const largeFileWarn = isLargeFile
-          ? (initialLang === 'ja'
-            ? `ファイルサイズが大容量（${mb}MB）です。端末のメモリ状況によって処理が遅延またはクラッシュする可能性があります。`
-            : `Large file (${mb}MB). May cause high memory usage or crash depending on device resources.`)
-          : null;
-
-        let editionWarn: string | null = null;
-        if (sourceEdition === 'java' && (hasManifest || file.name.toLowerCase().endsWith('.mcpack'))) {
-          editionWarn = t.warnPossibleBedrock;
-        } else if (sourceEdition === 'bedrock' && hasMcmeta) {
-          editionWarn = t.warnPossibleJava;
-        }
-
-        // Check if archive seems to contain any Minecraft pack structure
-        let notPackWarn: string | null = null;
-        const fileKeys = zipPreview.fileKeys;
-
-        const hasImageFiles = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.endsWith('.png') || l.endsWith('.tga') || l.endsWith('.jpg') || l.endsWith('.jpeg') || l.endsWith('.webp');
-        });
-        const hasSoundFiles = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.endsWith('.ogg') || l.endsWith('.wav') || l.endsWith('.mp3') || l.endsWith('.fsb');
-        });
-        const hasModelOrFontFiles = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return (l.includes('assets/') || l.includes('textures/') || l.includes('font/') || l.includes('models/')) &&
-            (l.endsWith('.json') || l.endsWith('.jem') || l.endsWith('.jpm') || l.endsWith('.ttf') || l.endsWith('.otf'));
-        });
-
-        const hasJavaAssetsDir = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.includes('assets/minecraft/') || l.startsWith('assets/');
-        });
-        const hasBedrockTexturesDir = fileKeys.some(k => {
-          const l = k.toLowerCase();
-          return l.includes('textures/') || l.includes('sounds/') || l.includes('ui/') || l.includes('models/');
-        });
-
-        // Check for Datapack-only zip (has pack.mcmeta + data/ but no assets/)
-        const isDatapackOnly = Boolean(hasMcmeta && fileKeys.some(k => k.toLowerCase().includes('data/')) && !hasJavaAssetsDir);
-
-        // A valid texture pack must have resource files (textures, sounds, or models) and Minecraft resource structure
-        const isMinecraftPack = !isDatapackOnly && (
-          ((hasMcmeta || hasJavaAssetsDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles)) ||
-          ((hasManifest || hasBedrockTexturesDir) && (hasImageFiles || hasSoundFiles || hasModelOrFontFiles))
-        );
-
-        if (!isMinecraftPack) {
-          notPackWarn = t.warnNotMinecraftPack;
-        }
-
-        const warnings: string[] = [];
-        if (largeFileWarn) warnings.push(largeFileWarn);
-        if (editionWarn) warnings.push(editionWarn);
-        if (notPackWarn) warnings.push(notPackWarn);
-
-        if (warnings.length > 0) {
-          setWarning(warnings.join(' '));
-        } else {
-          setWarning(null);
-        }
-
-        // Version Extraction
-        try {
-          if (sourceEdition === 'java' && zipPreview.packMcmetaText !== null) {
-            const json = parseJsonc(zipPreview.packMcmetaText) as Record<string, any>;
-            const rawFormat = extractPackFormat(json?.pack);
-            if (rawFormat !== null) {
-              const detected = getJavaVersionByPackFormat(rawFormat);
-              if (detected) {
-                setSourceJavaVersion(detected);
-                if (direction === 'java-to-bedrock') {
-                  setSelectedJavaVersion(detected);
-                } else if (direction === 'java-to-java') {
-                  setSelectedJavaVersion(JAVA_VERSIONS[0].id);
-                }
-                setIsAutoDetected(true);
-              }
-            }
-          } else if (sourceEdition === 'bedrock' && zipPreview.manifestText !== null) {
-            const json = parseJsonc(zipPreview.manifestText) as Record<string, any>;
-            if (Array.isArray(json?.header?.min_engine_version)) {
-              const detected = getBedrockVersionByEngineVersion(json.header.min_engine_version);
-              if (detected) {
-                setSourceBedrockVersion(detected);
-                if (direction === 'bedrock-to-java') {
-                  setSelectedBedrockVersion(detected);
-                } else if (direction === 'bedrock-to-bedrock') {
-                  setSelectedBedrockVersion(BEDROCK_VERSIONS[0].id);
-                }
-                setIsAutoDetected(true);
-              }
-            }
-          }
-        } catch (verError) {
-          console.warn("Failed to detect version from file", verError);
-        }
-      } catch (e) {
-        console.error("Failed to analyze metadata", e);
-      }
+  const triggerSubpackShake = useCallback(() => {
+    const wrap = subpackWrapRef.current;
+    if (!wrap) return;
+    const input = wrap.querySelector<HTMLElement>('.t-input');
+    wrap.classList.add('is-error');
+    if (!input) return;
+    input.classList.add('is-error');
+    input.classList.remove('is-shaking');
+    void input.offsetWidth;
+    input.classList.add('is-shaking');
+    const cs = getComputedStyle(wrap);
+    const ms = (name: string, fb: number) => {
+      const v = parseFloat(cs.getPropertyValue(name));
+      return Number.isFinite(v) ? v : fb;
     };
-
-    analyzeZipMetadata();
-  }, [file, zipPreview, direction, t, initialLang]);
+    const shakeMs = ms('--shake-dur-a', 80) * 2 + ms('--shake-dur-b', 60) * 2;
+    window.setTimeout(() => input.classList.remove('is-shaking'), shakeMs + 20);
+  }, []);
 
   // Revoke previous download Blob URL when replaced or on unmount
   useEffect(() => {
@@ -443,7 +354,13 @@ export default function Converter({
   }, [downloadUrl]);
 
   const startConversion = async () => {
-    if (!file || isProcessing) return;
+    if (!file || !pack || unsupported || isProcessing) return;
+    if (selection?.error) {
+      setError(packErrorMessage(selection.error, t) ?? t.errorInvalidPack);
+      triggerSubpackShake();
+      subpackSelect.current?.focus();
+      return;
+    }
     setIsProcessing(true);
     setProgress(null);
     setError(null);
@@ -453,8 +370,8 @@ export default function Converter({
     const prevCount = getLocalConversionCount();
     const workerFile = getWorkerFileForAnalytics(WORKER_FILE) ?? 'unknown';
     const sameEditionSourceVersions = {
-      source_java_version: direction === 'java-to-java' && isAutoDetected ? sourceJavaVersion : undefined,
-      source_bedrock_version: direction === 'bedrock-to-bedrock' && isAutoDetected ? sourceBedrockVersion : undefined,
+      source_java_version: direction === 'java-to-java' ? sourceJavaVersion : undefined,
+      source_bedrock_version: direction === 'bedrock-to-bedrock' && !bedrockSource.unlisted ? sourceBedrockVersion : undefined,
     };
 
     trackEvent('conversion_start', {
@@ -462,7 +379,7 @@ export default function Converter({
       java_version: selectedJavaVersion,
       bedrock_version: selectedBedrockVersion,
       ...sameEditionSourceVersions,
-      detection: isAutoDetected ? 'auto_detected' : 'manual_changed',
+      detection: automaticSource ? 'auto_detected' : 'manual_changed',
       opt_gui: enableGuiConversion,
       opt_audio_reencode: enableAudioReencode,
       user_type: prevCount === 0 ? 'first_time' : 'repeat',
@@ -478,12 +395,14 @@ export default function Converter({
         direction,
         javaVersionId: selectedJavaVersion,
         bedrockVersionId: selectedBedrockVersion,
-        sourceJavaVersionId: isAutoDetected && direction.startsWith('java') ? sourceJavaVersion : undefined,
-        sourceBedrockVersionId: isAutoDetected && direction.startsWith('bedrock') ? sourceBedrockVersion : undefined,
+        sourceJavaVersionId: fromJava ? sourceJavaVersion : undefined,
+        sourceBedrockVersionId: fromJava ? undefined : sourceBedrockVersion,
         enableGuiConversion,
         enableAudioReencode,
         enablePbrConversion,
-        enableModelConversion
+        enableModelConversion,
+        enableFontConversion,
+        ...(subpacks && { selectedSubpackFolder, extractBaseOnly }),
       };
       const preloadedBuffer = fileBufferRef.current;
       fileBufferRef.current = null;
@@ -547,10 +466,9 @@ export default function Converter({
         return;
       }
 
-      setReport(result.report);
-      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
       const url = URL.createObjectURL(result.blob);
       setDownloadUrl(url);
+      setReport({ ...result.report, direction });
       incrementLocalConversionCount();
 
       const nonCleanDetails = result.report.details.filter((d) => d.status !== 'converted' || Boolean(d.warning));
@@ -578,12 +496,13 @@ export default function Converter({
         worker_attempt: completedWorkerAttempt,
       });
     } catch (err) {
-      console.error(err);
-      const isNotFound = err instanceof Error && (err.name === 'NotFoundError' || /could not be found/i.test(err.message));
+      const code = err instanceof Error ? err.message : '';
+      const isNotFound = err instanceof Error && (err.name === 'NotFoundError' || /could not be found/i.test(code));
       if (err instanceof WorkerLoadError) {
         setError(t.errorWorkerLoad);
       } else {
-        setError(isNotFound ? (t.errorFileExpired || t.errorConversion) : t.errorConversion);
+        setError(packErrorMessage(code, t) ?? (isNotFound ? (t.errorFileExpired || t.errorConversion)
+          : code.includes('Invalid or corrupted ZIP archive') ? t.errorInvalidArchive : t.errorConversion));
       }
       if (!isNotFound) {
         saveContext(`[fatal] ${err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err)}`);
@@ -647,30 +566,129 @@ export default function Converter({
         has_warning: !!warning,
       });
     }
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-    if (iconUrl) URL.revokeObjectURL(iconUrl);
-    try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
-    fileBufferRef.current = null;
-    autoSwitchedFileRef.current = null;
+    clearInput();
     setDropOrigin(null);
-    setFile(null);
-    setZipPreview(null);
-    setIconUrl(null);
-    setNotice(null);
-    setReport(null);
     setProgress(null);
-    setDownloadUrl(null);
-    setError(null);
-    setWarning(null);
-    setSourceJavaVersion(initialJavaVersion);
-    setSourceBedrockVersion(initialBedrockVersion);
-    setIsAutoDetected(false);
+    setDirection(initialDirection);
   };
+
+  const reconvert = () => {
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    setDownloadUrl(null);
+    setReport(null);
+    setShowReportDetails(false);
+    setError(null);
+    setProgress(null);
+  };
+
+  const targetJava = direction.endsWith('java');
+  const sourceVersion = fromJava ? sourceJavaVersion : sourceBedrockVersion;
+  const sourceName = sourceChoices.find(v => v.id === sourceVersion)?.name ?? sourceVersion;
+  const targetName = targetJava
+    ? JAVA_VERSIONS.find(v => v.id === selectedJavaVersion)?.name
+    : BEDROCK_VERSIONS.find(v => v.id === selectedBedrockVersion)?.name;
+  const story = pack ? {
+    sourceText: [fromJava ? 'Java' : 'Bedrock', sourceName].filter(Boolean).join(' ') +
+      (subpackText ? ' · ' + subpackText : ''),
+    targetText: [targetJava ? 'Java' : 'Bedrock', targetName].filter(Boolean).join(' '),
+  } : null;
+
+  const targetControls = pack && (
+    <TargetControls
+      direction={direction}
+      setDirection={next => {
+        if (next !== direction && subpacks) {
+          setSelectedSubpackFolder(null);
+          setExtractBaseOnly(false);
+          setError(null);
+        }
+        setDirection(next);
+      }}
+      selectedJavaVersion={selectedJavaVersion}
+      setSelectedJavaVersion={(v) => {
+        manualJavaVersionRef.current = true;
+        setSelectedJavaVersion(v);
+      }}
+      selectedBedrockVersion={selectedBedrockVersion}
+      setSelectedBedrockVersion={(v) => {
+        manualBedrockVersionRef.current = true;
+        setSelectedBedrockVersion(v);
+      }}
+      sourceVersion={sourceVersion}
+      sourceDefault={sourceDefault}
+      sourceChoices={sourceChoices}
+      sourceHint={fromJava
+        ? (pack.javaDefault && !pack.range?.incomplete && sourceChoices.length > 1 ? t.sourceChoices : undefined)
+        : (pack.engine ? t.engineMinimum + ' ' + pack.engine.join('.') : undefined)}
+      setSourceVersion={(v) => (fromJava ? setSourceJavaVersion : setSourceBedrockVersion)(v === sourceDefault || !v ? undefined : v)}
+      isEditionDetected={pack.editions.length === 1}
+      t={t}
+    >
+      {subpacks && subpacks.validSubpacks.length > 1 && (() => {
+        const hasSubpackErr = !extractBaseOnly && (error === t.subpackRequired || error === t.subpackUnavailable);
+        return (
+          <div
+            ref={subpackWrapRef}
+            className={`converter-field t-input-wrap${hasSubpackErr ? ' is-error' : ''}`}
+            style={extractBaseOnly ? { opacity: 0.45 } : undefined}
+          >
+            <label htmlFor="subpack-select" className="converter-field-label subpack-field-label">
+              <span className="pb-req-mark" aria-hidden="true">*</span>
+              <span>{t.subpack}</span>
+            </label>
+            <TonalSelect
+              id="subpack-select"
+              selectRef={subpackSelect}
+              wrapperClassName={`t-input${hasSubpackErr ? ' is-error' : ''}`}
+              value={extractBaseOnly ? '' : selectedSubpackFolder ?? ''}
+              disabled={extractBaseOnly}
+              required={!extractBaseOnly}
+              aria-invalid={hasSubpackErr}
+              aria-describedby={hasSubpackErr ? 'converter-error' : undefined}
+              onValueChange={(v) => {
+                setSelectedSubpackFolder(v);
+                setError(null);
+              }}
+            >
+              <option disabled value="">{extractBaseOnly ? t.extractBaseOnly : t.subpackPrompt}</option>
+              {subpacks.validSubpacks.map(item => (
+                <option key={item.folderName} value={item.folderName}>{subpackLabel(item)}</option>
+              ))}
+              <option value="" disabled>{t.subpackAll}</option>
+            </TonalSelect>
+          </div>
+        );
+      })()}
+    </TargetControls>
+  );
+
+  const betaSection = (
+    <BetaFeaturesSection
+      direction={direction}
+      baseOnly={subpacks ? {
+        checked: extractBaseOnly,
+        onChange: checked => {
+          setExtractBaseOnly(checked);
+          setError(null);
+        },
+      } : undefined}
+      enableGuiConversion={enableGuiConversion}
+      setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
+      enableAudioReencode={enableAudioReencode}
+      setEnableAudioReencode={persistBeta('audio_reencode', setEnableAudioReencode)}
+      enablePbrConversion={enablePbrConversion}
+      setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
+      enableModelConversion={enableModelConversion}
+      setEnableModelConversion={persistBeta('model_v2', setEnableModelConversion)}
+      enableFontConversion={enableFontConversion}
+      setEnableFontConversion={persistBeta('font', setEnableFontConversion)}
+      t={t}
+    />
+  );
 
   return (
     <MotionConfig reducedMotion="user">
-      <motion.div
-        layout
+      <div
         className="converter-root"
         style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
       >
@@ -687,7 +705,7 @@ export default function Converter({
                 initial={{ scale: 0.92, opacity: 0, y: 16 }}
                 animate={{ scale: 1, opacity: 1, y: 0 }}
                 exit={{ scale: 0.95, opacity: 0, y: 10 }}
-                transition={{ type: "spring", stiffness: 350, damping: 28 }}
+                transition={SPRING_MORPH}
                 className="drag-content"
               >
                 <motion.div
@@ -695,7 +713,7 @@ export default function Converter({
                   animate={{ y: [-3, 3, -3] }}
                   transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
                 >
-                  <Upload size={38} className="drag-icon" />
+                  <PackUploadIcon size={38} className="drag-icon" />
                 </motion.div>
                 <h2 style={{ fontSize: '24px', fontWeight: 800 }}>{t.dropzoneTitle}</h2>
                 <p style={{ fontSize: '15px', color: 'var(--color-text-muted)' }}>{t.dropzoneSubtitle}</p>
@@ -707,99 +725,93 @@ export default function Converter({
 
         <InAppBrowserNotice t={t} />
 
-        <DirectionSettings
-          direction={direction}
-          setDirection={(d) => {
-            setNotice(null);
-            setDirection(d);
-          }}
-          selectedJavaVersion={selectedJavaVersion}
-          setSelectedJavaVersion={setSelectedJavaVersion}
-          selectedBedrockVersion={selectedBedrockVersion}
-          setSelectedBedrockVersion={setSelectedBedrockVersion}
-          sourceJavaVersion={sourceJavaVersion}
-          sourceBedrockVersion={sourceBedrockVersion}
-          isAutoDetected={isAutoDetected}
-          hasFile={!!file}
-          enableGuiConversion={enableGuiConversion}
-          setEnableGuiConversion={persistBeta('gui', setEnableGuiConversion)}
-          enableAudioReencode={enableAudioReencode}
-          setEnableAudioReencode={persistBeta('audio_reencode', setEnableAudioReencode)}
-          enablePbrConversion={enablePbrConversion}
-          setEnablePbrConversion={persistBeta('pbr', setEnablePbrConversion)}
-          enableModelConversion={enableModelConversion}
-          setEnableModelConversion={persistBeta('model', setEnableModelConversion)}
-          t={t}
-        />
+        <LayoutGroup id="pb-converter">
+          <DropZone
+            file={file}
+            iconUrl={iconUrl}
+            canConvert={!!pack && !unsupported}
+            error={unsupported ? t.errorUnsupportedVersion : error}
+            warning={warning}
+            isProcessing={isProcessing}
+            progress={progress}
+            dropOrigin={dropOrigin}
+            isAutoDetected={automaticSource}
+            story={story}
+            targetControls={targetControls}
+            betaSection={betaSection}
+            completeCard={report ? (
+              <ConversionReportCard
+                report={report}
+                inputWarnings={inputWarnings}
+                downloadUrl={downloadUrl}
+                fileName={file?.name || 'pack'}
+                direction={report.direction}
+                iconUrl={iconUrl}
+                story={story}
+                showDetails={showReportDetails}
+                onToggleDetails={() => setShowReportDetails((v) => !v)}
+                onReconvert={reconvert}
+                onReset={reset}
+                t={t}
+              />
+            ) : null}
+            completeDrawer={report ? (
+              <ConversionReportDrawer
+                report={report}
+                subpackText={subpackText}
+                inputWarnings={inputWarnings}
+                fileName={file?.name || 'pack'}
+                direction={report.direction}
+                showDetails={showReportDetails}
+                t={t}
+              />
+            ) : null}
+            onFileSelect={handleFile}
+            onEmptyDrop={handleEmptyDrop}
+            onConvert={startConversion}
+            onReset={reset}
+            t={t}
+          />
 
-        <AnimatePresence initial={false} mode="wait">
-          {!report ? (
-            <DropZone
-              file={file}
-              iconUrl={iconUrl}
-              error={error}
-              warning={warning}
-              notice={notice}
-              isProcessing={isProcessing}
-              progress={progress}
-              dropOrigin={dropOrigin}
-              onFileSelect={handleFile}
-              onEmptyDrop={handleEmptyDrop}
-              onPickerOpen={() => trackUploadInteract('picker_open')}
-              onConvert={startConversion}
-              onReset={reset}
-              t={t}
-            />
-          ) : (
-            <ConversionReport
-              report={report}
-              downloadUrl={downloadUrl}
-              fileName={file?.name || 'pack'}
-              direction={direction}
-              onReset={reset}
-              t={t}
-            />
+          {showReportEntry && (
+            <motion.a
+              layout="position"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              href={`${reportHref(initialLang)}?from=conversion`}
+              data-astro-prefetch="tap"
+              className="report-entry"
+              id="report-entry"
+              onClick={() => {
+                trackEvent('report_click', {
+                  source: showErrorReport ? 'error_banner' : 'report_summary',
+                });
+              }}
+            >
+              {rs.reportThis}
+            </motion.a>
           )}
-        </AnimatePresence>
 
-        {showReportEntry && (
-          <motion.a
-            layout
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            href={`${reportHref(initialLang)}?from=conversion`}
-            data-astro-prefetch="tap"
-            className="report-entry"
-            id="report-entry"
-            onClick={() => {
-              trackEvent('report_click', {
-                source: showErrorReport ? 'error_banner' : 'report_summary',
-              });
+          <motion.div
+            layout="position"
+            style={{
+              fontSize: '13px',
+              color: 'var(--color-text-muted)',
+              textAlign: 'center',
+              lineHeight: '1.5',
+              maxWidth: '500px',
+              margin: '0 auto'
             }}
           >
-            <Bug size={16} />{rs.reportThis}
-          </motion.a>
-        )}
-
-        <motion.div
-          layout
-          style={{
-            fontSize: '12px',
-            color: 'var(--color-text-muted)',
-            textAlign: 'center',
-            lineHeight: '1.5',
-            maxWidth: '500px',
-            margin: '0 auto'
-          }}
-        >
-          {t.disclaimerPerfect}
-        </motion.div>
+            {t.disclaimerPerfect}
+          </motion.div>
+        </LayoutGroup>
 
         <style>{`
         .spin { animation: spin 1s linear infinite; }
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
       `}</style>
-      </motion.div>
+      </div>
     </MotionConfig>
   );
 }

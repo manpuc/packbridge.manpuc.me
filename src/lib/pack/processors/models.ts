@@ -233,7 +233,7 @@ function computeVisibleBounds(aabbs: Array<{ min: Vec3; max: Vec3 }>): {
   };
 }
 
-function resolveJavaTextureVar(
+export function resolveJavaTextureVar(
   rawTex: string,
   textures: Record<string, string> | undefined
 ): string {

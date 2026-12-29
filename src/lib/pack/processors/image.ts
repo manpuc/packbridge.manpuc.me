@@ -213,6 +213,28 @@ function crc32(buf: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+// For a selected pack icon that will be copied verbatim, check the container
+// too. A decoder may accept a truncated stream, e.g. after the final IDAT.
+export function hasCompletePngChunks(bytes: Uint8Array): boolean {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 57 || data.getUint32(0) !== 0x89504e47 || data.getUint32(4) !== 0x0d0a1a0a ||
+      data.getUint32(8) !== 13 || data.getUint32(12) !== 0x49484452) return false;
+  if (![1,2,4,8,16].includes(bytes[24]) || ![0,2,3,4,6].includes(bytes[25]) ||
+      (bytes[24] < 8 && bytes[25] !== 0 && bytes[25] !== 3) || (bytes[25] === 3 && bytes[24] === 16) ||
+      bytes[26] || bytes[27] || bytes[28] > 1) return false;
+  let hasData = false;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const length = data.getUint32(offset);
+    const end = offset + 8 + length;
+    if (end + 4 > bytes.length || crc32(bytes.subarray(offset + 4, end)) !== data.getUint32(end)) return false;
+    const type = data.getUint32(offset + 4);
+    if (type === 0x49444154 && length > 0) hasData = true;
+    if (type === 0x49454e44) return hasData && !length && end + 4 === bytes.length;
+    offset = end + 4;
+  }
+  return false;
+}
+
 function makePngChunk(type: string, data: Uint8Array): Uint8Array {
   const chunk = new Uint8Array(12 + data.length);
   const view = new DataView(chunk.buffer);
@@ -227,18 +249,26 @@ function makePngChunk(type: string, data: Uint8Array): Uint8Array {
 }
 
 export function encodeRgbaToPngSync(width: number, height: number, rgba: Uint8Array): Uint8Array {
+  return encodePng8(width, height, rgba, 4);
+}
+
+export function encodeGrayscaleToPngSync(width: number, height: number, gray: Uint8Array): Uint8Array {
+  return encodePng8(width, height, gray, 1);
+}
+
+function encodePng8(width: number, height: number, pixels: Uint8Array, channels: 1 | 4): Uint8Array {
   if (width <= 0 || height <= 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION || width * height > MAX_IMAGE_PIXELS) {
     throw new Error(`Invalid PNG dimensions: ${width}x${height}`);
   }
-  if (rgba.length < width * height * 4) {
-    throw new Error(`RGBA buffer too small for ${width}x${height} PNG`);
+  if (pixels.length < width * height * channels) {
+    throw new Error(`${channels === 4 ? 'RGBA' : 'Grayscale'} buffer too small for ${width}x${height} PNG`);
   }
-  const stride = width * 4;
+  const stride = width * channels;
   const rawScanlines = new Uint8Array((stride + 1) * height);
   for (let y = 0; y < height; y++) {
     const rowStart = y * (stride + 1);
     rawScanlines[rowStart] = 0; // Filter type 0 (None)
-    rawScanlines.set(rgba.subarray(y * stride, (y + 1) * stride), rowStart + 1);
+    rawScanlines.set(pixels.subarray(y * stride, (y + 1) * stride), rowStart + 1);
   }
 
   const compressed = zlibSync(rawScanlines, { level: 6 });
@@ -249,7 +279,7 @@ export function encodeRgbaToPngSync(width: number, height: number, rgba: Uint8Ar
   ihdrView.setUint32(0, width, false);
   ihdrView.setUint32(4, height, false);
   ihdrData[8] = 8; // Bit depth 8
-  ihdrData[9] = 6; // Color type 6 (RGBA)
+  ihdrData[9] = channels === 4 ? 6 : 0; // RGBA or grayscale
   ihdrData[10] = 0;
   ihdrData[11] = 0;
   ihdrData[12] = 0;
@@ -565,7 +595,7 @@ export function decodePngToRgbaSync(data: Uint8Array): DecodedRgbaImage | null {
   const ADAM7_X0 = [0, 4, 0, 2, 0, 1, 0];
   const ADAM7_DX = [8, 8, 4, 4, 2, 2, 1];
   const ADAM7_Y0 = [0, 0, 4, 0, 2, 0, 1];
-  const ADAM7_DY = [8, 8, 4, 4, 2, 2, 1];
+  const ADAM7_DY = [8, 8, 8, 4, 4, 2, 2];
 
   const passSpecs: Array<{ pw: number; ph: number; stride: number; x0: number; dx: number; y0: number; dy: number }> = [];
   let expectedLen = 0;

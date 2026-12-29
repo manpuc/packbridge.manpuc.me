@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Check } from 'lucide-react';
+import { Check } from '@/components/ui/Icons';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { SUPPORTED_LANGUAGES, LANG_NAMES, type Language } from '@/lib/i18n';
 
@@ -147,60 +147,65 @@ export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
 
         <AnimatePresence>
           {isOpen && (
-            <motion.div
-              key="lang-dropdown"
-              className="lang-dropdown"
-              data-origin="top-right"
-              initial={{ opacity: 0, scale: 0.96, y: -4 }}
-              animate={{
-                opacity: 1,
-                scale: 1,
-                y: 0,
-                transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-              }}
-              exit={{
-                opacity: 0,
-                scale: 0.98,
-                y: -2,
-                transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
-              }}
-            >
-            <div className="dropdown-header">Select Language</div>
-            <div className="dropdown-list" role="menu" aria-label="Select Language">
-              {SUPPORTED_LANGUAGES.map((l) => (
-                <button
-                  key={l}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => selectLang(l)}
-                  className={`dropdown-item ${currentLang === l ? 'selected' : ''}`}
-                  aria-current={currentLang === l ? 'true' : undefined}
-                >
-                  <span>{LANG_NAMES[l]}</span>
-                  {currentLang === l && <Check size={14} className="check-icon" aria-hidden="true" />}
-                </button>
-              ))}
+            <div className="lang-dropdown-anchor">
+              <motion.div
+                key="lang-dropdown"
+                className="lang-dropdown"
+                data-origin="bottom-center"
+                initial={{ opacity: 0, scale: 0.96, y: 4 }}
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  y: 0,
+                  transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                }}
+                exit={{
+                  opacity: 0,
+                  scale: 0.98,
+                  y: 2,
+                  transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
+                }}
+              >
+              <div className="dropdown-header">Select Language</div>
+              <div className="dropdown-list" role="menu" aria-label="Select Language">
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <button
+                    key={l}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => selectLang(l)}
+                    className={`dropdown-item ${currentLang === l ? 'selected' : ''}`}
+                    aria-current={currentLang === l ? 'true' : undefined}
+                  >
+                    <span>{LANG_NAMES[l]}</span>
+                    {currentLang === l && <Check size={14} className="check-icon" aria-hidden="true" />}
+                  </button>
+                ))}
+              </div>
+              </motion.div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </AnimatePresence>
 
       <style dangerouslySetInnerHTML={{
         __html: `
-        .lang-dropdown {
+        .lang-dropdown-anchor {
           position: absolute;
-          top: calc(100% + 8px);
-          right: 0;
+          bottom: calc(100% + 8px);
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 1001;
+        }
+        .lang-dropdown {
           background: rgba(255, 255, 255, 0.82);
           backdrop-filter: blur(24px) saturate(180%);
           -webkit-backdrop-filter: blur(24px) saturate(180%);
-          border: 1px solid var(--color-border);
+          border: none;
           padding: 8px;
-          border-radius: calc(8px + 8px); /* Concentric: 8px inner item + 8px padding = 16px */
+          border-radius: calc(var(--radius-sm) + 8px); /* Concentric: 8px inner item + 8px padding = 16px */
           min-width: 176px;
           box-shadow: var(--shadow-md);
-          z-index: 1001;
-          transform-origin: top right;
+          transform-origin: bottom center;
         }
         [data-theme="dark"] .lang-dropdown {
           background: rgba(24, 24, 26, 0.82);
@@ -224,13 +229,13 @@ export default function LangToggle({ initialLang = 'ja' }: LangToggleProps) {
           justify-content: space-between;
           width: 100%;
           padding: 8px 12px;
-          border-radius: 8px;
+          border-radius: var(--radius-sm);
           border: none;
           background: transparent;
           color: var(--color-text);
           font-size: 14px;
           cursor: pointer;
-          transition: background-color 0.15s ease, color 0.15s ease;
+          transition: background-color var(--duration-quick) ease, color var(--duration-quick) ease;
           text-align: left;
           transform: none !important;
         }

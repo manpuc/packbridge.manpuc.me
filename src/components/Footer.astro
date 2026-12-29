@@ -1,29 +1,41 @@
 ---
 import type { Translation, Language } from "@/lib/i18n";
 import { getReportStrings, reportHref, APP_VERSION } from "@/lib/i18n/report";
+import { changelog } from "@/lib/i18n/changelog";
+import UpdateToast from "@/components/UpdateToast.astro";
+import LangToggle from "@/components/LangToggle";
+import ThemeToggle from "@/components/ThemeToggle";
 
 interface Props {
 	t: Translation;
-	lang?: string;
+	lang?: Language;
 }
 
 const { t, lang = "ja" } = Astro.props;
 const termsHref = `/${lang}/terms`;
-const rs = getReportStrings(lang as Language);
+const rs = getReportStrings(lang);
+const historyHref = `/${lang}/changelog`;
 ---
 
 <footer>
+	<div class="footer-controls">
+		<LangToggle initialLang={lang} client:idle />
+		<ThemeToggle client:idle />
+	</div>
+
 	<div class="footer-main">
 		<div class="footer-credit">
 			{t.footer}
 		</div>
 
+		<!-- Native navigation avoids unmounting idle React islands during hydration. -->
 		<div class="footer-links">
-			<a href={termsHref} class="footer-link" data-astro-prefetch="tap">{t.terms}</a>
+			<a href={termsHref} class="footer-link" data-astro-reload data-astro-prefetch="tap">{t.terms}</a>
 			<a
 				href={reportHref(lang)}
 				class="footer-link"
 				data-astro-prefetch="tap"
+				data-astro-reload
 				data-footer-report
 			>{rs.link}</a>
 		</div>
@@ -46,11 +58,24 @@ const rs = getReportStrings(lang as Language);
 			/>
 			<span class="developed-by">Developed by manpuc</span>
 		</a>
-		<span class="app-version">v{APP_VERSION}</span>
+		<a href={historyHref} class="app-version footer-link" data-astro-reload data-astro-prefetch="tap">
+			v{APP_VERSION} · {changelog[lang].title}
+		</a>
 	</div>
 </footer>
 
+<UpdateToast lang={lang} href={historyHref} />
+
 <style>
+	.footer-controls {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		background: transparent;
+		border: none;
+		padding: 0;
+	}
 	.footer-main {
 		text-align: center;
 	}
@@ -67,9 +92,7 @@ const rs = getReportStrings(lang as Language);
 		width: 100%;
 	}
 	.app-version {
-		font-size: 12px;
-		color: var(--color-text-muted);
-		font-feature-settings: "tnum";
+		font-variant-numeric: tabular-nums;
 		letter-spacing: 0.02em;
 	}
 	@media (pointer: coarse) {

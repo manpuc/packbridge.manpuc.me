@@ -3,6 +3,8 @@
  */
 
 import { unzipSync, strFromU8 } from 'fflate';
+import { isUnsafeObjectKey } from './metadata';
+import { MAX_PACK_METADATA_BYTES, packRoot, type PackIndex } from './pack-input';
 
 export const MAX_SAFE_FILE_COUNT = 25000;
 export const MAX_SAFE_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024; // 1 GB safe limit to avoid tab OOM
@@ -14,17 +16,14 @@ export interface ZipSafetyError extends Error {
   isZipSafetyError: true;
 }
 
-function createSafetyError(message: string): ZipSafetyError {
+function createSafetyError(message: string, safetyReason?: ZipPreviewLimitReason): ZipSafetyError {
   const err = new Error(message) as ZipSafetyError;
+  if (safetyReason) Object.assign(err, { safetyReason });
   err.isZipSafetyError = true;
   return err;
 }
 
-const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-export function isUnsafeObjectKey(key: string): boolean {
-  return UNSAFE_OBJECT_KEYS.has(key);
-}
+export { isUnsafeObjectKey } from './metadata';
 
 /**
  * Validates that a relative path within a zip archive is safe and does not attempt
@@ -44,8 +43,9 @@ export function isSafePath(path: string): boolean {
 
   // Check each path segment for directory traversal or prototype pollution attempts
   const segments = normalized.split('/');
+  if (segments.length > 128) return false;
   for (const seg of segments) {
-    if (seg === '..' || UNSAFE_OBJECT_KEYS.has(seg)) {
+    if (seg === '..' || isUnsafeObjectKey(seg)) {
       return false;
     }
   }
@@ -66,48 +66,64 @@ export interface ZipSafetyTracker {
   fileCount: number;
 }
 
-/**
- * Creates an extraction filter for fflate.unzipSync that skips unwanted files
- * without decompressing them and enforces limits against Zip Bombs / memory exhaustion.
- */
-export function createZipSafetyFilter(tracker: ZipSafetyTracker) {
+// Both passes validate the same directory, file and size limits. Directory
+// names are evidence for empty subpacks, never files to decompress or count.
+export function createZipSafetyFilter(tracker: ZipSafetyTracker, directoryKeys?: Set<string>) {
+  const seen = new Set<string>();
+  const parents = new Set<string>();
+  let entries = tracker.fileCount;
+  let bytes = tracker.totalUncompressedBytes;
   return (file: { name: string; size?: number; originalSize?: number }) => {
-    // Skip directories and system hidden files before decompression
-    if (file.name.endsWith('/') || isSystemHiddenFile(file.name)) {
-      return false;
+    if (++entries > MAX_SAFE_FILE_COUNT) {
+      throw createSafetyError(`Archive contains too many files (exceeds limit of ${MAX_SAFE_FILE_COUNT.toLocaleString()} files)`, 'too_many_files');
     }
-
-    // Skip unsafe paths
-    if (!isSafePath(file.name)) {
-      return false;
-    }
-
-    tracker.fileCount++;
-    if (tracker.fileCount > MAX_SAFE_FILE_COUNT) {
-      throw createSafetyError(`Archive contains too many files (exceeds limit of ${MAX_SAFE_FILE_COUNT.toLocaleString()} files)`);
-    }
-
     const uncompressed = file.originalSize ?? file.size ?? 0;
-    tracker.totalUncompressedBytes += uncompressed;
-
-    if (tracker.totalUncompressedBytes > MAX_SAFE_UNCOMPRESSED_BYTES) {
-      throw createSafetyError(`Archive exceeds maximum uncompressed size limit (${(MAX_SAFE_UNCOMPRESSED_BYTES / (1024 * 1024 * 1024)).toFixed(0)} GB)`);
+    bytes += uncompressed;
+    if (bytes > MAX_SAFE_UNCOMPRESSED_BYTES) {
+      throw createSafetyError('Archive exceeds maximum uncompressed size limit (1 GB)', 'uncompressed_too_large');
     }
-
-    // Protect against classic zip bombs with astronomical compression ratios
-    const compressed = file.size ?? 0;
-    if (compressed > 0 && uncompressed > 50 * 1024 * 1024 && uncompressed / compressed > MAX_SAFE_COMPRESSION_RATIO) {
+    const name = file.name.replace(/\\/g, '/');
+    const directory = name.endsWith('/');
+    const key = directory ? name.slice(0, -1) : name;
+    if (!isSafePath(name) || !key || key.includes('__MACOSX')) return false;
+    // Accept a conventional ./ wrapper. Never index or re-emit an empty or
+    // dot segment inside a subpack, even via a hidden directory marker.
+    if ((directory || /(?:^|\/)subpacks\//i.test(key)) &&
+        key.replace(/^(?:\.\/)+/, '').split('/').some(s => !s || s === '.')) return false;
+    const size = file.size ?? 0;
+    if (size > 0 && uncompressed > 50 * 1024 * 1024 && uncompressed / size > MAX_SAFE_COMPRESSION_RATIO) {
       throw createSafetyError('Suspicious compression ratio detected (possible Zip Bomb)');
     }
-
+    if (seen.has(name) || (!directory && parents.has(name))) {
+      throw new Error('Invalid or corrupted ZIP archive: duplicate path');
+    }
+    // A file cannot also serve as a directory, regardless of ZIP order.
+    for (let i = name.indexOf('/'); i !== -1; i = name.indexOf('/', i + 1)) {
+      const parent = name.slice(0, i);
+      if (seen.has(parent)) throw new Error('Invalid or corrupted ZIP archive: duplicate path');
+      parents.add(parent);
+    }
+    seen.add(name);
+    if (directory) {
+      directoryKeys?.add(name);
+      return false;
+    }
+    if (isSystemHiddenFile(key)) {
+      // A marker such as .gitkeep can be the only record of a declared
+      // directory. Retain its parent, never the file or its contents.
+      if (/(?:^|\/)subpacks\/[^/]+\//i.test(name)) {
+        directoryKeys?.add(name.slice(0, name.lastIndexOf('/') + 1));
+      }
+      return false;
+    }
+    tracker.fileCount++;
+    tracker.totalUncompressedBytes += uncompressed;
     return true;
   };
 }
 
-export interface ZipPreviewMetadata {
-  fileKeys: string[];
-  packMcmetaText: string | null;
-  manifestText: string | null;
+export interface ZipPreviewMetadata extends PackIndex {
+  directoryKeys: string[];
   iconBytes: Uint8Array | null;
 }
 
@@ -117,12 +133,6 @@ export interface ZipPreviewLimitError extends Error {
   safetyReason: ZipPreviewLimitReason;
 }
 
-function createPreviewLimitError(safetyReason: ZipPreviewLimitReason): ZipPreviewLimitError {
-  const err = new Error(safetyReason) as ZipPreviewLimitError;
-  err.safetyReason = safetyReason;
-  return err;
-}
-
 /**
  * Inspects a ZIP archive for preview metadata (file list, pack.mcmeta, manifest.json, pack icon)
  * without retaining the underlying ArrayBuffer or decompressing unrelated assets.
@@ -130,35 +140,23 @@ function createPreviewLimitError(safetyReason: ZipPreviewLimitReason): ZipPrevie
 export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
   const u8 = new Uint8Array(buffer);
   const fileKeys: string[] = [];
-  let fileCount = 0;
-  let totalUncompressed = 0;
+  const directoryKeys = new Set<string>();
+  const accept = createZipSafetyFilter({ fileCount: 0, totalUncompressedBytes: 0 }, directoryKeys);
   type Candidate = { raw: string; norm: string };
   const mcmetaCandidates: Candidate[] = [];
   const manifestCandidates: Candidate[] = [];
   const iconCandidates: Candidate[] = [];
-
   unzipSync(u8, {
     filter: (file) => {
+      if (!accept(file)) return false;
       const normName = file.name.replace(/\\/g, '/');
-      if (normName.endsWith('/')) return false;
-      fileCount++;
-      if (fileCount > MAX_SAFE_FILE_COUNT) {
-        throw createPreviewLimitError('too_many_files');
-      }
       const uncompressed = file.originalSize ?? 0;
-      if (uncompressed > 0) {
-        totalUncompressed += uncompressed;
-        if (totalUncompressed > MAX_SAFE_UNCOMPRESSED_BYTES) {
-          throw createPreviewLimitError('uncompressed_too_large');
-        }
-      }
-      if (!isSafePath(normName) || isSystemHiddenFile(normName)) return false;
       fileKeys.push(normName);
 
       const base = normName.split('/').pop() || '';
-      if (base === 'pack.mcmeta' && uncompressed <= 2 * 1024 * 1024) {
+      if (base === 'pack.mcmeta' && uncompressed <= MAX_PACK_METADATA_BYTES) {
         mcmetaCandidates.push({ raw: file.name, norm: normName });
-      } else if (base === 'manifest.json' && uncompressed <= 2 * 1024 * 1024) {
+      } else if (base === 'manifest.json' && uncompressed <= MAX_PACK_METADATA_BYTES) {
         manifestCandidates.push({ raw: file.name, norm: normName });
       } else if ((base === 'pack.png' || base === 'pack_icon.png') && uncompressed <= 10 * 1024 * 1024) {
         iconCandidates.push({ raw: file.name, norm: normName });
@@ -166,11 +164,6 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
       return false;
     },
   });
-
-  const pickShallowest = (paths: Candidate[]): Candidate | null => {
-    if (paths.length === 0) return null;
-    return [...paths].sort((a, b) => a.norm.split('/').length - b.norm.split('/').length)[0];
-  };
 
   const extractSingle = (target: Candidate | null): Uint8Array | null => {
     if (!target) return null;
@@ -182,12 +175,12 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
     }
   };
 
-  const bestMcmeta = pickShallowest(mcmetaCandidates);
-  const bestManifest = pickShallowest(manifestCandidates);
-  const bestIcon =
-    iconCandidates.find((c) => c.norm === 'pack.png') ??
-    iconCandidates.find((c) => c.norm === 'pack_icon.png') ??
-    pickShallowest(iconCandidates);
+  const root = packRoot(fileKeys);
+  const bestMcmeta = mcmetaCandidates.find(c => c.norm === root + 'pack.mcmeta') ?? null;
+  const bestManifest = manifestCandidates.find(c => c.norm === root + 'manifest.json') ?? null;
+  // A nested pack.png may be a regular item or ignored overlay metadata.
+  const bestIcon = iconCandidates.find(c => c.norm === root + 'pack.png') ??
+    iconCandidates.find(c => c.norm === root + 'pack_icon.png') ?? null;
 
   let mcmetaBytes: Uint8Array | null = null;
   let manifestBytes: Uint8Array | null = null;
@@ -214,5 +207,5 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
   const packMcmetaText = mcmetaBytes ? strFromU8(mcmetaBytes) : null;
   const manifestText = manifestBytes ? strFromU8(manifestBytes) : null;
 
-  return { fileKeys, packMcmetaText, manifestText, iconBytes };
+  return { root, fileKeys, directoryKeys: [...directoryKeys], packMcmetaText, manifestText, iconBytes };
 }

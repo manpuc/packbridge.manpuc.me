@@ -24,6 +24,33 @@ function makePng(chunks: Array<{ type: string; data: Uint8Array }>): Uint8Array 
 }
 
 describe('image codec (PNG decoder)', () => {
+  it.each([[8, 8], [13, 9], [48, 32], [64, 64]])('decodes every Adam7 row of a %ix%i sheet', (w, h) => {
+    // PNG pass numbers for an 8x8 tile, independent of the decoder strides.
+    const tile = ['16462646', '77777777', '56565656', '77777777',
+      '36463646', '77777777', '56565656', '77777777'];
+    const raw: number[] = [];
+    const expected = new Uint8Array(w * h * 4);
+    for (let pass = 1; pass <= 7; pass++) {
+      for (let y = 0; y < h; y++) {
+        const row = [];
+        for (let x = 0; x < w; x++) {
+          if (Number(tile[y % 8][x % 8]) !== pass) continue;
+          const pixel = [x, y, pass, 255 - x];
+          row.push(...pixel);
+          expected.set(pixel, (y * w + x) * 4);
+        }
+        if (row.length) raw.push(0, ...row);
+      }
+    }
+    const encode = (bytes: number[]) => makePng([
+      { type: 'IHDR', data: new Uint8Array([0, 0, 0, w, 0, 0, 0, h, 8, 6, 0, 0, 1]) },
+      { type: 'IDAT', data: zlibSync(new Uint8Array(bytes)) },
+      { type: 'IEND', data: new Uint8Array(0) },
+    ]);
+    expect(decodePngToRgbaSync(encode(raw))?.rgba).toEqual(expected);
+    expect(decodePngToRgbaSync(encode(raw.slice(0, -1)))).toBeNull();
+  });
+
   it('decodes 8-bit and 4-bit indexed palette PNGs with PLTE and tRNS', () => {
     const plte = new Uint8Array([255, 0, 0, 0, 255, 0]);
     const trns = new Uint8Array([128, 255]);

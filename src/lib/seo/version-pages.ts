@@ -1,175 +1,112 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import type { Language } from '@/lib/i18n/config';
+import type { Language } from '../i18n/config';
+import type { ConversionDirection, PackType } from '../pack/types';
+import { BEDROCK_VERSIONS, JAVA_VERSIONS } from '../pack/versions';
+import type { NoteKey } from './version-notes';
 
-export type BasePairKey =
-  | '26.3.0_to_1.26.60'
-  | '1.21.4_to_1.21.50'
-  | '1.20.4_to_1.20.80'
-  | '1.16.5_to_1.16.200';
+// Page labels are fixed, even when the converter's default versions change.
+function version(edition: PackType, label: string, id = label) {
+  const versions = edition === 'java' ? JAVA_VERSIONS : BEDROCK_VERSIONS;
+  const index = versions.findIndex(v => v.id === id);
+  if (index < 0) throw new Error(`Unknown ${edition} version: ${id}`);
+  return { edition, label, id, index };
+}
 
-export type PairDirection = 'java-to-bedrock' | 'bedrock-to-java';
+const j264 = version('java', '26.4', '26.4.0');
+const j263 = version('java', '26.3', '26.3.0');
+const j121 = version('java', '1.21.4');
+const j1204 = version('java', '1.20.4', '1.20.3');
+const j1201 = version('java', '1.20.1', '1.20.0');
+const j116 = version('java', '1.16.5', '1.16.2');
+const j112 = version('java', '1.12.2');
+const j18 = version('java', '1.8.x', '1.8.0');
+const b267 = version('bedrock', '26.7', '1.26.70');
+const b266 = version('bedrock', '26.6', '1.26.60');
+const b121 = version('bedrock', '1.21.50');
+const b120 = version('bedrock', '1.20.80');
+const b116 = version('bedrock', '1.16.0');
+
+type Version = ReturnType<typeof version>;
+type Notes = [NoteKey, NoteKey] | [NoteKey, NoteKey, NoteKey];
 
 export interface VersionPageSpec {
-  /** Base pair key matching mapping JSON filename without .json */
-  basePairKey: BasePairKey;
-  /** Mapping file name in src/lib/pack/mappings/ */
-  mappingFile: `${BasePairKey}.json`;
-  /** Conversion direction */
-  direction: PairDirection;
-  /** URL slug for source version (e.g. '1.20.4') */
-  slugFrom: string;
-  /** URL slug for target version (e.g. '1.20.80') */
-  slugTo: string;
-  /** Combined URL param: `${slugFrom}-to-${slugTo}` */
+  from: Version;
+  to: Version;
+  direction: ConversionDirection;
   pairSlug: string;
-  /** Java display version string (e.g. '1.21.4', '26.3.0') */
-  javaDisplayVersion: string;
-  /** Bedrock display version string (e.g. '1.21.50', '1.26.60') */
-  bedrockDisplayVersion: string;
-  /** Internal Java version ID in versions.ts (preserves analytics & pack_format buckets) */
-  javaVersionId: string;
-  /** Internal Bedrock version ID in versions.ts */
-  bedrockVersionId: string;
-  /** Display metadata for the facts table */
-  javaPackFormat: number;
-  bedrockMinEngineVersion: [number, number, number];
-  /** Priority for sitemap & ordering */
-  priority: number;
+  kind: 'port' | 'update' | 'downgrade';
+  notes: Notes;
 }
 
-export interface MappingCounts {
-  textures: number;
-  sounds: number;
-  lang: number;
-  total: number;
+function page(from: Version, to: Version, notes: Notes, pairSlug = `${from.label}-to-${to.label}`): VersionPageSpec {
+  return {
+    from, to, notes, pairSlug,
+    direction: `${from.edition}-to-${to.edition}`,
+    kind: from.edition !== to.edition ? 'port' : from.index > to.index ? 'update' : 'downgrade',
+  };
 }
 
-interface BasePairConfig {
-  basePairKey: BasePairKey;
-  javaSlug: string;
-  bedrockSlug: string;
-  javaVersionId: string;
-  bedrockVersionId: string;
-  javaPackFormat: number;
-  bedrockMinEngineVersion: [number, number, number];
-}
-
-const BASE_PAIRS: BasePairConfig[] = [
-  {
-    basePairKey: '26.3.0_to_1.26.60',
-    javaSlug: '26.3',
-    bedrockSlug: '26.6',
-    javaVersionId: '26.3.0',
-    bedrockVersionId: '1.26.60',
-    javaPackFormat: 97,
-    bedrockMinEngineVersion: [1, 26, 60],
-  },
-  {
-    basePairKey: '1.21.4_to_1.21.50',
-    javaSlug: '1.21.4',
-    bedrockSlug: '1.21.5',
-    javaVersionId: '1.21.4',
-    bedrockVersionId: '1.21.50',
-    javaPackFormat: 46,
-    bedrockMinEngineVersion: [1, 21, 50],
-  },
-  {
-    basePairKey: '1.20.4_to_1.20.80',
-    javaSlug: '1.20.4',
-    bedrockSlug: '1.20.8',
-    javaVersionId: '1.20.3',
-    bedrockVersionId: '1.20.80',
-    javaPackFormat: 22,
-    bedrockMinEngineVersion: [1, 20, 80],
-  },
-  {
-    basePairKey: '1.16.5_to_1.16.200',
-    javaSlug: '1.16.5',
-    bedrockSlug: '1.16.2',
-    javaVersionId: '1.16.2',
-    bedrockVersionId: '1.16.0',
-    javaPackFormat: 6,
-    bedrockMinEngineVersion: [1, 16, 0],
-  },
+// Keep the existing short Bedrock URLs only where they were already published.
+const pages = [
+  page(j264, b267, ['icicles', 'rain']),
+  page(b267, j264, ['subpack', 'moonSplit', 'rain']),
+  page(j263, b266, ['leather', 'interface']),
+  page(b266, j263, ['subpack', 'moonSplit']),
+  page(j263, b267, ['newIce', 'leather']),
+  page(b267, j263, ['oldIce', 'moonSplit']),
+  page(j264, b266, ['experimentalIce', 'rain']),
+  page(b266, j264, ['experimentalIce', 'subpack']),
+  page(j263, j264, ['menus', 'newIce']),
+  page(j264, j263, ['oldIce', 'menus']),
+  page(b266, b267, ['experimentalIce', 'keepVariants']),
+  page(b267, b266, ['experimentalIce', 'olderBlocks']),
+  page(j121, b121, ['garden', 'itemModels'], '1.21.4-to-1.21.5'),
+  page(b121, j121, ['garden', 'slots'], '1.21.5-to-1.21.4'),
+  page(j121, b267, ['itemModels', 'newIce']),
+  page(b267, j121, ['oldIce', 'slots']),
+  page(j121, j264, ['moonSplit', 'garden']),
+  page(j264, j121, ['moonJoin', 'garden']),
+  page(b121, b267, ['eggs', 'newIce'], '1.21.5-to-26.7'),
+  page(b267, b121, ['eggs', 'oldIce']),
+  page(j1204, b120, ['splitGui', 'wolves'], '1.20.4-to-1.20.8'),
+  page(b120, j1204, ['olderWolves', 'furnace'], '1.20.8-to-1.20.4'),
+  page(j1201, b267, ['sheetGui', 'wolves']),
+  page(b267, j1201, ['olderWolves', 'subpack', 'oldMenu']),
+  page(j1201, j264, ['splitGui', 'furnace']),
+  page(j264, j1201, ['oldMenu', 'olderWolves']),
+  page(b120, b267, ['magma', 'eggs']),
+  page(b267, b120, ['magma', 'oldHearts']),
+  page(j116, b116, ['sheetGui', 'legacyBedrock'], '1.16.5-to-1.16.2'),
+  page(b116, j116, ['legacyBedrock', 'oldMenu'], '1.16.2-to-1.16.5'),
+  page(j116, b267, ['sheetGui', 'newIce']),
+  page(b267, j116, ['oldMenu', 'olderBlocks']),
+  page(j116, j264, ['splitGui', 'moonSplit']),
+  page(j264, j116, ['moonJoin', 'oldMenu']),
+  page(b116, b267, ['legacyBedrock', 'wolves', 'keepVariants']),
+  page(j112, b267, ['source12', 'beds', 'rain']),
+  page(b267, j112, ['beds', 'olderBlocks', 'rain']),
+  page(j112, j264, ['source12', 'renames', 'bedParts']),
+  page(j264, j112, ['renames', 'olderBlocks', 'water']),
+  page(j18, b267, ['source8', 'itemModels']),
+  page(b267, j18, ['target8', 'olderBlocks']),
+  page(j18, j264, ['source8', 'renames', 'splitGui']),
+  page(j264, j18, ['target8', 'renames', 'olderBlocks']),
 ];
 
-export const VERSION_PAGES: VersionPageSpec[] = BASE_PAIRS.flatMap((pair): VersionPageSpec[] => [
-  {
-    basePairKey: pair.basePairKey,
-    mappingFile: `${pair.basePairKey}.json`,
-    direction: 'java-to-bedrock',
-    slugFrom: pair.javaSlug,
-    slugTo: pair.bedrockSlug,
-    pairSlug: `${pair.javaSlug}-to-${pair.bedrockSlug}`,
-    javaDisplayVersion: pair.javaSlug,
-    bedrockDisplayVersion: pair.bedrockSlug,
-    javaVersionId: pair.javaVersionId,
-    bedrockVersionId: pair.bedrockVersionId,
-    javaPackFormat: pair.javaPackFormat,
-    bedrockMinEngineVersion: pair.bedrockMinEngineVersion,
-    priority: 0.8,
-  },
-  {
-    basePairKey: pair.basePairKey,
-    mappingFile: `${pair.basePairKey}.json`,
-    direction: 'bedrock-to-java',
-    slugFrom: pair.bedrockSlug,
-    slugTo: pair.javaSlug,
-    pairSlug: `${pair.bedrockSlug}-to-${pair.javaSlug}`,
-    javaDisplayVersion: pair.javaSlug,
-    bedrockDisplayVersion: pair.bedrockSlug,
-    javaVersionId: pair.javaVersionId,
-    bedrockVersionId: pair.bedrockVersionId,
-    javaPackFormat: pair.javaPackFormat,
-    bedrockMinEngineVersion: pair.bedrockMinEngineVersion,
-    priority: 0.8,
-  },
-]);
-
-export function getAllVersionPages(): VersionPageSpec[] {
-  return VERSION_PAGES;
+export function getAllVersionPages() {
+  return pages;
 }
 
-const countsCache = new Map<string, MappingCounts>();
-
-/**
- * Build-time helper to read mapping JSON counts via node:fs without bundling JSON into client JS.
- */
-export function getMappingCounts(spec: VersionPageSpec): MappingCounts {
-  const cacheKey = `${spec.mappingFile}:${spec.direction}`;
-  const cached = countsCache.get(cacheKey);
-  if (cached) return cached;
-
-  const filePath = path.resolve(process.cwd(), 'src/lib/pack/mappings', spec.mappingFile);
-  const raw = fs.readFileSync(filePath, 'utf-8');
-  const data = JSON.parse(raw) as Record<string, Record<string, string>>;
-
-  const isJ2B = spec.direction === 'java-to-bedrock';
-  const textures = Object.keys(data[isJ2B ? 'java_to_bedrock' : 'bedrock_to_java'] ?? {}).length;
-  const sounds = Object.keys(data[isJ2B ? 'sounds_java_to_bedrock' : 'sounds_bedrock_to_java'] ?? {}).length;
-  const lang = Object.keys(data[isJ2B ? 'lang_java_to_bedrock' : 'lang_bedrock_to_java'] ?? {}).length;
-
-  const result: MappingCounts = {
-    textures,
-    sounds,
-    lang,
-    total: textures + sounds + lang,
-  };
-  countsCache.set(cacheKey, result);
-  return result;
-}
-
-export function getRelatedVersionPages(spec: VersionPageSpec): {
-  reversePair: VersionPageSpec | undefined;
-  sameDirectionPairs: VersionPageSpec[];
-} {
-  const reversePair = VERSION_PAGES.find(
-    p => p.basePairKey === spec.basePairKey && p.direction !== spec.direction
+export function getRelatedVersionPages(spec: VersionPageSpec) {
+  const reversePair = pages.find(p =>
+    p.from.edition === spec.to.edition && p.to.edition === spec.from.edition &&
+    p.from.id === spec.to.id && p.to.id === spec.from.id
   );
-  const sameDirectionPairs = VERSION_PAGES.filter(
-    p => p.direction === spec.direction && p.basePairKey !== spec.basePairKey
-  );
+  const distance = (p: VersionPageSpec) =>
+    Math.abs(p.from.index - spec.from.index) + Math.abs(p.to.index - spec.to.index);
+  const sameDirectionPairs = pages
+    .filter(p => p.direction === spec.direction && p.pairSlug !== spec.pairSlug && p !== reversePair)
+    .sort((a, b) => distance(a) - distance(b))
+    .slice(0, 2);
   return { reversePair, sameDirectionPairs };
 }
 
@@ -180,4 +117,3 @@ export function getVersionPageHref(lang: Language, spec: VersionPageSpec): strin
 export function getConvertHubHref(lang: Language): string {
   return `/${lang}/convert`;
 }
-

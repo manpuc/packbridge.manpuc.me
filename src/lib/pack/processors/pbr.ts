@@ -7,6 +7,7 @@
 import { parseJsonc } from '../metadata';
 import {
   decodeImageToRgba,
+  encodeGrayscaleToPngSync,
   encodeRgbaToPngSync,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
@@ -329,19 +330,14 @@ export async function convertLabPbrNormalToBedrock(
     if (a > maxA) maxA = a;
   }
 
-  const out = new Uint8Array(rgba.length);
   if (!hasNormalDetail && minA < maxA) {
-    for (let i = 0; i < totalPixels; i++) {
-      const idx = i * 4;
-      const h = rgba[idx + 3];
-      out[idx] = h;
-      out[idx + 1] = h;
-      out[idx + 2] = h;
-      out[idx + 3] = 255;
-    }
-    return { kind: 'heightmap', png: encodeRgbaToPngSync(width, height, out) };
+    // Bedrock texture sets require a single-channel image for heightmap.
+    const heights = new Uint8Array(totalPixels);
+    for (let i = 0; i < totalPixels; i++) heights[i] = rgba[i * 4 + 3];
+    return { kind: 'heightmap', png: encodeGrayscaleToPngSync(width, height, heights) };
   }
 
+  const out = new Uint8Array(rgba.length);
   for (let i = 0; i < totalPixels; i++) {
     const idx = i * 4;
     const r = rgba[idx];
@@ -362,6 +358,7 @@ export interface ParsedTextureSet {
   color?: string;
   colorUniform?: [number, number, number, number];
   mer?: string;
+  conflictingMer?: string | true;
   merUniform?: [number, number, number, number];
   normal?: string;
   heightmap?: string;
@@ -383,7 +380,7 @@ function parseHexUniform(hex: string, defaultAlpha: number): [number, number, nu
       defaultAlpha
     ];
   }
-  // shortcut: assumes #RRGGBBAA hex order when 8-digit hex is used in texture_set.json
+  // Leave hex components in input order until the layer is known.
   if (/^#[0-9a-f]{8}$/i.test(clean)) {
     return [
       parseInt(clean.slice(1, 3), 16),
@@ -430,9 +427,21 @@ export function parseTextureSetJson(jsonStr: string): ParsedTextureSet | null {
     const result: ParsedTextureSet = {};
     const colorField = parseTextureSetField(ts.color, 255);
     if (colorField.ref) result.color = colorField.ref;
-    if (colorField.uniform) result.colorUniform = colorField.uniform;
+    if (colorField.uniform) {
+      // Texture Sets specify a numeric RGBA vector or a hexadecimal ARGB
+      // color. A malformed color must not replace the direct image.
+      if (typeof ts.color === 'string' && ts.color.trim().length === 9) {
+        const [a, r, g, b] = colorField.uniform;
+        result.colorUniform = [r, g, b, a];
+      } else if (Array.isArray(ts.color) && ts.color.length === 4 && ts.color.every(Number.isFinite)) {
+        result.colorUniform = colorField.uniform;
+      }
+    }
 
     if (ts.metalness_emissive_roughness_subsurface !== undefined) {
+      if (ts.metalness_emissive_roughness !== undefined) {
+        result.conflictingMer = parseTextureSetField(ts.metalness_emissive_roughness, 255).ref ?? true;
+      }
       const mersField = parseTextureSetField(ts.metalness_emissive_roughness_subsurface, 0);
       if (mersField.ref) result.mer = mersField.ref;
       if (mersField.uniform) result.merUniform = mersField.uniform;
@@ -509,6 +518,7 @@ const VANILLA_BEDROCK_NORMAL_DIFFUSE = new Set([
   'textures/blocks/rail_normal',
   'textures/blocks/red_sandstone_normal',
   'textures/blocks/sandstone_normal',
+  'textures/entity/chest/double_normal',
   'textures/items/book_normal',
   'textures/items/minecart_normal',
 ]);

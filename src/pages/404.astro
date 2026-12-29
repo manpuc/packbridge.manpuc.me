@@ -71,9 +71,9 @@ const t = getTranslation(lang);
 		display: inline-flex;
 		align-items: center;
 		padding: 12px 32px;
-		border-radius: 12px;
+		border-radius: var(--radius-full);
 		font-weight: 600;
-		transition: transform 0.18s var(--spring-smooth), opacity 0.18s ease;
+		transition: transform var(--duration-quick) var(--spring-smooth), opacity var(--duration-quick) ease;
 		text-decoration: none;
 	}
 
@@ -83,7 +83,6 @@ const t = getTranslation(lang);
 	}
 
 	.btn-primary:hover {
-		transform: scale(1.015);
-		opacity: 0.92;
+		background-color: var(--color-primary-hover);
 	}
 </style>

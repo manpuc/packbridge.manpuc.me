@@ -1,0 +1,213 @@
+---
+import { X } from "@/components/ui/Icons";
+import type { Language } from "@/lib/i18n/config";
+import { changelog } from "@/lib/i18n/changelog";
+import { APP_VERSION } from "@/lib/i18n/report";
+
+interface Props {
+	lang: Language;
+	href: string;
+}
+
+const { lang, href } = Astro.props;
+const copy = changelog[lang];
+---
+
+<div class="update-slot" role="status" aria-atomic="true">
+	<div class="update-toast" data-update-version={APP_VERSION} hidden>
+		<div>
+			<strong>{copy.updated}</strong>
+			<div class="update-links">
+				<span>v{APP_VERSION}</span>
+				<a href={href} class="footer-link" data-astro-reload data-astro-prefetch="tap">{copy.view}</a>
+			</div>
+		</div>
+		<button type="button" aria-label={copy.close}><X size={20} /></button>
+	</div>
+</div>
+
+<script>
+	import { claimUpdate, compareVersions, LAST_SEEN_KEY, reserveFallbackUpdate } from "@/lib/updates";
+
+	const packSelected = () => document.querySelector(".converter-card:not(.is-empty)");
+
+	function display(toast: HTMLElement, release?: () => void) {
+		const slot = toast.parentElement!;
+		const listeners = new AbortController();
+		const { signal } = listeners;
+		const observer = new MutationObserver(place);
+
+		function close() {
+			toast.hidden = true;
+			observer.disconnect();
+			listeners.abort();
+			release?.();
+		}
+
+		function place() {
+			// Leave the converter unobstructed once a pack has been selected.
+			if (packSelected()) return close();
+			const edge = slot.getBoundingClientRect();
+			let bottom = edge.bottom;
+			for (const panel of document.querySelectorAll<HTMLElement>(".in-app-notice, .lang-suggestion-toast")) {
+				// Fixed panels animate in with transforms. Use their final layout position.
+				if (panel.getBoundingClientRect().right > edge.left) bottom = Math.min(bottom, panel.offsetTop - 8);
+			}
+			// The entire drop zone opens the picker. Move above controls from bottom to top.
+			const controls = document.querySelectorAll(".dropzone-empty, .report-submit, :focus-visible");
+			for (const control of Array.from(controls).reverse()) {
+				if (toast.contains(control)) continue;
+				const box = control.getBoundingClientRect();
+				if (box.right > edge.left && box.top < bottom && box.bottom > bottom - toast.offsetHeight) {
+					bottom = box.top - 8;
+				}
+			}
+			toast.style.marginBottom = `${edge.bottom - bottom}px`;
+			toast.style.visibility = bottom < toast.offsetHeight + 8 ? "hidden" : "";
+		}
+
+		toast.querySelector("button")!.addEventListener("click", close, { signal });
+		toast.addEventListener("keydown", event => {
+			if (event.key === "Escape") close();
+		}, { signal });
+		document.addEventListener("astro:before-swap", close, { signal });
+		window.addEventListener("pagehide", close, { signal });
+		window.addEventListener("storage", event => {
+			if (event.key === LAST_SEEN_KEY && event.newValue &&
+				(compareVersions(event.newValue, toast.dataset.updateVersion!) ?? 0) > 0) close();
+		}, { signal });
+		window.addEventListener("resize", place, { signal });
+		window.addEventListener("scroll", place, { signal, passive: true });
+		document.addEventListener("focusin", place, { signal });
+		observer.observe(document.body, { childList: true, subtree: true });
+		toast.hidden = false;
+		place();
+	}
+
+	async function showUpdate(toast: HTMLElement) {
+		try {
+			const version = toast.dataset.updateVersion!;
+			const seen = localStorage.getItem(LAST_SEEN_KEY);
+			if (seen === version) return;
+			// Snapshot before waiting. A conversion completed during this visit is not a prior visit.
+			const priorCount = seen === null ? localStorage.getItem("pb_anon_conversion_count") : null;
+			const claim = () => toast.isConnected && claimUpdate(localStorage, version, priorCount);
+			if (navigator.locks) {
+				// Keep the version-specific lock until dismissal, without blocking newer releases.
+				await navigator.locks.request(`${LAST_SEEN_KEY}:${version}`, () => {
+					if (claim()) return new Promise<void>(release => display(toast, release));
+				});
+			} else if (seen === null ? !priorCount : (compareVersions(version, seen) ?? 0) <= 0) {
+				// First visits and rollbacks don't need a cross-tab reservation.
+				claim();
+			} else {
+				let left = false;
+				const leave = () => { left = true; };
+				window.addEventListener("pagehide", leave);
+				document.addEventListener("astro:before-swap", leave);
+				try {
+					const active = () => !left && toast.isConnected && !packSelected();
+					const won = await reserveFallbackUpdate(version, () => active() && !document.hidden);
+					// A committed reservation belongs to this page even if another tab now has focus.
+					// Keep the notice mounted for the return, with the usual dismissal listeners.
+					if (won && active() && claim()) display(toast);
+				} finally {
+					window.removeEventListener("pagehide", leave);
+					document.removeEventListener("astro:before-swap", leave);
+				}
+			}
+		} catch {
+			// Storage and locks can be unavailable in private or embedded browsers.
+		}
+	}
+
+	// Astro runs this bundled script only once per document, even across ClientRouter navigation.
+	const toast = document.querySelector<HTMLElement>("[data-update-version]");
+	if (toast) {
+		if (document.hidden) {
+			document.addEventListener("visibilitychange", () => showUpdate(toast), { once: true });
+		} else {
+			showUpdate(toast);
+		}
+	}
+</script>
+
+<style>
+	.update-slot {
+		position: fixed;
+		z-index: 1000;
+		right: calc(12px + env(safe-area-inset-right));
+		bottom: calc(12px + env(safe-area-inset-bottom));
+		max-width: min(360px, 100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+		display: flex;
+		pointer-events: none;
+	}
+	.update-toast:not([hidden]) {
+		display: flex;
+		/* Move off keyboard focus immediately, even with the global reduced-motion duration. */
+		transition-property: none;
+		gap: 8px;
+		align-items: flex-start;
+		padding: 8px 8px 8px 16px;
+		background: #fff;
+		color: var(--color-text);
+		border-radius: var(--radius-md);
+		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+		pointer-events: auto;
+		overflow-wrap: anywhere;
+	}
+	:global([data-theme="dark"]) .update-toast:not([hidden]) {
+		background: var(--color-surface);
+		box-shadow: none;
+	}
+	:global(body:has(.lang-dropdown-anchor, .drag-overlay)) .update-slot {
+		visibility: hidden;
+	}
+	strong {
+		display: block;
+		margin-top: 8px;
+		font-size: 15px;
+		font-weight: 700;
+		text-wrap: balance;
+	}
+	.update-links {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0 12px;
+		color: var(--color-text-muted);
+		font-size: 13px;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+	}
+	.update-links a {
+		padding: 0;
+		color: var(--color-accent-blue);
+		font-weight: 600;
+	}
+	button {
+		flex: none;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--color-text-muted);
+	}
+	button:hover {
+		background: var(--color-track-bg);
+		color: var(--color-text);
+	}
+	:is(button, a):focus-visible {
+		outline: 2px solid var(--color-accent-blue);
+		outline-offset: 2px;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.update-toast:not([hidden]) {
+			animation: appear var(--duration-quick) var(--ease-smooth-out);
+		}
+		@keyframes appear {
+			from { opacity: 0; }
+		}
+	}
+</style>

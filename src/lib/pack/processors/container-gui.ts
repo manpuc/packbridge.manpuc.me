@@ -34,10 +34,8 @@ interface ContainerSpriteSpec {
   minBedrockVersion?: BedrockSemver;
 }
 
-export const EFFECT_BG_MODERN_MCMETA = JSON.stringify(
-  { gui: { scaling: { type: 'nine_slice', width: 120, height: 32, border: 4 } } },
-  null,
-  2
+export const effectBackgroundMetadata = (width: 32 | 120) => JSON.stringify(
+  { gui: { scaling: { type: 'nine_slice', width, height: 32, border: 4 } } }, null, 2,
 );
 
 interface ContainerSheetSpec {
@@ -339,6 +337,25 @@ function getContainerKey(path: string): string | null {
   return Object.hasOwn(CONTAINER_SHEETS, rel) ? rel : null;
 }
 
+// Two Java packs can share a format while binding different container sheets.
+function hasContainer(key: string, format: number, version?: string) {
+  if (key === 'shulker_box') return format >= 3;
+  if (key === 'smithing') return format > 5 || (format === 5 && version === '1.16.0');
+  if (['villager', 'blast_furnace', 'smoker', 'grindstone', 'loom', 'cartography_table', 'stonecutter'].includes(key)) {
+    return format > 4 || (format === 4 && version === '1.14.0');
+  }
+  return true;
+}
+
+export function hasGuiContainerTarget(path: string, format: number, version: string) {
+  const key = getContainerKey(path);
+  return !key || hasContainer(key, format, version);
+}
+
+export function isMappedContainerSheet(path: string) {
+  return getContainerKey(path) !== null;
+}
+
 export function isJavaContainerSheetPath(path: string): boolean {
   return path.startsWith(JAVA_CONTAINER_PREFIX) && path.endsWith('.png');
 }
@@ -351,9 +368,10 @@ export function isBedrockContainerThemeOrPartPath(path: string): boolean {
   return BEDROCK_CONTAINER_THEME_AND_PARTS.has(path.toLowerCase().replace(/\.tga$/, '.png'));
 }
 
-export function getJavaSlotItemToBedrockUiPath(javaPath: string): string | null {
-  const slot = CONTAINER_SLOT_SPECS.find((s) => s.legacyItem === javaPath && s.bedrockPath);
-  return slot?.bedrockPath ?? null;
+export function javaSlotItem(path: string) {
+  if (!path.startsWith('assets/minecraft/textures/item/empty_')) return;
+  const color = path.replace(/(?:_[ns])?\.png(?:\.mcmeta)?$/, '.png');
+  return CONTAINER_SLOT_SPECS.find(slot => slot.legacyItem === color);
 }
 
 export function getModernJavaContainerToBedrockPath(
@@ -431,6 +449,8 @@ export function getBedrockContainerToModernJavaPaths(
     if (targetJavaFormat >= 46) {
       out.push(`${SPRITE_CONTAINER_PREFIX}slot/${slot.modernSlot}.png`);
     } else if (slot.legacyItem) {
+      if ((targetJavaFormat < 13 && slot.legacyItem.includes('/empty_slot_')) ||
+          (targetJavaFormat === 1 && slot.modernSlot === 'shield')) continue;
       out.push(slot.legacyItem);
     } else if (targetJavaFormat >= 18 && slot.legacySprite) {
       out.push(`${SPRITE_CONTAINER_PREFIX}${slot.legacySprite}`);
@@ -440,11 +460,14 @@ export function getBedrockContainerToModernJavaPaths(
   return out;
 }
 
+export function isInsetSlotSprite(path: string) {
+  if (!path.startsWith(SPRITE_CONTAINER_PREFIX)) return false;
+  const rel = path.slice(SPRITE_CONTAINER_PREFIX.length);
+  return CONTAINER_SLOT_SPECS.some(s => s.inset1px && s.legacySprite === rel);
+}
+
 export function cropInset1pxIfLegacySlotSprite(javaRelPath: string, pngBytes: Uint8Array): Uint8Array {
-  if (!javaRelPath.startsWith(SPRITE_CONTAINER_PREFIX)) return pngBytes;
-  const rel = javaRelPath.slice(SPRITE_CONTAINER_PREFIX.length);
-  const needsInset = CONTAINER_SLOT_SPECS.some((s) => s.inset1px && s.legacySprite === rel);
-  if (!needsInset) return pngBytes;
+  if (!isInsetSlotSprite(javaRelPath)) return pngBytes;
   const decoded = decodePngToRgbaSync(pngBytes);
   if (!decoded || decoded.width !== decoded.height || decoded.width < 18 || decoded.width % 18 !== 0) {
     return pngBytes;
@@ -454,10 +477,7 @@ export function cropInset1pxIfLegacySlotSprite(javaRelPath: string, pngBytes: Ui
 }
 
 export function padInset1pxIfLegacySlotSprite(javaTargetPath: string, pngBytes: Uint8Array): Uint8Array {
-  if (!javaTargetPath.startsWith(SPRITE_CONTAINER_PREFIX)) return pngBytes;
-  const rel = javaTargetPath.slice(SPRITE_CONTAINER_PREFIX.length);
-  const needsInset = CONTAINER_SLOT_SPECS.some((s) => s.inset1px && s.legacySprite === rel);
-  if (!needsInset) return pngBytes;
+  if (!isInsetSlotSprite(javaTargetPath)) return pngBytes;
   const decoded = decodePngToRgbaSync(pngBytes);
   if (!decoded || decoded.width !== decoded.height || decoded.width < 16 || decoded.width % 16 !== 0) {
     return pngBytes;
@@ -534,7 +554,7 @@ export async function sliceJavaContainerSheetForModernJava(
   pngBytes: Uint8Array,
   targetJavaFormat: number,
   sourceJavaFormat?: number
-): Promise<{ sprites: Record<string, Uint8Array>; mcmetas: Record<string, string>; clippedSheet: Uint8Array | null } | null> {
+): Promise<{ sprites: Record<string, Uint8Array>; mcmetas: Record<string, string> } | null> {
   const key = getContainerKey(sheetRelPath);
   if (!key) return null;
   if (key === 'villager' && sheetRelPath.endsWith('/villager.png') && sourceJavaFormat !== undefined && sourceJavaFormat < 18) {
@@ -545,17 +565,18 @@ export async function sliceJavaContainerSheetForModernJava(
 
   if (isValidPngHeader(pngBytes)) {
     const dims = getPngDimensions(pngBytes);
-    if (!dims || dims.width * dims.height > MAX_IMAGE_PIXELS) return null;
+    if (!dims || dims.width * dims.height > MAX_IMAGE_PIXELS) throw new Error('Invalid GUI sheet');
   }
   const img = await decodeImageToRgba(pngBytes, MAX_IMAGE_DIMENSION);
   if (
     !img ||
     img.width < spec.sheetW ||
+    img.width % spec.sheetW !== 0 || img.width / spec.sheetW !== img.height / spec.sheetH ||
     img.width > MAX_IMAGE_DIMENSION ||
     img.height > MAX_IMAGE_DIMENSION ||
     img.width * img.height > MAX_IMAGE_PIXELS
   ) {
-    return null;
+    throw new Error('Invalid GUI sheet dimensions');
   }
 
   const scale = img.width / spec.sheetW;
@@ -570,28 +591,15 @@ export async function sliceJavaContainerSheetForModernJava(
       ? { x: sp.box.x + 1, y: sp.box.y + 1, w: sp.box.w - 2, h: sp.box.h - 2 }
       : sp.box;
     const cropped = cropRgbaBox(img, cropBox, scale);
-    if (!hasNonTransparentPixels(cropped.rgba)) continue;
     const rawOut = `${SPRITE_CONTAINER_PREFIX}${sp.sprite}`;
     const outPath = migrateJavaContainerSlotPath(rawOut, targetJavaFormat);
     sprites[outPath] = encodeRgbaToPngSync(cropped.width, cropped.height, cropped.rgba);
     if (targetJavaFormat >= 75 && sp.sprite === 'inventory/effect_background_large.png') {
-      mcmetas[`${outPath}.mcmeta`] = EFFECT_BG_MODERN_MCMETA;
+      mcmetas[`${outPath}.mcmeta`] = effectBackgroundMetadata(120);
     }
   }
 
-  // Clip container sheet to panelBox on a clean canvas
-  const clippedRgba = new Uint8Array(img.width * img.height * 4);
-  const px = Math.round(spec.panelBox.x * scale);
-  const py = Math.round(spec.panelBox.y * scale);
-  const pw = Math.round(spec.panelBox.w * scale);
-  const ph = Math.round(spec.panelBox.h * scale);
-  blitRegion(img, px, py, pw, ph, clippedRgba, img.width, px, py);
-
-  return {
-    sprites,
-    mcmetas,
-    clippedSheet: encodeRgbaToPngSync(img.width, img.height, clippedRgba),
-  };
+  return { sprites, mcmetas };
 }
 
 export function getJavaContainerModernSpriteTarget(
@@ -618,6 +626,7 @@ export function getJavaContainerModernSpriteTarget(
   for (const [key, spec] of Object.entries(CONTAINER_SHEETS)) {
     for (const sp of spec.sprites) {
       if (sp.sprite === rel) {
+        if (!hasContainer(key, targetJavaFormat, targetVersionId)) return null;
         const fileName =
           key === 'villager' && isJavaVillager2Version(targetJavaFormat, targetVersionId) ? 'villager2.png' : `${key}.png`;
         return {
@@ -642,7 +651,7 @@ function extractBedrockThemeFromContainer(
   slotX: number,
   slotY: number
 ): { dialogBg: Uint8Array; cellImage: Uint8Array; cellNormal: Uint8Array } {
-  const s = Math.max(1, Math.min(8, Math.round(img.width / 256)));
+  const s = img.width / 256;
 
   // 1. dialog_background_opaque.png (16s x 16s, border = 4s)
   const bgW = 16 * s;
@@ -704,7 +713,7 @@ export async function extractBedrockContainerAssetsFromJava(
     }
     const spec = CONTAINER_SHEETS[key];
     const img = await decodeImageToRgba(entry.bytes, MAX_IMAGE_DIMENSION);
-    if (!img || img.width < spec.sheetW) continue;
+    if (!img || img.width % spec.sheetW !== 0 || img.width / spec.sheetW !== img.height / spec.sheetH) continue;
     decodedByKey.set(key, { sourcePath: entry.sourcePath, img, spec });
   }
 
@@ -742,7 +751,10 @@ export async function extractBedrockContainerAssetsFromJava(
     if (!found) continue;
     const scale = found.img.width / found.spec.sheetW;
 
-    for (const sp of found.spec.sprites) {
+    // Since Java 1.20.2 the progress sprites live in the atlas. Old spare
+    // pixels beside the panel are not a fallback for missing or animated art.
+    const parts = (sourceJavaFormat ?? 0) < 18 ? found.spec.sprites : [];
+    for (const sp of parts) {
       if (!sp.bedrockPath || written.has(sp.bedrockPath)) continue;
       if (compareBedrockVersion(targetBedrockMinEngine, sp.minBedrockVersion ?? [1, 12, 0]) < 0) continue;
       const cropped = cropRgbaBox(found.img, sp.box, scale);
@@ -807,18 +819,6 @@ function drawNineSlice(
       if (a === 0) continue;
       const dIdx = (dy * dstW + dx) * 4;
       alphaBlendPixel(dst, dIdx, src.rgba[sIdx], src.rgba[sIdx + 1], src.rgba[sIdx + 2], a);
-    }
-  }
-}
-
-function fillSolidRect(dst: Uint8Array, dstW: number, rx: number, ry: number, rw: number, rh: number, r: number, g: number, b: number) {
-  for (let y = ry; y < ry + rh; y++) {
-    for (let x = rx; x < rx + rw; x++) {
-      const idx = (y * dstW + x) * 4;
-      dst[idx] = r;
-      dst[idx + 1] = g;
-      dst[idx + 2] = b;
-      dst[idx + 3] = 255;
     }
   }
 }
@@ -928,64 +928,55 @@ const CONTAINER_SYNTH_LAYOUTS: Record<string, { panel: CropBox; slots: CropBox[]
 
 export async function synthesizeJavaContainersFromBedrock(
   bedrockParts: Map<string, Uint8Array>,
-  targetJavaFormat: number
-): Promise<Record<string, Uint8Array>> {
-  const decodedParts = new Map<string, DecodedRgbaImage>();
-  for (const [k, v] of bedrockParts.entries()) {
-    const d = await decodeImageToRgba(v, MAX_IMAGE_DIMENSION);
-    if (d) decodedParts.set(k, d);
-  }
-
-  const panelImg = decodedParts.get('textures/ui/dialog_background_opaque.png') ?? null;
-  const cellImg = decodedParts.get('textures/ui/cell_image.png') ?? decodedParts.get('textures/ui/cell_image_normal.png') ?? null;
-  if (!panelImg && !cellImg) {
-    return {};
-  }
-
-  const s = panelImg
-    ? Math.max(1, Math.min(4, Math.round(panelImg.width / 16)))
-    : Math.max(1, Math.min(4, Math.round((cellImg!.width >= 10 ? cellImg!.width / 10 : cellImg!.width / 5))));
-
+  targetJavaFormat: number,
+  targetVersionId: string,
+) {
   const out: Record<string, Uint8Array> = {};
+  const used = new Set<string>();
+  const panel = 'textures/ui/dialog_background_opaque.png';
+  const cell = bedrockParts.has('textures/ui/cell_image.png') ? 'textures/ui/cell_image.png' : 'textures/ui/cell_image_normal.png';
+  if (!bedrockParts.has(panel) || !bedrockParts.has(cell)) return { out, used };
+  const panelImg = await decodeImageToRgba(bedrockParts.get(panel)!);
+  const cellImg = await decodeImageToRgba(bedrockParts.get(cell)!);
+  if (!panelImg || !cellImg) return { out, used };
+
+  // Rendering every container is much larger than one HUD crop. Keep the
+  // existing 4x budget, but never downsample a higher-density source to fit it.
+  const s = panelImg.width / 16;
+  if (s < 1 || !Number.isInteger(s) || s > 4 || panelImg.height !== panelImg.width ||
+      cellImg.width !== cellImg.height || (cellImg.width !== 5 * s && cellImg.width !== 10 * s)) return { out, used };
+
+  const parts = new Map<string, DecodedRgbaImage>();
   for (const [key, layout] of Object.entries(CONTAINER_SYNTH_LAYOUTS)) {
-    const sheetSpec = CONTAINER_SHEETS[key];
-    const w = sheetSpec.sheetW * s;
-    const h = sheetSpec.sheetH * s;
-    const rgba = new Uint8Array(w * h * 4);
-
-    if (panelImg) {
-      drawNineSlice(rgba, w, h, panelImg, 4 * s, layout.panel.x * s, layout.panel.y * s, layout.panel.w * s, layout.panel.h * s);
-    } else {
-      fillSolidRect(rgba, w, layout.panel.x * s, layout.panel.y * s, layout.panel.w * s, layout.panel.h * s, 198, 198, 198);
-    }
-
-    for (const slot of layout.slots) {
-      if (cellImg) {
-        drawNineSlice(rgba, w, h, cellImg, s, slot.x * s, slot.y * s, slot.w * s, slot.h * s);
-      } else {
-        fillSolidRect(rgba, w, slot.x * s, slot.y * s, slot.w * s, slot.h * s, 139, 139, 139);
-      }
-    }
-
-    for (const extra of layout.extras ?? []) {
-      const exImg = decodedParts.get(extra.bedrock);
-      if (exImg) {
-        blitRgbaScaled(rgba, w, h, exImg, extra.box.x * s, extra.box.y * s, extra.box.w * s, extra.box.h * s, true);
-      }
-    }
-
+    if (!hasContainer(key, targetJavaFormat, targetVersionId)) continue;
+    const spec = CONTAINER_SHEETS[key];
+    const required = [...(layout.extras ?? [])];
     if (targetJavaFormat < 18) {
-      for (const sp of sheetSpec.sprites) {
-        if (!sp.bedrockPath) continue;
-        const spImg = decodedParts.get(sp.bedrockPath);
-        if (spImg) {
-          blitRgbaScaled(rgba, w, h, spImg, sp.box.x * s, sp.box.y * s, sp.box.w * s, sp.box.h * s, true);
-        }
-      }
+      // In the sheet era one absent state would erase its vanilla fallback.
+      if (spec.sprites.some(sp => !sp.bedrockPath)) continue;
+      for (const sp of spec.sprites) required.push({ bedrock: sp.bedrockPath!, box: sp.box });
     }
-
+    for (const { bedrock, box } of required) {
+      const bytes = bedrockParts.get(bedrock);
+      if (!bytes || parts.has(bedrock)) continue;
+      const img = await decodeImageToRgba(bytes);
+      if (img && img.width === box.w * s && img.height === box.h * s) parts.set(bedrock, img);
+    }
+    if (required.some(r => !parts.has(r.bedrock))) continue;
+    const w = spec.sheetW * s, h = spec.sheetH * s;
+    const rgba = new Uint8Array(w * h * 4);
+    drawNineSlice(rgba, w, h, panelImg, 4 * s, layout.panel.x * s, layout.panel.y * s, layout.panel.w * s, layout.panel.h * s);
+    for (const slot of layout.slots) {
+      drawNineSlice(rgba, w, h, cellImg, s, slot.x * s, slot.y * s, slot.w * s, slot.h * s);
+    }
+    for (const { bedrock, box } of required) {
+      const inPanel = box.x + box.w <= layout.panel.w && box.y + box.h <= layout.panel.h;
+      blitRgbaScaled(rgba, w, h, parts.get(bedrock)!, box.x * s, box.y * s, box.w * s, box.h * s, inPanel);
+      used.add(bedrock);
+    }
+    used.add(panel);
+    used.add(cell);
     out[`${JAVA_CONTAINER_PREFIX}${key}.png`] = encodeRgbaToPngSync(w, h, rgba);
   }
-
-  return out;
+  return { out, used };
 }

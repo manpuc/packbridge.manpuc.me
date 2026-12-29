@@ -1,7 +1,30 @@
-import { getTargetContext } from '../rules';
+import { driedGhastTiles, getTargetContext } from '../rules';
+import type { BedrockSlots } from './bedrock-atlas';
 import { isUnsafeObjectKey } from '../security';
 import { getBedrockAtlasTile } from './animation';
-import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions } from './image';
+import { cropRgbaBox } from './gui';
+import { decodePngToRgbaSync, encodeRgbaToPngSync, encodeRgbaToTgaSync, getPngDimensions, MAX_IMAGE_PIXELS, normalizeJavaBlockAtlasPng, type DecodedRgbaImage } from './image';
+
+// A custom rectangle may be a full face or an animation. Mipmap alignment
+// alone gives no authority to drop its last row or scale its frames.
+export function prepareJavaAtlasImage(path: string, bytes: Uint8Array) {
+  if (/^assets\/minecraft\/textures\/blocks?\//.test(path) &&
+      !/\/(?:bed_feet_.+|bed_head_.+|conduit_base|end_gateway|(?:water|lava)_(?:still|flow)(?:_[ns])?)\.png$/.test(path)) {
+    const dim = getPngDimensions(bytes);
+    if (!dim || dim.width * dim.height > MAX_IMAGE_PIXELS) return null;
+    const { width, height } = dim;
+    if (width % 16 || height % 16) {
+      const img = decodePngToRgbaSync(bytes);
+      if (!img) return null;
+      // Keep the existing 8px square-frame compatibility conversion. Only remove 16x17
+      // padding if the final row is an exact copy, including alpha.
+      const pad = width === 16 && height === 17 &&
+        img.rgba.subarray(-64).every((v, i) => v === img.rgba[15 * 64 + i]);
+      if (!pad && !(width === 8 && height % width === 0)) return bytes;
+    }
+  }
+  return normalizeJavaBlockAtlasPng(path, bytes);
+}
 
 export interface BedrockLeafSpec {
   bedrockBase: string;
@@ -198,6 +221,7 @@ export function synthesizeBedrockLeafTextures(
 }
 
 const BEDROCK_ARRAY_TERRAIN_TILES: Record<string, string[]> = {
+  ...driedGhastTiles,
   prismarine: ['textures/blocks/prismarine_rough', 'textures/blocks/prismarine_dark', 'textures/blocks/prismarine_bricks'],
   respawn_anchor_top: [
     'textures/blocks/respawn_anchor_top_off',
@@ -210,15 +234,47 @@ const BEDROCK_ARRAY_TERRAIN_TILES: Record<string, string[]> = {
   sculk_catalyst_top: ['textures/blocks/sculk_catalyst_top', 'textures/blocks/sculk_catalyst_top_bloom'],
   sculk_shrieker_inner_top: ['textures/blocks/sculk_shrieker_inner_top', 'textures/blocks/sculk_shrieker_can_summon_inner_top'],
   firefly_bush: ['textures/blocks/firefly_bush', 'textures/blocks/firefly_bush_firefly'],
+  brittle_ice: [
+    'textures/blocks/brittle_ice_0',
+    'textures/blocks/brittle_ice_1',
+    'textures/blocks/brittle_ice_2',
+    'textures/blocks/brittle_ice_3',
+  ],
 };
 
 const BEDROCK_QUAD_TERRAIN_TILES = new Set(['flowing_water_grey', 'flowing_water', 'flowing_lava']);
+
+// Java 1.21.6–26.4 and Bedrock 1.26.60/.70 have identical face origins and orientation:
+// two 6x6 faces at (6,0), (12,0), four at (0/6/12/18,6), or one 8x8 eye at (0,0).
+// Only the canvas differs. Never discard a painted texel outside those slots.
+export function alignJavaConduit(img: DecodedRgbaImage, body: boolean, material = false): Uint8Array | null {
+  const scale = img.height / 16;
+  if (!Number.isInteger(scale) || img.width !== (body ? 32 : 16) * scale) return null;
+  const w = (body ? 24 : 8) * scale;
+  const h = (body ? 12 : 8) * scale;
+  if (!material) {
+    let visible = false;
+    for (let y = 0; y < img.height; y++) {
+      const inset = body && y < 6 * scale ? 6 * scale : 0;
+      for (let x = 0; x < img.width; x++) {
+        if (!img.rgba[(y * img.width + x) * 4 + 3]) continue;
+        if (y >= h || x < inset || x >= w - inset) return null;
+        visible = true;
+      }
+    }
+    if (!visible) return null;
+  }
+  const aligned = cropRgbaBox(img, { x: 0, y: 0, w, h }, 1);
+  return encodeRgbaToPngSync(w, h, aligned.rgba);
+}
 
 /**
  * Generates Bedrock Edition terrain_texture.json content
  * based on the blocks encountered during conversion.
  */
-export function generateTerrainTexture(convertedBlocks: Set<string>): string {
+export function generateTerrainTexture(
+  convertedBlocks: Set<string>, conduitBody: boolean, slots?: BedrockSlots, extraEntries?: Record<string, string>
+): string {
   const terrainTexture: any = {
     resource_pack_name: "pack.name",
     texture_name: "atlas.terrain",
@@ -255,8 +311,14 @@ export function generateTerrainTexture(convertedBlocks: Set<string>): string {
     }
 
     const bedrockPath = getTargetContext(javaPath, 'java-to-bedrock');
-    if (bedrockPath && bedrockPath.startsWith('textures/blocks/')) {
+    if (bedrockPath) {
       const texturePath = bedrockPath.replace(/\.(png|tga)$/, ''); // Bedrock paths skip extension
+      const slot = slots?.get(texturePath);
+      if (!texturePath.startsWith('textures/blocks/') && !(texturePath.startsWith('textures/particle/') && slot)) continue;
+      if (slot) {
+        terrainTexture.texture_data[slot.key] = { textures: slot.textures };
+        continue;
+      }
       const shortName = getBedrockAtlasTile(texturePath);
       if (!shortName || isUnsafeObjectKey(shortName)) continue;
 
@@ -277,5 +339,9 @@ export function generateTerrainTexture(convertedBlocks: Set<string>): string {
     }
   }
 
+  if (conduitBody) terrainTexture.texture_data.conduit = { textures: 'textures/blocks/conduit_base' };
+  for (const [key, textures] of Object.entries(extraEntries ?? {})) {
+    terrainTexture.texture_data[key] = { textures };
+  }
   return JSON.stringify(terrainTexture, null, 2);
 }
