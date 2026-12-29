@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { AlertCircle, AlertTriangle } from '@/components/ui/Icons';
 import { SPRING_SNAPPY } from '@/lib/motion';
 import type { Language } from '@/lib/i18n/config';
 import {
@@ -113,7 +112,6 @@ export function LargePackMobileCardNotice({
       role="region"
     >
       <div className="pb-large-heading is-warning" id={headingId}>
-        <AlertTriangle size={16} strokeWidth={2.4} className="pb-large-icon" aria-hidden="true" />
         <span className="pb-large-sr-prefix">{s.warningLabel}: </span>
         <span>{s.warningTitle}</span>
       </div>
@@ -226,7 +224,6 @@ export function LargePackConfirmDialog({
         className="pb-large-dialog"
       >
         <div className="pb-large-heading is-warning is-dialog" id={headingId}>
-          <AlertTriangle size={18} strokeWidth={2.4} className="pb-large-icon" aria-hidden="true" />
           <span className="pb-large-sr-prefix">{s.warningLabel}: </span>
           <span>{s.warningTitle}</span>
         </div>
@@ -289,7 +286,6 @@ export function LargePackPcNotice({
   return (
     <div className="pb-large-pc" role="status" aria-live="polite">
       <div className="pb-large-pc-hint">
-        <AlertTriangle size={15} strokeWidth={2.4} className="pb-large-icon is-warning" aria-hidden="true" />
         <div className="pb-large-pc-hint-body">
           <p className="pb-large-pc-hint-text">
             <span className="pb-large-sr-prefix">{s.warningLabel}: </span>
@@ -354,7 +350,6 @@ export function PackSafetyRejection({
       aria-labelledby={headingId}
     >
       <div className="pb-large-heading is-danger" id={headingId}>
-        <AlertCircle size={16} strokeWidth={2.4} className="pb-large-icon" aria-hidden="true" />
         <span className="pb-large-sr-prefix">{s.rejectLabel}: </span>
         <span>{s.rejectTitle}</span>
       </div>
