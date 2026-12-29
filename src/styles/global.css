@@ -3509,13 +3509,13 @@ footer {
 }
 
 @media (max-width: 600px) {
-  .pb-large-notice {
+  .pb-large-reject {
     background: #ffffff;
     border-radius: 20px;
     padding: 16px;
   }
 
-  [data-theme='dark'] .pb-large-notice {
+  [data-theme='dark'] .pb-large-reject {
     background: var(--color-surface);
   }
 
@@ -3528,7 +3528,7 @@ footer {
     width: 100%;
   }
 
-  .pb-large-notice .pb-large-cancel-pill,
+  .pb-large-reject .pb-large-cancel-pill,
   .pb-large-dialog .pb-large-cancel-pill {
     background: var(--color-track-bg);
   }
@@ -3565,17 +3565,17 @@ footer {
   background-color: #1c1c1f;
 }
 
-.pb-sim-mobile .pb-large-notice {
+.pb-sim-mobile .pb-large-reject {
   background: #ffffff;
   border-radius: 20px;
   padding: 16px;
 }
 
-[data-theme='dark'] .pb-sim-mobile .pb-large-notice {
+[data-theme='dark'] .pb-sim-mobile .pb-large-reject {
   background: var(--color-surface);
 }
 
-.pb-sim-mobile .pb-large-notice .pb-large-cancel-pill {
+.pb-sim-mobile .pb-large-reject .pb-large-cancel-pill {
   background: var(--color-track-bg);
 }
 

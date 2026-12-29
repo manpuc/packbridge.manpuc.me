@@ -244,7 +244,7 @@ export default function DesignPreview() {
                     }}
                     ariaLabel="スマホ確認UIの比較"
                     options={[
-                      { value: 'card', label: '案A：カード内表示' },
+                      { value: 'card', label: '案A：インライン表示' },
                       { value: 'dialog', label: '案B：ダイアログ' },
                     ]}
                   />
