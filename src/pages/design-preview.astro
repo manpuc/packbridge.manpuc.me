@@ -1,0 +1,32 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import DesignPreview from "@/components/DesignPreview";
+import { ArrowLeft } from "@/components/ui/Icons";
+import { getTranslation } from "@/lib/i18n";
+
+const t = getTranslation("ja");
+---
+
+<Layout
+	title="UIデザイン確認プロトタイプ | PackBridge"
+	description="バージョン更新通知と大容量パック案内・確認UIのデザイン確認用プロトタイプ（ロジック未接続）"
+	lang="ja"
+	noindex={true}
+>
+	<main class="container">
+		<header>
+			<div class="brand-signature">
+				<img src="/favicon.svg" alt="" width="20" height="20" class="brand-signature-icon" />
+				<span>{t.heading}</span>
+			</div>
+			<h1>{t.h1Title.replace(/ \/ /g, "\u00A0/ ")}</h1>
+			<p class="description">
+				<a href="/ja" class="footer-link" data-astro-reload style="gap: 6px; padding: 0;">
+					<ArrowLeft size={15} />{t.backToHome}
+				</a>
+			</p>
+		</header>
+
+		<DesignPreview client:load />
+	</main>
+</Layout>

@@ -11,7 +11,7 @@ export default defineConfig({
   integrations: [react(), sitemap({
     filter: (page) => {
       const p = new URL(page).pathname.replace(/\/$/, '');
-      if (p === '' || /^\/(convert|terms|report)(\/|$)/.test(p)) return false;
+      if (p === '' || /^\/(convert|terms|report|design-preview)(\/|$)/.test(p)) return false;
       return !/^\/[a-z]{2}\/(terms|report)$/.test(p);
     },
     serialize(item) {
