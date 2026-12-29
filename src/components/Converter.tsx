@@ -32,7 +32,9 @@ import {
   getWorkerRetryForAnalytics,
   getExtClass
 } from '@/lib/analytics';
-import { LARGE_FILE_WARN_THRESHOLD_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, type ZipSafetyError, type ZipPreviewLimitError } from '@/lib/pack/security';
+import { LARGE_PACK_BYTES, MAX_PRELOAD_BUFFER_BYTES, inspectZipPreview, isLargePack, type ZipSafetyError } from '@/lib/pack/security';
+import { getLargePackStrings } from '@/lib/i18n/large-pack';
+import type { PackLoadAssessment } from './converter/LargePackUI';
 
 // Sub-components
 import { TargetControls, BetaFeaturesSection } from './converter/DirectionSettings';
@@ -103,7 +105,7 @@ export default function Converter({
   const [manualBedrock, setSourceBedrockVersion] = useState<string>();
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sizeWarning, setWarning] = useState<string | null>(null);
+  const [load, setLoad] = useState<PackLoadAssessment | null>(null);
   const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
   const [enableGuiConversion, setEnableGuiConversion] = useState(false);
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
@@ -160,7 +162,7 @@ export default function Converter({
     setDownloadUrl(null);
     setSourceJavaVersion(undefined);
     setSourceBedrockVersion(undefined);
-    setWarning(null);
+    setLoad(null);
     setError(null);
     try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
   }, []);
@@ -179,14 +181,6 @@ export default function Converter({
       }
       setFile(selectedFile);
 
-      if (selectedFile.size > LARGE_FILE_WARN_THRESHOLD_BYTES) {
-        const mb = (selectedFile.size / (1024 * 1024)).toFixed(0);
-        const largeFileWarn = initialLang === 'ja'
-          ? `ファイルサイズが大容量（${mb}MB）です。端末のメモリ状況によって処理が遅延またはクラッシュする可能性があります。`
-          : `Large file (${mb}MB). May cause high memory usage or crash depending on device resources.`;
-        setWarning(largeFileWarn);
-      }
-
       trackEvent('file_selected', {
         format: lowerName.endsWith('.mcpack') ? 'mcpack' : 'zip',
         size_tier: getSizeTier(selectedFile.size),
@@ -202,7 +196,7 @@ export default function Converter({
         ...(selectedFile.size > 0 ? { size_tier: getSizeTier(selectedFile.size) } : {}),
       });
     }
-  }, [t, initialLang, isProcessing, clearInput]);
+  }, [t, isProcessing, clearInput]);
 
   const handleEmptyDrop = useCallback(() => {
     if (isProcessing) return;
@@ -253,6 +247,13 @@ export default function Converter({
         if (file.size <= MAX_PRELOAD_BUFFER_BYTES) {
           fileBufferRef.current = rawBuffer;
         }
+        if (isLargePack(preview)) {
+          const { entryCount, expandedSizeBytes, archiveSizeBytes } = preview;
+          // Match the phone layout in either orientation, not a narrow mouse window.
+          const mobile = window.matchMedia('(pointer: coarse) and (hover: none)').matches &&
+            Math.min(window.innerWidth, window.innerHeight) <= 600;
+          setLoad({ status: 'large', mobile, metrics: { entryCount, expandedSizeBytes, archiveSizeBytes } });
+        }
         setPack(input);
 
         if (preview.iconBytes) {
@@ -264,14 +265,17 @@ export default function Converter({
         if (!isMounted) return;
         const code = e instanceof Error ? e.message : '';
         const packError = packErrorMessage(code, t);
-        const limit = (e as Partial<ZipPreviewLimitError>)?.safetyReason ??
-          ((e as Partial<ZipSafetyError>)?.isZipSafetyError ? 'compression_ratio' : undefined);
+        const limit = (e as Partial<ZipSafetyError>)?.safetyReason;
         clearInput();
-        setError(limit ? t.errorArchiveLimit : packError ??
-          (e instanceof Error && e.name === 'NotFoundError' ? (t.errorFileExpired || t.errorConversion) : t.errorInvalidArchive));
+        if (limit) {
+          setLoad({ status: 'rejected', reason: limit, file: { name: file.name, size: file.size } });
+        } else {
+          setError(packError ?? (e instanceof Error && e.name === 'NotFoundError'
+            ? (t.errorFileExpired || t.errorConversion) : t.errorInvalidArchive));
+        }
         trackEvent('file_rejected', {
           stage: limit ? 'safety_limit' : packError ? 'pack_validation' : 'archive_parse',
-          reason: limit ?? (packError ? (code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack') : 'corrupt_or_unreadable'),
+          reason: limit === 'too_many_entries' ? 'too_many_files' : limit ?? (packError ? (code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack') : 'corrupt_or_unreadable'),
           ext_class: getExtClass(file.name),
           input_method: lastInputMethodRef.current,
           size_tier: getSizeTier(file.size),
@@ -320,7 +324,8 @@ export default function Converter({
   inputWarnings.push(...subpackWarnings(t, report?.invalidSubpacks));
   if (javaMcpack) inputWarnings.push(t.warnJavaMcpack);
   const warning = [
-    sizeWarning, ...(pack?.warnings.map(code => t[code]) ?? []),
+    file && !pack && file.size >= LARGE_PACK_BYTES && getLargePackStrings(initialLang).pcHint,
+    ...(pack?.warnings.map(code => t[code]) ?? []),
     isMismatchOnly && !extractBaseOnly && error !== t.subpackUnavailable && t.subpackUnavailable,
     ...subpackWarnings(t, subpacks?.invalidFolders),
     !fromJava && !unsupported && bedrockSource.unlisted && t.warnUnlistedBedrock,
@@ -563,7 +568,7 @@ export default function Converter({
     if (file && !report && !isProcessing) {
       trackEvent('file_abandoned', {
         reason: 'manual_reset',
-        has_warning: !!warning,
+        has_warning: !!warning || load?.status === 'large',
       });
     }
     clearInput();
@@ -727,7 +732,9 @@ export default function Converter({
 
         <LayoutGroup id="pb-converter">
           <DropZone
-            file={file}
+            file={load?.status === 'rejected' ? load.file : file}
+            load={load}
+            lang={initialLang}
             iconUrl={iconUrl}
             canConvert={!!pack && !unsupported}
             error={unsupported ? t.errorUnsupportedVersion : error}

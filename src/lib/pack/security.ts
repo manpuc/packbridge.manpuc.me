@@ -6,21 +6,24 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { isUnsafeObjectKey } from './metadata';
 import { MAX_PACK_METADATA_BYTES, packRoot, type PackIndex } from './pack-input';
 
-export const MAX_SAFE_FILE_COUNT = 25000;
+export const MAX_SAFE_FILE_COUNT = 25_000;
+export const MAX_SAFE_ENTRY_COUNT = 30_000;
 export const MAX_SAFE_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024; // 1 GB safe limit to avoid tab OOM
 export const MAX_SAFE_COMPRESSION_RATIO = 100; // e.g. 50MB compressing to <500KB is suspicious
-export const LARGE_FILE_WARN_THRESHOLD_BYTES = 350 * 1024 * 1024; // 350 MB threshold to alert user
+// Advisory only. ZIP limits apply regardless of device or conversion options.
+export const LARGE_PACK_BYTES = 64 * 1024 * 1024;
+export const LARGE_PACK_ENTRIES = 20_000;
 export const MAX_PRELOAD_BUFFER_BYTES = 100 * 1024 * 1024; // 100 MB cap for preloading input buffer
 
+export type ZipPreviewLimitReason = 'too_many_files' | 'too_many_entries' | 'uncompressed_too_large' | 'compression_ratio';
+
 export interface ZipSafetyError extends Error {
+  safetyReason: ZipPreviewLimitReason;
   isZipSafetyError: true;
 }
 
-function createSafetyError(message: string, safetyReason?: ZipPreviewLimitReason): ZipSafetyError {
-  const err = new Error(message) as ZipSafetyError;
-  if (safetyReason) Object.assign(err, { safetyReason });
-  err.isZipSafetyError = true;
-  return err;
+function createSafetyError(message: string, safetyReason: ZipPreviewLimitReason): ZipSafetyError {
+  return Object.assign(new Error(message), { isZipSafetyError: true as const, safetyReason });
 }
 
 export { isUnsafeObjectKey } from './metadata';
@@ -66,16 +69,17 @@ export interface ZipSafetyTracker {
   fileCount: number;
 }
 
-// Both passes validate the same directory, file and size limits. Directory
-// names are evidence for empty subpacks, never files to decompress or count.
+// Both passes charge every ZIP record before filtering. Only safe directory
+// markers with no payload are exempt from the separate file budget.
 export function createZipSafetyFilter(tracker: ZipSafetyTracker, directoryKeys?: Set<string>) {
   const seen = new Set<string>();
   const parents = new Set<string>();
   let entries = tracker.fileCount;
+  let chargedFiles = tracker.fileCount;
   let bytes = tracker.totalUncompressedBytes;
   return (file: { name: string; size?: number; originalSize?: number }) => {
-    if (++entries > MAX_SAFE_FILE_COUNT) {
-      throw createSafetyError(`Archive contains too many files (exceeds limit of ${MAX_SAFE_FILE_COUNT.toLocaleString()} files)`, 'too_many_files');
+    if (++entries > MAX_SAFE_ENTRY_COUNT) {
+      throw createSafetyError(`Archive contains too many files or folders (limit: ${MAX_SAFE_ENTRY_COUNT} entries)`, 'too_many_entries');
     }
     const uncompressed = file.originalSize ?? file.size ?? 0;
     bytes += uncompressed;
@@ -85,14 +89,18 @@ export function createZipSafetyFilter(tracker: ZipSafetyTracker, directoryKeys?:
     const name = file.name.replace(/\\/g, '/');
     const directory = name.endsWith('/');
     const key = directory ? name.slice(0, -1) : name;
-    if (!isSafePath(name) || !key || key.includes('__MACOSX')) return false;
     // Accept a conventional ./ wrapper. Never index or re-emit an empty or
     // dot segment inside a subpack, even via a hidden directory marker.
-    if ((directory || /(?:^|\/)subpacks\//i.test(key)) &&
-        key.replace(/^(?:\.\/)+/, '').split('/').some(s => !s || s === '.')) return false;
+    const invalid = !isSafePath(name) || !key || key.includes('__MACOSX') ||
+      ((directory || /(?:^|\/)subpacks\//i.test(key)) &&
+        key.replace(/^(?:\.\/)+/, '').split('/').some(s => !s || s === '.'));
+    if ((!directory || invalid || uncompressed !== 0) && ++chargedFiles > MAX_SAFE_FILE_COUNT) {
+      throw createSafetyError(`Archive contains too many files (exceeds limit of ${MAX_SAFE_FILE_COUNT.toLocaleString()} files)`, 'too_many_files');
+    }
+    if (invalid) return false;
     const size = file.size ?? 0;
     if (size > 0 && uncompressed > 50 * 1024 * 1024 && uncompressed / size > MAX_SAFE_COMPRESSION_RATIO) {
-      throw createSafetyError('Suspicious compression ratio detected (possible Zip Bomb)');
+      throw createSafetyError('Suspicious compression ratio detected (possible Zip Bomb)', 'compression_ratio');
     }
     if (seen.has(name) || (!directory && parents.has(name))) {
       throw new Error('Invalid or corrupted ZIP archive: duplicate path');
@@ -122,15 +130,20 @@ export function createZipSafetyFilter(tracker: ZipSafetyTracker, directoryKeys?:
   };
 }
 
-export interface ZipPreviewMetadata extends PackIndex {
-  directoryKeys: string[];
-  iconBytes: Uint8Array | null;
+export interface ZipLoad {
+  entryCount: number;
+  expandedSizeBytes: number;
+  archiveSizeBytes: number;
 }
 
-export type ZipPreviewLimitReason = 'too_many_files' | 'uncompressed_too_large';
+export function isLargePack(load: ZipLoad): boolean {
+  return load.entryCount >= LARGE_PACK_ENTRIES ||
+    load.expandedSizeBytes >= LARGE_PACK_BYTES || load.archiveSizeBytes >= LARGE_PACK_BYTES;
+}
 
-export interface ZipPreviewLimitError extends Error {
-  safetyReason: ZipPreviewLimitReason;
+export interface ZipPreviewMetadata extends PackIndex, ZipLoad {
+  directoryKeys: string[];
+  iconBytes: Uint8Array | null;
 }
 
 /**
@@ -140,6 +153,8 @@ export interface ZipPreviewLimitError extends Error {
 export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
   const u8 = new Uint8Array(buffer);
   const fileKeys: string[] = [];
+  let entryCount = 0;
+  let expandedSizeBytes = 0;
   const directoryKeys = new Set<string>();
   const accept = createZipSafetyFilter({ fileCount: 0, totalUncompressedBytes: 0 }, directoryKeys);
   type Candidate = { raw: string; norm: string };
@@ -148,6 +163,8 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
   const iconCandidates: Candidate[] = [];
   unzipSync(u8, {
     filter: (file) => {
+      entryCount++;
+      expandedSizeBytes += file.originalSize;
       if (!accept(file)) return false;
       const normName = file.name.replace(/\\/g, '/');
       const uncompressed = file.originalSize ?? 0;
@@ -207,5 +224,8 @@ export function inspectZipPreview(buffer: ArrayBuffer): ZipPreviewMetadata {
   const packMcmetaText = mcmetaBytes ? strFromU8(mcmetaBytes) : null;
   const manifestText = manifestBytes ? strFromU8(manifestBytes) : null;
 
-  return { root, fileKeys, directoryKeys: [...directoryKeys], packMcmetaText, manifestText, iconBytes };
+  return {
+    root, fileKeys, directoryKeys: [...directoryKeys], packMcmetaText, manifestText, iconBytes,
+    entryCount, expandedSizeBytes, archiveSizeBytes: buffer.byteLength,
+  };
 }
