@@ -13,6 +13,7 @@ import { useFileDrop } from '@/hooks/useFileDrop';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
   createAttemptId,
+  capturePreflightRejection,
   getCountBand,
   getSizeBand,
   type DiagDetail,
@@ -163,14 +164,17 @@ export default function Converter({
     }
   }, []);
 
-  const clearConvertError = useCallback(() => {
-    setErrorContext((prev) => {
-      if (prev?.stage !== 'convert') return prev;
-      attemptSeqRef.current += 1;
-      setError(null);
-      try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
-      return null;
-    });
+  const clearConvertError = () => {
+    if (errorContext?.stage !== 'convert') return;
+    attemptSeqRef.current += 1;
+    setError(null);
+    setErrorContext(null);
+    try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* storage disabled */ }
+  };
+
+  const saveRejection = useCallback((context: LastConversion) => {
+    setErrorContext(context);
+    try { sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(context)); } catch { /* storage disabled */ }
   }, []);
 
   const persistBeta = (key: string, setter: (v: boolean) => void) => (v: boolean) => {
@@ -221,6 +225,7 @@ export default function Converter({
       });
     } else {
       setError(t.errorInvalidFile);
+      saveRejection(capturePreflightRejection(selectedFile, 'unsupported_extension', 'unknown'));
       trackEvent('file_rejected', {
         stage: 'extension_check',
         reason: 'unsupported_extension',
@@ -230,7 +235,7 @@ export default function Converter({
         ...(selectedFile.size > 0 ? { size_tier: getSizeTier(selectedFile.size) } : {}),
       });
     }
-  }, [t, isProcessing, clearInput]);
+  }, [t, isProcessing, clearInput, saveRejection]);
 
   const handleEmptyDrop = useCallback(() => {
     if (isProcessing) return;
@@ -309,55 +314,11 @@ export default function Converter({
           code === 'SUBPACK_REQUIRED' || code === 'SUBPACK_INVALID' || code === 'SUBPACK_MISSING';
 
         if (limit && limit !== 'compression_ratio') packLoad = 'large';
-        // Capture safe frozen snapshot BEFORE clearing inputs
-        let rejectCtx: LastConversion | null = null;
-        if (!isNotFound && !isSubpackGuidance) {
-          let reason: DiagReason = 'corrupt_or_unreadable';
-          let detail: DiagDetail = 'zip_parse';
-          if (limit === 'too_many_files' || limit === 'too_many_entries') {
-            reason = limit;
-            detail = limit === 'too_many_files' ? 'file_cap' : 'entry_cap';
-          } else if (limit === 'uncompressed_too_large') {
-            reason = 'uncompressed_too_large';
-            detail = 'size_cap';
-          } else if (limit === 'compression_ratio') {
-            reason = 'compression_ratio';
-            detail = 'ratio_cap';
-          } else if (code === 'UNSUPPORTED_PACK_VERSION') {
-            reason = 'unsupported_version';
-            detail = 'version_unsupported';
-          } else if (packError) {
-            reason = 'invalid_pack';
-            detail = 'pack_validation';
-          }
-          rejectCtx = {
-            attemptId: createAttemptId(),
-            source: limit ? 'limit_rejected' : 'archive_invalid',
-            stage: 'preview',
-            packLoad,
-            reason,
-            detail,
-            sizeBand: getSizeBand(file.size),
-            countBand: detail === 'file_cap' || detail === 'entry_cap' ? '>=25001' : 'unknown',
-            countKind: detail === 'file_cap' || detail === 'entry_cap' ? 'scanned' : 'unknown',
-            direction: '',
-            sourceEdition: '',
-            sourceVersion: '',
-            targetEdition: '',
-            targetVersion: '',
-            fileName: file.name,
-            fileSize: file.size,
-            log: `[REJECT] preview / ${reason} / ${detail}`,
-          };
-        }
-
+        const reason = limit ?? (code === 'UNSUPPORTED_PACK_VERSION'
+          ? 'unsupported_version' : packError ? 'invalid_pack' : 'corrupt_or_unreadable');
+        const rejectCtx = isNotFound || isSubpackGuidance ? null : capturePreflightRejection(file, reason, packLoad);
         clearInput();
-        if (rejectCtx) {
-          setErrorContext(rejectCtx);
-          try {
-            sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(rejectCtx));
-          } catch { /* ignore */ }
-        }
+        if (rejectCtx) saveRejection(rejectCtx);
         if (limit) {
           setLoad({ status: 'rejected', reason: limit, file: { name: file.name, size: file.size } });
         } else {
@@ -366,7 +327,7 @@ export default function Converter({
         trackEvent('file_rejected', {
           stage: limit ? 'safety_limit' : packError ? 'pack_validation' : 'archive_parse',
           pack_load: packLoad,
-          reason: limit ?? (packError ? (code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack') : 'corrupt_or_unreadable'),
+          reason,
           ext_class: getExtClass(file.name),
           input_method: lastInputMethodRef.current,
           size_tier: getSizeTier(file.size),
@@ -380,7 +341,7 @@ export default function Converter({
       fileBufferRef.current = null;
       if (currentIconUrl) URL.revokeObjectURL(currentIconUrl);
     };
-  }, [file, t, clearInput]);
+  }, [file, t, clearInput, saveRejection]);
 
   // Use the same declarations and compatibility list as the Worker. Changing
   // the target must not reset a user's choice among matching source releases.
@@ -813,7 +774,7 @@ export default function Converter({
         source: 'limit_rejected',
         stage: 'preview',
         reason: 'too_many_files',
-        detail: 'entry_cap',
+        detail: 'file_cap',
         sizeBand: '>100 MiB',
         countBand: '>=25001',
         countKind: 'scanned',
@@ -824,7 +785,7 @@ export default function Converter({
         direction: '',
         fileName: 'sample_oversized_hd_pack.zip',
         fileSize: 148 * 1024 * 1024,
-        log: '[REJECT] preview / too_many_files / entry_cap',
+        log: '[REJECT] preview / too_many_files / file_cap',
       };
       setError(t.errorArchiveLimit);
       setErrorContext(sample);
@@ -843,6 +804,7 @@ export default function Converter({
     error === t.errorJavaStructure ||
     error === t.errorBedrockStructure;
   const showErrorReport =
+    error === t.errorInvalidFile ||
     error === t.errorConversion ||
     error === t.errorWorkerLoad ||
     error === t.errorZeroConverted ||

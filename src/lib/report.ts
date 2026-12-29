@@ -24,6 +24,7 @@ export type SourceBasis =
 export type DiagStage = 'preview' | 'convert' | 'complete';
 
 export type DiagReason =
+  | 'unsupported_extension'
   | 'too_many_files'
   | 'too_many_entries'
   | 'uncompressed_too_large'
@@ -37,6 +38,7 @@ export type DiagReason =
   | 'partial_warning';
 
 export type DiagDetail =
+  | 'extension_check'
   | 'entry_cap'
   | 'file_cap'
   | 'size_cap'
@@ -52,7 +54,7 @@ export type DiagDetail =
   | 'skipped_or_warned';
 
 export type SizeBand = '<10 MiB' | '10-50 MiB' | '50-100 MiB' | '>100 MiB' | 'unknown';
-export type CountBand = '<=100' | '101-500' | '501-2000' | '2001-25000' | '>=25001' | 'unknown';
+export type CountBand = '<=100' | '101-500' | '501-2000' | '2001-25000' | '>=25001' | '>=30001' | 'unknown';
 export type CountKind = 'scanned' | 'target' | 'unknown';
 
 export type BrowserCategory = 'chromium' | 'webkit' | 'firefox' | 'other' | 'unknown';
@@ -225,6 +227,7 @@ const MIB = 1024 * 1024;
 
 const VALID_STAGES = new Set<DiagStage>(['preview', 'convert', 'complete']);
 const VALID_REASONS = new Set<DiagReason>([
+  'unsupported_extension',
   'too_many_files',
   'too_many_entries',
   'uncompressed_too_large',
@@ -238,6 +241,7 @@ const VALID_REASONS = new Set<DiagReason>([
   'partial_warning',
 ]);
 const VALID_DETAILS = new Set<DiagDetail>([
+  'extension_check',
   'entry_cap',
   'file_cap',
   'size_cap',
@@ -298,6 +302,39 @@ export function getCountBand(count?: number | null, lowerBound = false): CountBa
   if (count <= 500) return '101-500';
   if (count <= 2000) return '501-2000';
   return '2001-25000';
+}
+
+const preflightDetails = {
+  unsupported_extension: 'extension_check',
+  too_many_files: 'file_cap',
+  too_many_entries: 'entry_cap',
+  uncompressed_too_large: 'size_cap',
+  compression_ratio: 'ratio_cap',
+  unsupported_version: 'version_unsupported',
+  invalid_pack: 'pack_validation',
+  corrupt_or_unreadable: 'zip_parse',
+} as const satisfies Partial<Record<DiagReason, DiagDetail>>;
+
+// Freeze only what is known before validation. A stopped scan gives a lower
+// bound on entries seen, never an exact file count or inferred edition.
+export function capturePreflightRejection(
+  file: Pick<File, 'name' | 'size'>,
+  reason: keyof typeof preflightDetails,
+  packLoad: PackLoadBand,
+): LastConversion {
+  const detail = preflightDetails[reason];
+  const limit = detail === 'file_cap' || detail === 'entry_cap' || detail === 'size_cap' || detail === 'ratio_cap';
+  const countBand = detail === 'entry_cap' ? '>=30001' : detail === 'file_cap' ? '>=25001' : 'unknown';
+  return {
+    attemptId: createAttemptId(),
+    source: limit ? 'limit_rejected' : 'archive_invalid',
+    stage: 'preview', packLoad, reason, detail, countBand,
+    countKind: countBand === 'unknown' ? 'unknown' : 'scanned',
+    sizeBand: getSizeBand(file.size),
+    direction: '', sourceEdition: '', sourceVersion: '', targetEdition: '', targetVersion: '',
+    fileName: file.name, fileSize: file.size,
+    log: `[REJECT] preview / ${reason} / ${detail}`,
+  };
 }
 
 export function formatFileSize(bytes: number): string {
@@ -394,7 +431,7 @@ export function isValidLastConversion(raw: unknown): raw is LastConversion {
       typeof obj.fileSize !== 'number' || !Number.isSafeInteger(obj.fileSize) || obj.fileSize < 0 ||
       typeof obj.direction !== 'string') return false;
   if (!['<10 MiB', '10-50 MiB', '50-100 MiB', '>100 MiB', 'unknown'].includes(obj.sizeBand as string) ||
-      !['<=100', '101-500', '501-2000', '2001-25000', '>=25001', 'unknown'].includes(obj.countBand as string) ||
+      !['<=100', '101-500', '501-2000', '2001-25000', '>=25001', '>=30001', 'unknown'].includes(obj.countBand as string) ||
       !['scanned', 'target', 'unknown'].includes(obj.countKind as string)) return false;
   if (obj.packLoad !== undefined && !['large', 'standard', 'unknown'].includes(obj.packLoad as string)) return false;
   return validVersionFields(obj);

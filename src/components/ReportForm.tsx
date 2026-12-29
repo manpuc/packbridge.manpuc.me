@@ -73,7 +73,7 @@ const DEV_SAMPLE_LIMIT: LastConversion = {
   source: 'limit_rejected',
   stage: 'preview',
   reason: 'too_many_files',
-  detail: 'entry_cap',
+  detail: 'file_cap',
   sizeBand: '>100 MiB',
   countBand: '>=25001',
   countKind: 'scanned',
@@ -84,7 +84,7 @@ const DEV_SAMPLE_LIMIT: LastConversion = {
   direction: '',
   fileName: 'sample_oversized_hd_pack.zip',
   fileSize: 148 * 1024 * 1024,
-  log: '[REJECT] preview / too_many_files / entry_cap',
+  log: '[REJECT] preview / too_many_files / file_cap',
 };
 
 const DEV_SAMPLE_BEDROCK_MIN: LastConversion = {

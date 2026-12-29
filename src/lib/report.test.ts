@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildFullReportPayload,
   buildQuickSnapshotPayload,
+  capturePreflightRejection,
   deriveDirection,
   formatFullReportText,
   formatQuickReportText,
@@ -165,7 +166,7 @@ describe('quick report snapshot safety', () => {
       attemptId: 'att-2',
       stage: 'preview',
       reason: 'too_many_files',
-      detail: 'entry_cap',
+      detail: 'file_cap',
       sizeBand: '>100 MiB',
       countBand: '>=25001',
       countKind: 'scanned',
@@ -356,18 +357,22 @@ describe('direct reporting boundary', () => {
     expect(isValidLastConversion({ ...sampleCtx, ...fields })).toBe(false);
   });
 
-  it('uses the same body fields for both kinds of safety refusal without a guessed version', () => {
-    for (const [reason, detail] of [['too_many_files', 'file_cap'], ['too_many_entries', 'entry_cap']] as const) {
-      const context: LastConversion = {
-        ...sampleCtx, stage: 'preview', reason, detail, sourceEdition: '', targetEdition: '',
-        sourceBasis: undefined, sourceVersion: '', targetVersion: '', declaredFormat: undefined,
-        referenceVersion: undefined, countBand: '>=25001', countKind: 'scanned',
-      };
-      expect(isValidLastConversion(context)).toBe(true);
-      const payload = buildQuickSnapshotPayload(context, { browser: 'webkit', os: 'ios' });
-      expect(payload).toMatchObject({ reason, detail, direction: 'unknown', source_edition: 'unknown', target_edition: 'unselected' });
-      expect(payload).not.toHaveProperty('file_info');
-    }
+  it.each([
+    ['too_many_files', 'file_cap', '>=25001'],
+    ['too_many_entries', 'entry_cap', '>=30001'],
+    ['compression_ratio', 'ratio_cap', 'unknown'],
+    ['unsupported_extension', 'extension_check', 'unknown'],
+    ['invalid_pack', 'pack_validation', 'unknown'],
+  ] as const)('captures %s before clearing input without a guessed version or file count', (reason, detail, count) => {
+    const context = capturePreflightRejection({ name: 'private/path/test.rar', size: 42 }, reason, 'unknown');
+    expect(isValidLastConversion(context)).toBe(true);
+    const payload = buildQuickSnapshotPayload(context, { browser: 'webkit', os: 'ios' });
+    expect(payload).toMatchObject({
+      reason, detail, direction: 'unknown', source_edition: 'unknown', target_edition: 'unselected',
+      count_band: count, count_kind: count === 'unknown' ? 'unknown' : 'scanned',
+    });
+    expect(payload).not.toHaveProperty('file_info');
+    expect(JSON.stringify(payload)).not.toContain('private');
   });
 });
 
