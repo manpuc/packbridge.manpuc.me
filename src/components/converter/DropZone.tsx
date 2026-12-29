@@ -79,6 +79,7 @@ interface DropZoneProps {
   betaSection?: React.ReactNode;
   completeCard?: React.ReactNode;
   completeDrawer?: React.ReactNode;
+  quickReportSlot?: React.ReactNode;
   onFileSelect: (file: File, inputMethod?: 'drop' | 'file_picker', coords?: { x: number; y: number }) => void;
   onEmptyDrop?: () => void;
   onPickerOpen?: () => void;
@@ -110,6 +111,7 @@ export function DropZone({
   betaSection,
   completeCard,
   completeDrawer,
+  quickReportSlot,
   onFileSelect,
   onEmptyDrop,
   onPickerOpen,
@@ -317,6 +319,7 @@ export function DropZone({
   const metaParts: string[] = [];
   if (fileSizeLabel) metaParts.push(fileSizeLabel);
   if (isAutoDetected) metaParts.push(t.autoDetected);
+  const hasQuickReport = !isComplete && !isProcessing && Boolean(quickReportSlot);
 
   return (
     <motion.div
@@ -647,7 +650,7 @@ export function DropZone({
                 transition={ctaMorphTransition}
                 style={{ borderRadius: 23 }}
                 whileTap={canConvert ? { scale: 0.98 } : undefined}
-                className="primary converter-start-btn"
+                className={hasQuickReport ? 'secondary converter-start-btn is-demoted' : 'primary converter-start-btn'}
                 disabled={!canConvert}
                 onClick={handleConvert}
               >
@@ -668,6 +671,7 @@ export function DropZone({
           )}
         </>
       )}
+      {hasQuickReport ? quickReportSlot : null}
       </div>
       </motion.div>
 

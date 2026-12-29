@@ -12,6 +12,7 @@ interface TonalSelectProps {
   compact?: boolean;
   disabled?: boolean;
   required?: boolean;
+  'aria-label'?: string;
   'aria-invalid'?: boolean;
   'aria-describedby'?: string;
 }
@@ -27,6 +28,7 @@ export function TonalSelect({
   compact = false,
   disabled = false,
   required,
+  'aria-label': ariaLabel,
   'aria-invalid': ariaInvalid,
   'aria-describedby': ariaDescribedBy,
 }: TonalSelectProps) {
@@ -311,6 +313,7 @@ export function TonalSelect({
         value={value}
         disabled={disabled}
         required={required}
+        aria-label={ariaLabel}
         aria-invalid={ariaInvalid}
         aria-describedby={ariaDescribedBy}
         onChange={(e) => onValueChange(e.target.value)}

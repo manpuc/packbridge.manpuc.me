@@ -2,6 +2,7 @@
 import Layout from "@/layouts/Layout.astro";
 import Footer from "@/components/Footer.astro";
 import { getTranslation, SUPPORTED_LANGUAGES, type Language } from "@/lib/i18n";
+import { getReportStrings } from "@/lib/i18n/report";
 import { getConvertHubCopy } from "@/lib/seo/version-pages-i18n";
 
 export function getStaticPaths() {
@@ -13,6 +14,7 @@ export function getStaticPaths() {
 const { lang } = Astro.params;
 const typedLang = lang as Language;
 const t = getTranslation(typedLang);
+const rs = getReportStrings(typedLang);
 const hubCopy = getConvertHubCopy(typedLang);
 ---
 
@@ -41,16 +43,17 @@ const hubCopy = getConvertHubCopy(typedLang);
 
 		<div class="terms-grid">
 			{
-				t.termsSections.map((item, idx) => (
-					<>
-						{idx > 0 && <div class="flat-divider" role="separator" />}
-						<section class="terms-section">
-							<h2>{item.title}</h2>
-							<p>{item.content}</p>
-						</section>
-					</>
+				t.termsSections.map((item) => (
+					<section class="terms-section">
+						<h2>{item.title}</h2>
+						<p>{item.content}</p>
+					</section>
 				))
 			}
+			<section id="bug-report-privacy" class="terms-section">
+				<h2>{rs.termsBugReportTitle}</h2>
+				<p>{rs.termsBugReportBody}</p>
+			</section>
 		</div>
 
 		<div class="terms-footer">
@@ -80,15 +83,8 @@ const hubCopy = getConvertHubCopy(typedLang);
 	.terms-grid {
 		display: flex;
 		flex-direction: column;
-		gap: 22px;
+		gap: 28px;
 		padding: 4px 14px;
-	}
-
-	.flat-divider {
-		height: 1px;
-		background: var(--color-border);
-		width: 100%;
-		opacity: 0.8;
 	}
 
 	.terms-section {
@@ -99,6 +95,7 @@ const hubCopy = getConvertHubCopy(typedLang);
 		border: none;
 		box-shadow: none;
 		padding: 0;
+		scroll-margin-top: 24px;
 	}
 
 	.terms-section h2 {
@@ -121,13 +118,12 @@ const hubCopy = getConvertHubCopy(typedLang);
 	}
 
 	.terms-footer {
-		margin-top: 12px;
+		margin-top: 28px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		gap: 16px;
-		padding: 28px 14px 0;
-		border-top: 1px solid var(--color-border);
+		padding: 16px 14px 0;
 	}
 
 	.os-text {
