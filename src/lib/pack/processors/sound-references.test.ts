@@ -454,3 +454,35 @@ it.each([false, true])('keeps every guardian and horse ambient sound reachable a
     }
   }
 });
+
+it.each([
+  [old, 'B1.16.0', false],
+  ['J1.16.2', 'B1.21.0', true],
+  ['J26.4.0', current, false],
+  ['J26.4.0', current, true],
+] as const)('keeps a real sounds/ subdirectory in Java file IDs (%s to %s, reversed %s)', async (from, to, reverse) => {
+  const { defs, out } = await convert(from, to, {
+    [java]: json({
+      'entity.zombie.ambient': {
+        replace: true, sounds: [
+          { name: 'minecraft:sounds/fx/test', weight: 3, volume: 0.8, pitch: 0.9, stream: true },
+          'sounds/sounds/second', 'fx/test',
+        ],
+      },
+    }),
+    [j + 'sounds/fx/test.ogg']: a, [j + 'sounds/sounds/second.ogg']: a, [j + 'fx/test.ogg']: z,
+  }, reverse);
+  const list = defs['mob.zombie.say'].sounds;
+  expect(list).toEqual([
+    { name: 'sounds/sounds/fx/test', weight: 3, volume: 0.8, pitch: 0.9, stream: true },
+    'sounds/sounds/sounds/second', 'sounds/fx/test',
+  ]);
+  expect(out[list[0].name + '.ogg']).toEqual(a);
+  expect(out[list[1] + '.ogg']).toEqual(a);
+  expect(out[list[2] + '.ogg']).toEqual(z);
+  const restored = await convert(to, from, out, !reverse);
+  const files = restored.defs['entity.zombie.ambient'].sounds;
+  expect(files[0].name).toBe('sounds/fx/test');
+  expect(files.slice(1)).toEqual(['sounds/sounds/second', 'fx/test']);
+  expect(restored.out[j + files[0].name + '.ogg']).toEqual(a);
+});
