@@ -1,5 +1,9 @@
+import type { PackLoadBand } from './analytics';
 import { APP_VERSION } from './i18n/report';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from './pack/versions';
+
+export const REPORT_PREVIEW = import.meta.env.DEV || import.meta.env.PB_REPORT_PREVIEW === true;
+const REPORT_ENDPOINT = 'https://formspree.io/f/moejyrpk';
 
 export type ReportKind = 'conversion' | 'ui' | 'other';
 export type ReportEdition = '' | 'java' | 'bedrock';
@@ -79,6 +83,7 @@ export interface LastConversion {
   detail: DiagDetail;
   sizeBand: SizeBand;
   countBand: CountBand;
+  packLoad?: PackLoadBand;
   countKind: CountKind;
   source?: ReportContextSource;
   sourceEdition?: ReportEdition;
@@ -112,6 +117,19 @@ export interface ReportDraft {
   referenceVersion?: string;
 }
 
+// A valid selection (including a clean conversion) can prefill a normal
+// report without manufacturing an error, file name or raw log.
+export type ReportSelection = { source: 'selection' } & Pick<ReportDraft,
+  'sourceEdition' | 'sourceVersion' | 'targetEdition' | 'targetVersion' |
+  'sourceBasis' | 'declaredFormat' | 'declaredMinimum' | 'referenceVersion'>;
+
+// An unlisted minimum may have a reference schema without an exact source.
+// Clearing or editing the version also clears this evidence in ReportForm.
+export function hasSourceEvidence(draft: Pick<ReportDraft, 'sourceEdition' | 'sourceVersion' | 'sourceBasis' | 'declaredMinimum'>): boolean {
+  return Boolean(draft.sourceEdition && (draft.sourceVersion ||
+    (draft.sourceEdition === 'bedrock' && draft.sourceBasis === 'minimum' && draft.declaredMinimum)));
+}
+
 export type ReportSubmitState =
   | 'ready'
   | 'pending'
@@ -131,7 +149,6 @@ export type MockSubmitMode =
   | 'invalidated';
 
 export type ReportSubmitOutcome =
-  | { status: 'confirmed'; receiptId: string }
   | { status: 'ack_unconfirmed'; reason: 'unverified_ack' }
   | { status: 'unknown'; reason: 'timeout' | 'network' | 'ambiguous_response' }
   | {
@@ -241,17 +258,6 @@ export function createAttemptId(): string {
     return crypto.randomUUID();
   }
   return `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/**
- * Generates an ephemeral idempotency key for a single submission intent.
- * Never include this key in the report body, URL, or analytics.
- */
-export function generateIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 /**
@@ -384,6 +390,38 @@ export function isValidLastConversion(raw: unknown): raw is LastConversion {
   ) {
     return false;
   }
+  if (typeof obj.fileName !== 'string' || typeof obj.log !== 'string' || obj.log.length > 101_000 ||
+      typeof obj.fileSize !== 'number' || !Number.isSafeInteger(obj.fileSize) || obj.fileSize < 0 ||
+      typeof obj.direction !== 'string') return false;
+  if (!['<10 MiB', '10-50 MiB', '50-100 MiB', '>100 MiB', 'unknown'].includes(obj.sizeBand as string) ||
+      !['<=100', '101-500', '501-2000', '2001-25000', '>=25001', 'unknown'].includes(obj.countBand as string) ||
+      !['scanned', 'target', 'unknown'].includes(obj.countKind as string)) return false;
+  if (obj.packLoad !== undefined && !['large', 'standard', 'unknown'].includes(obj.packLoad as string)) return false;
+  return validVersionFields(obj);
+}
+
+export function isValidReportSelection(raw: unknown): raw is ReportSelection {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  return obj.source === 'selection' &&
+    (obj.sourceEdition === 'java' || obj.sourceEdition === 'bedrock') &&
+    (obj.targetEdition === 'java' || obj.targetEdition === 'bedrock') &&
+    typeof obj.sourceVersion === 'string' && typeof obj.targetVersion === 'string' &&
+    obj.targetVersion !== '' && validVersionFields(obj);
+}
+
+function validVersionFields(obj: Record<string, unknown>): boolean {
+  if (obj.sourceBasis !== undefined &&
+      !['manual', 'minimum', 'format_candidate', 'user_correction', 'unknown'].includes(obj.sourceBasis as string)) return false;
+  if (obj.declaredFormat !== undefined && (obj.sourceEdition !== 'java' ||
+      typeof obj.declaredFormat !== 'string' || !/^\d{1,9}(?:-\d{1,9})?$/.test(obj.declaredFormat))) return false;
+  if (obj.declaredMinimum !== undefined && (obj.sourceEdition !== 'bedrock' ||
+      typeof obj.declaredMinimum !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(obj.declaredMinimum))) return false;
+  for (const [edition, id] of [[obj.sourceEdition, obj.sourceVersion], [obj.targetEdition, obj.targetVersion],
+    [obj.sourceEdition, obj.referenceVersion]]) {
+    if (id !== undefined && id !== '' &&
+        (typeof id !== 'string' || !isKnownVersionId(edition as ReportEdition, id))) return false;
+  }
   return true;
 }
 
@@ -429,7 +467,7 @@ export function maskLogForReport(log: string, limit = REPORT_LOG_SUBMIT_LIMIT): 
   const masked = log
     .replace(/[A-Za-z]:\\[^\s"'`]+/g, '[path]')
     .replace(/\/(?:Users|home|var|tmp|mnt)\/[^\s"'`]+/g, '[path]')
-    .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[redacted-email]');
+    .replace(/\S+/g, word => word.includes('@') ? '[redacted-email]' : word);
   return truncateLogForPayload(masked, limit);
 }
 
@@ -476,6 +514,7 @@ export function buildQuickSnapshotPayload(
 
   if (ctx.sourceVersion) payload.source_version = ctx.sourceVersion;
   if (ctx.targetVersion) payload.target_version = ctx.targetVersion;
+  if (ctx.packLoad) payload.pack_load = ctx.packLoad;
   if (ctx.sourceBasis) payload.source_basis = ctx.sourceBasis;
   if (ctx.declaredFormat) payload.declared_format = ctx.declaredFormat;
   if (ctx.declaredMinimum) payload.declared_minimum = ctx.declaredMinimum;
@@ -530,7 +569,7 @@ export function formatQuickReportText(
   }
 
   const countKindText = labels.countKindLabels[ctx.countKind] ?? ctx.countKind;
-  lines.push(`${labels.sizeCount}: ${ctx.sizeBand} / ${ctx.countBand} (${countKindText})`);
+  lines.push(`${labels.sizeCount}: ${ctx.sizeBand} / ${ctx.countBand} (${countKindText}) · ${ctx.packLoad ?? 'unknown'}`);
   lines.push(`${labels.version}: v${APP_VERSION}`);
   lines.push(`${labels.env}: ${formatCoarseEnv(env)}`);
   lines.push(`${labels.excluded}: ${labels.excludedVal}`);
@@ -568,16 +607,16 @@ export function buildFullReportPayload(
   if (dir) payload.direction = dir;
 
   // Preserve basis / declared / reference ONLY when source is still set and not overwritten with blank
-  if (draft.sourceEdition && draft.sourceVersion && draft.sourceBasis) {
+  if (hasSourceEvidence(draft) && draft.sourceBasis) {
     payload.source_basis = draft.sourceBasis;
   }
   if (draft.sourceEdition === 'java' && draft.sourceVersion && draft.declaredFormat && draft.sourceBasis !== 'user_correction') {
     payload.declared_format = draft.declaredFormat;
   }
-  if (draft.sourceEdition === 'bedrock' && draft.sourceVersion && draft.declaredMinimum && draft.sourceBasis !== 'user_correction') {
+  if (draft.sourceEdition === 'bedrock' && hasSourceEvidence(draft) && draft.declaredMinimum && draft.sourceBasis !== 'user_correction') {
     payload.declared_minimum = draft.declaredMinimum;
   }
-  if (draft.sourceEdition && draft.sourceVersion && draft.referenceVersion && draft.sourceBasis !== 'user_correction') {
+  if (hasSourceEvidence(draft) && draft.referenceVersion && draft.sourceBasis !== 'user_correction') {
     payload.reference_version = draft.referenceVersion;
   }
 
@@ -593,6 +632,7 @@ export function buildFullReportPayload(
     payload.size_band = ctx.sizeBand;
     payload.count_band = ctx.countBand;
     payload.count_kind = ctx.countKind;
+    if (ctx.packLoad) payload.pack_load = ctx.packLoad;
   }
   if (ctx && include.file && ctx.fileName) {
     payload.file_info = `${ctx.fileName} (${formatFileSize(ctx.fileSize)})`;
@@ -640,16 +680,16 @@ export function formatFullReportText(
   if (dir) {
     lines.push(`${labels.directionLabel}: ${dir}`);
   }
-  if (draft.sourceEdition && draft.sourceVersion && draft.sourceBasis) {
+  if (hasSourceEvidence(draft) && draft.sourceBasis) {
     lines.push(`${labels.basisLabel}: ${labels.basisLabels[draft.sourceBasis]} (${draft.sourceBasis})`);
   }
   if (draft.sourceEdition === 'java' && draft.sourceVersion && draft.declaredFormat && draft.sourceBasis !== 'user_correction') {
     lines.push(`${labels.declaredLabel}: JE pack_format ${draft.declaredFormat}`);
   }
-  if (draft.sourceEdition === 'bedrock' && draft.sourceVersion && draft.declaredMinimum && draft.sourceBasis !== 'user_correction') {
+  if (draft.sourceEdition === 'bedrock' && hasSourceEvidence(draft) && draft.declaredMinimum && draft.sourceBasis !== 'user_correction') {
     lines.push(`${labels.declaredLabel}: BE min_engine_version ${draft.declaredMinimum}`);
   }
-  if (draft.sourceEdition && draft.sourceVersion && draft.referenceVersion && draft.sourceBasis !== 'user_correction') {
+  if (hasSourceEvidence(draft) && draft.referenceVersion && draft.sourceBasis !== 'user_correction') {
     lines.push(`${labels.referenceLabel}: ${draft.referenceVersion}`);
   }
 
@@ -673,7 +713,7 @@ export function formatFullReportText(
   if (include.version) metaLines.push(`- ${labels.fieldVersion}: v${APP_VERSION}`);
   if (include.env) metaLines.push(`- ${labels.fieldEnv}: ${formatCoarseEnv(env)}`);
   if (ctx && include.diag) {
-    metaLines.push(`- ${labels.fieldDiag}: ${ctx.stage} / ${ctx.reason} / ${ctx.detail} (${ctx.sizeBand}, ${ctx.countBand})`);
+    metaLines.push(`- ${labels.fieldDiag}: ${ctx.stage} / ${ctx.reason} / ${ctx.detail} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})`);
   }
   if (ctx && include.file && ctx.fileName) {
     metaLines.push(`- ${labels.fieldFile}: ${ctx.fileName} (${formatFileSize(ctx.fileSize)})`);
@@ -690,30 +730,20 @@ export function formatFullReportText(
 }
 
 export interface SubmitReportOptions {
-  endpoint: string;
-  idempotencyKey?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   isOnline?: () => boolean;
 }
 
-/**
- * Sends a single report attempt with no automatic retries.
- * Distinguishes:
- * - 'confirmed' (2xx with verifiable receipt_id)
- * - 'ack_unconfirmed' (2xx response without verifiable receipt)
- * - 'rejected' (offline / 4xx pre-save rejection with optional Retry-After)
- * - 'unknown' (timeout / network drop / 5xx / ambiguous delivery)
- */
+// Formspree does not give us a verified, durable receipt. No automatic retries
+// or custom tracking/idempotency headers. A repeated manual POST can duplicate.
 export async function submitReportOnce(
   payload: Record<string, string>,
   {
-    endpoint,
-    idempotencyKey,
     timeoutMs = REPORT_SUBMIT_TIMEOUT_MS,
     fetchImpl = fetch,
     isOnline = () => (typeof navigator === 'undefined' ? true : navigator.onLine),
-  }: SubmitReportOptions
+  }: SubmitReportOptions = {}
 ): Promise<ReportSubmitOutcome> {
   if (!isOnline()) {
     return { status: 'rejected', reason: 'offline' };
@@ -727,11 +757,10 @@ export async function submitReportOnce(
       Accept: 'application/json',
       'Content-Type': 'application/json',
     };
-    if (idempotencyKey) {
-      headers['Idempotency-Key'] = idempotencyKey;
-    }
-
-    const res = await fetchImpl(endpoint, {
+    const res = await fetchImpl(REPORT_ENDPOINT, {
+      redirect: 'error',
+      credentials: 'omit',
+      referrerPolicy: 'strict-origin',
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -739,13 +768,10 @@ export async function submitReportOnce(
     });
 
     if (res.ok) {
-      try {
-        const body = (await res.json()) as Record<string, unknown> | null;
-        if (body && typeof body.receipt_id === 'string' && body.receipt_id.trim()) {
-          return { status: 'confirmed', receiptId: body.receipt_id.trim() };
-        }
-      } catch {
-        /* non-JSON 2xx from external relay */
+      const body = await res.json().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          body.ok === false || body.success === false || body.error || body.errors?.length || body.spam) {
+        return { status: 'unknown', reason: 'ambiguous_response' };
       }
       return { status: 'ack_unconfirmed', reason: 'unverified_ack' };
     }
@@ -756,7 +782,7 @@ export async function submitReportOnce(
       return { status: 'rejected', reason: 'rate_limited', retryAfterSec };
     }
 
-    if (res.status >= 400 && res.status < 500) {
+    if (res.status >= 400 && res.status < 500 && res.status !== 408) {
       return { status: 'rejected', reason: res.status === 422 || res.status === 400 ? 'validation' : 'http_rejected' };
     }
 

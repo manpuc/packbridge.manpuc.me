@@ -8,7 +8,7 @@ import {
   formatCoarseEnv,
   formatEditionVersion,
   formatQuickReportText,
-  generateIdempotencyKey,
+  REPORT_PREVIEW,
   generateMockReceiptId,
   getCoarseEnv,
   submitReportOnce,
@@ -18,8 +18,6 @@ import {
   type ReportSubmitState,
 } from '@/lib/report';
 
-// shortcut: existing endpoint retained as placeholder until receiver investigation concludes
-const REPORT_ENDPOINT = 'https://formspree.io/f/moejyrpk';
 
 interface QuickReportProps {
   lang: Language;
@@ -37,8 +35,7 @@ export function QuickReport({
   devMockMode,
 }: QuickReportProps) {
   const s = getReportStrings(lang);
-  const isDev = import.meta.env.DEV;
-  const effectiveMock: MockSubmitMode = isDev ? (devMockMode ?? 'confirmed') : 'off';
+  const effectiveMock = !devMockMode || devMockMode === 'off' ? 'ack_unconfirmed' : devMockMode;
 
   const [coarseEnv, setCoarseEnv] = useState<CoarseEnv>({ browser: 'unknown', os: 'unknown' });
   const [showDetails, setShowDetails] = useState(false);
@@ -52,7 +49,6 @@ export function QuickReport({
   // Synchronous lock & generation guard (handoff: lock before first await, ignore late responses)
   const inFlightRef = useRef(false);
   const activeAttemptRef = useRef(context.attemptId);
-  const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
   const timerRef = useRef<number | null>(null);
   const statusHeadingRef = useRef<HTMLParagraphElement | null>(null);
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -64,7 +60,7 @@ export function QuickReport({
     };
   }, []);
 
-  // When a new file/attempt supersedes an old one, rotate idempotency key and drop stale pending responses.
+  // When a new file/attempt supersedes an old one, drop stale pending responses.
   useEffect(() => {
     if (activeAttemptRef.current === context.attemptId) return;
     const wasPending = inFlightRef.current;
@@ -74,7 +70,6 @@ export function QuickReport({
       timerRef.current = null;
     }
     inFlightRef.current = false;
-    idempotencyKeyRef.current = generateIdempotencyKey();
     setReceiptId(null);
     setReceiptCopied(false);
     setRetryAfterSec(undefined);
@@ -117,7 +112,7 @@ export function QuickReport({
 
   const derivedDir = deriveDirection(context.sourceEdition, context.targetEdition) ?? 'unknown';
   const diagTriple = `${context.stage} / ${context.reason} / ${context.detail}`;
-  const sizeCountText = `${context.sizeBand} / ${context.countBand} (${countKindLabels[context.countKind]})`;
+  const sizeCountText = `${context.sizeBand} / ${context.countBand} (${countKindLabels[context.countKind]}) · ${context.packLoad ?? 'unknown'}`;
 
   const quickText = useMemo(
     () =>
@@ -151,13 +146,12 @@ export function QuickReport({
 
     const sendAttemptId = context.attemptId;
     const frozenPayload = buildQuickSnapshotPayload(context, coarseEnv);
-    const idempotencyKey = idempotencyKeyRef.current;
 
     setFeedback(null);
     setRetryAfterSec(undefined);
     setSubmitState('pending');
 
-    if (isDev && effectiveMock !== 'off') {
+    if (REPORT_PREVIEW) {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       if (effectiveMock === 'pending') return;
       timerRef.current = window.setTimeout(() => {
@@ -182,20 +176,13 @@ export function QuickReport({
       return;
     }
 
-    const outcome = await submitReportOnce(frozenPayload, {
-      endpoint: REPORT_ENDPOINT,
-      idempotencyKey,
-    });
+    const outcome = await submitReportOnce(frozenPayload);
 
     // Ignore late responses if the user moved to another file/attempt
     if (activeAttemptRef.current !== sendAttemptId) return;
     inFlightRef.current = false;
 
-    if (outcome.status === 'confirmed') {
-      setReceiptId(outcome.receiptId);
-      setSubmitState('confirmed');
-      requestAnimationFrame(() => statusHeadingRef.current?.focus());
-    } else if (outcome.status === 'rejected') {
+    if (outcome.status === 'rejected') {
       setRetryAfterSec(outcome.retryAfterSec);
       setSubmitState('rejected');
       requestAnimationFrame(() => retryBtnRef.current?.focus());
@@ -274,12 +261,13 @@ export function QuickReport({
       </div>
 
       <div className="pb-quick-inset">
+        {REPORT_PREVIEW && <p className="pb-quick-meta-note">{s.testOnly}</p>}
         <div className="pb-quick-header">
           <h2 id="pb-quick-report-title" className="pb-quick-title">
             {context.reason === 'zero_converted' ? s.quickTitleZeroConverted : s.quickTitle}
           </h2>
           <p id="pb-quick-lead" className="pb-quick-lead">
-            {s.quickLead}{' '}
+            {s.quickLead}{' '}{s.quickTransportNote}{' '}
             <a href={`${termsHref(lang)}#bug-report-privacy`} className="report-inline-link">
               {s.quickDetailLink}
             </a>

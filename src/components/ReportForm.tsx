@@ -9,11 +9,14 @@ import {
   formatCoarseEnv,
   formatFileSize,
   formatFullReportText,
-  generateIdempotencyKey,
+  REPORT_PREVIEW,
   generateMockReceiptId,
   getCoarseEnv,
   getVersionOptions,
+  hasSourceEvidence,
   isValidLastConversion,
+  isValidReportSelection,
+  type ReportSelection,
   maskLogForReport,
   REPORT_LOG_SUBMIT_LIMIT,
   submitReportOnce,
@@ -33,8 +36,6 @@ import { TonalSelect } from '@/components/ui/TonalSelect';
 
 export type { LastConversion };
 
-// shortcut: existing endpoint retained as transport adapter default until receiver investigation concludes
-const REPORT_ENDPOINT = 'https://formspree.io/f/moejyrpk';
 const COOLDOWN_KEY = 'pb_report_last_sent';
 const COOLDOWN_MS = 45000;
 const TIME_TRAP_MS = 2500;
@@ -96,7 +97,7 @@ const DEV_SAMPLE_BEDROCK_MIN: LastConversion = {
   countBand: '101-500',
   countKind: 'target',
   sourceEdition: 'bedrock',
-  sourceVersion: '1.21.50',
+  sourceVersion: '',
   targetEdition: 'java',
   targetVersion: '1.21.4',
   declaredMinimum: '1.21.60',
@@ -110,7 +111,6 @@ const DEV_SAMPLE_BEDROCK_MIN: LastConversion = {
 
 export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: ReportFormProps) {
   const s = getReportStrings(lang);
-  const isDev = import.meta.env.DEV;
 
   const [kind, setKind] = useState<ReportKind>('conversion');
   const [summary, setSummary] = useState('');
@@ -159,11 +159,10 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
   const [showCreditDisclosure, setShowCreditDisclosure] = useState(false);
   const [receiptCopied, setReceiptCopied] = useState(false);
 
-  const [mockMode, setMockMode] = useState<MockSubmitMode>(isDev ? 'confirmed' : 'off');
+  const [mockMode, setMockMode] = useState<MockSubmitMode>(REPORT_PREVIEW ? 'ack_unconfirmed' : 'off');
 
   const mountTimeRef = useRef<number>(Date.now());
   const inFlightRef = useRef(false);
-  const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
   const sendEpochRef = useRef(0);
   const mockTimerRef = useRef<number | null>(null);
   const confirmedHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -194,15 +193,14 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
 
   const markDraftEdited = () => {
     if (submitState === 'ack_unconfirmed' || submitState === 'unknown' || submitState === 'rejected') {
-      // Editing after a non-confirmed attempt requires a fresh idempotency key and fresh consent
-      idempotencyKeyRef.current = generateIdempotencyKey();
+      // A changed draft always requires another explicit submit.
       setSubmitState('ready');
       setRetryAfterSec(undefined);
     }
   };
 
-  const applyContext = (next: LastConversion | null, isAutoFill: boolean) => {
-    setCtx(next);
+  const applyContext = (next: LastConversion | ReportSelection | null, isAutoFill: boolean) => {
+    setCtx(next?.source === 'selection' ? null : next);
     if (next) {
       setKind('conversion');
       const srcEd = next.sourceEdition ?? '';
@@ -213,10 +211,11 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
       setSourceVersion(srcVer);
       setTargetEdition(dstEd);
       setTargetVersion(dstVer);
-      setSourceBasis(srcEd && srcVer ? next.sourceBasis : undefined);
+      const hasEvidence = hasSourceEvidence({ ...next, sourceEdition: srcEd, sourceVersion: srcVer });
+      setSourceBasis(hasEvidence ? next.sourceBasis : undefined);
       setDeclaredFormat(srcEd === 'java' && srcVer ? next.declaredFormat : undefined);
-      setDeclaredMinimum(srcEd === 'bedrock' && srcVer ? next.declaredMinimum : undefined);
-      setReferenceVersion(srcEd && srcVer ? next.referenceVersion : undefined);
+      setDeclaredMinimum(srcEd === 'bedrock' && hasEvidence ? next.declaredMinimum : undefined);
+      setReferenceVersion(hasEvidence ? next.referenceVersion : undefined);
       setAutoFilledConv(isAutoFill && Boolean(srcEd || dstEd));
     } else {
       setSourceEdition('');
@@ -239,13 +238,13 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
       const raw = sessionStorage.getItem(LAST_CONVERSION_KEY);
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
-        if (isValidLastConversion(parsed)) {
+        if (isValidReportSelection(parsed) || isValidLastConversion(parsed)) {
           applyContext(parsed, true);
         } else {
           // Discard malformed / stale storage values per handoff
           sessionStorage.removeItem(LAST_CONVERSION_KEY);
         }
-      } else if (isDev) {
+      } else if (import.meta.env.DEV) {
         // Note: `from` query param alone is neither permission nor consent; in DEV it loads a fictional mock only.
         const from = new URLSearchParams(window.location.search).get('from');
         if (from === 'conversion') applyContext(DEV_SAMPLE_CONVERSION, true);
@@ -255,10 +254,11 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
       /* ignore */
     }
     return () => {
+      sendEpochRef.current += 1;
       if (mockTimerRef.current !== null) window.clearTimeout(mockTimerRef.current);
       if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
     };
-  }, [isDev]);
+  }, []);
 
   const basisLabels = useMemo(
     () => ({
@@ -422,12 +422,12 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     }
 
     if (gotcha.trim()) {
-      setReceiptId(generateMockReceiptId());
-      setSubmitState('confirmed');
+      setGotcha('');
+      setValidationNotice(s.spamFast);
       return;
     }
 
-    const useMock = isDev && mockMode !== 'off';
+    const useMock = REPORT_PREVIEW;
 
     if (!useMock) {
       const elapsed = Date.now() - mountTimeRef.current;
@@ -438,7 +438,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
 
       try {
         const lastSent = Number(sessionStorage.getItem(COOLDOWN_KEY) || '0');
-        if (Date.now() - lastSent < COOLDOWN_MS) {
+        if (submitState === 'ready' && Date.now() - lastSent < COOLDOWN_MS) {
           setValidationNotice(s.spamCooldown);
           return;
         }
@@ -450,7 +450,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     inFlightRef.current = true;
     const epoch = ++sendEpochRef.current;
     const frozenPayload = buildFullReportPayload(draft, ctx, coarseEnv, include, kindLabel);
-    const idempotencyKey = idempotencyKeyRef.current;
 
     setSubmitState('pending');
 
@@ -460,6 +459,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
       mockTimerRef.current = window.setTimeout(() => {
         if (sendEpochRef.current !== epoch) return;
         inFlightRef.current = false;
+        if (mockMode === 'off') return;
         if (mockMode === 'confirmed') {
           setReceiptId(generateMockReceiptId());
           setCreditOptIn(false);
@@ -482,28 +482,15 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
       return;
     }
 
-    const outcome = await submitReportOnce(frozenPayload, {
-      endpoint: REPORT_ENDPOINT,
-      idempotencyKey,
-    });
+    const outcome = await submitReportOnce(frozenPayload);
 
     if (sendEpochRef.current !== epoch) return;
     inFlightRef.current = false;
 
-    if (outcome.status === 'confirmed') {
-      try {
-        sessionStorage.setItem(COOLDOWN_KEY, String(Date.now()));
-      } catch {
-        /* ignore */
-      }
-      setReceiptId(outcome.receiptId);
-      setCreditOptIn(false);
-      setCreditName('');
-      setCreditTouched(false);
-      setCreditStatus('idle');
-      setSubmitState('confirmed');
-      requestAnimationFrame(() => confirmedHeadingRef.current?.focus());
-    } else if (outcome.status === 'rejected') {
+    if (outcome.status === 'ack_unconfirmed') {
+      try { sessionStorage.setItem(COOLDOWN_KEY, String(Date.now())); } catch { /* storage disabled */ }
+    }
+    if (outcome.status === 'rejected') {
       setRetryAfterSec(outcome.retryAfterSec);
       setSubmitState('rejected');
       requestAnimationFrame(() => retryBtnRef.current?.focus());
@@ -562,7 +549,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
   const resetForNewReport = () => {
     sendEpochRef.current += 1;
     inFlightRef.current = false;
-    idempotencyKeyRef.current = generateIdempotencyKey();
     setSubmitState('ready');
     setReceiptId(null);
     setRetryAfterSec(undefined);
@@ -587,7 +573,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     }
     sendEpochRef.current += 1;
     inFlightRef.current = false;
-    idempotencyKeyRef.current = generateIdempotencyKey();
     applyContext(nextCtx ? { ...nextCtx, attemptId: createAttemptId() } : null, Boolean(nextCtx));
     if (nextKind) setKind(nextKind);
     setSubmitState('ready');
@@ -631,16 +616,16 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
   const dstVersionOpts = getVersionOptions(targetEdition);
 
   const basisSummaryParts: string[] = [];
-  if (sourceEdition && sourceVersion && sourceBasis) {
+  if (hasSourceEvidence(draft) && sourceBasis) {
     basisSummaryParts.push(`${s.quickKeyBasis}: ${basisLabels[sourceBasis]}`);
   }
   if (sourceEdition === 'java' && sourceVersion && declaredFormat && sourceBasis !== 'user_correction') {
     basisSummaryParts.push(`JE pack_format ${declaredFormat}`);
   }
-  if (sourceEdition === 'bedrock' && sourceVersion && declaredMinimum && sourceBasis !== 'user_correction') {
+  if (sourceEdition === 'bedrock' && hasSourceEvidence(draft) && declaredMinimum && sourceBasis !== 'user_correction') {
     basisSummaryParts.push(`BE min_engine_version ${declaredMinimum}`);
   }
-  if (sourceEdition && sourceVersion && referenceVersion && sourceBasis !== 'user_correction') {
+  if (hasSourceEvidence(draft) && referenceVersion && sourceBasis !== 'user_correction') {
     basisSummaryParts.push(`${s.quickKeyReference}: ${referenceVersion}`);
   }
 
@@ -648,7 +633,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     {
       key: 'diag',
       label: s.fieldDiag,
-      value: ctx ? `${ctx.stage} / ${ctx.reason} / ${ctx.detail} (${ctx.sizeBand}, ${ctx.countBand})` : '',
+      value: ctx ? `${ctx.stage} / ${ctx.reason} / ${ctx.detail} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})` : '',
       show: Boolean(ctx),
     },
     { key: 'version', label: s.fieldVersion, value: `v${APP_VERSION}`, show: true },
@@ -687,7 +672,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
               : feedback ?? '';
 
   // Post-receipt `confirmed` view: separate independent Contributor Credit step lives ONLY here
-  if (submitState === 'confirmed') {
+  if (REPORT_PREVIEW && submitState === 'confirmed') {
     const showCreditErr = creditTouched && !creditValidation.valid;
     return (
       <div className="report-shell">
@@ -696,6 +681,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
         </div>
 
         <section className="report-surface report-sent-panel">
+          <p className="pb-quick-meta-note">{s.testOnly}</p>
           <div className="report-sent-hero">
             <Check size={32} className="report-sent-check" aria-hidden="true" />
             <h2 ref={confirmedHeadingRef} tabIndex={-1} className="report-sent-heading">
@@ -847,7 +833,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     );
   }
 
-  const isNamed = Boolean(contact.trim());
+  const isNamed = Boolean(contact.trim() || (ctx && (include.file || include.rawLog)));
   const submitLabel = isPending
     ? s.submitting
     : isNamed
@@ -861,6 +847,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
         {statusAnnouncement}
       </div>
 
+      {REPORT_PREVIEW && <p className="pb-quick-meta-note">{s.testOnly}</p>}
       <form className="report-surface report-form-v2" onSubmit={handleSubmit} noValidate>
         <input
           type="text"
@@ -1310,16 +1297,19 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
         )}
       </form>
 
-      {isDev && (
-        <aside className="report-dev-bar" aria-label="Preview mock controls">
+      {REPORT_PREVIEW && (
+        <aside className="report-dev-bar" aria-label={s.testOnly}>
           <div className="report-dev-row">
-            <span className="report-dev-label">DEV モック7状態（外部送信なし）</span>
+            <span className="report-dev-label">{s.testOnly}</span>
             <select
               className="report-dev-select"
-              aria-label="Mock submit outcome"
+              aria-label={s.testOnly}
               value={mockMode}
               onChange={(e) => {
                 const next = e.target.value as MockSubmitMode;
+                if (mockTimerRef.current !== null) window.clearTimeout(mockTimerRef.current);
+                sendEpochRef.current += 1;
+                inFlightRef.current = false;
                 setMockMode(next);
                 if (submitState !== 'ready') {
                   if (next === 'confirmed') setReceiptId(generateMockReceiptId());
@@ -1328,44 +1318,44 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
                 }
               }}
             >
-              <option value="confirmed">confirmed（受領票＋掲載希望分離）</option>
-              <option value="ack_unconfirmed">ack_unconfirmed（応答あり・未照合）</option>
-              <option value="unknown">unknown（タイムアウト・結果不明）</option>
-              <option value="rejected">rejected（保存前拒否・再試行時刻）</option>
-              <option value="pending">pending（同期ロック固定）</option>
-              <option value="invalidated">invalidated（試行失効）</option>
+              <option value="confirmed">{s.srConfirmed} confirmed</option>
+              <option value="ack_unconfirmed">{s.srAckUnconfirmed} ack_unconfirmed</option>
+              <option value="unknown">{s.srUnknown} unknown</option>
+              <option value="rejected">{s.srRejected} rejected</option>
+              <option value="pending">{s.submitting} pending</option>
+              <option value="invalidated">{s.srInvalidated} invalidated</option>
             </select>
           </div>
           <div className="report-dev-row">
-            <span className="report-dev-label">架空サンプル</span>
+            <span className="report-dev-label">{s.quickKeyDiag}</span>
             <div className="report-dev-actions">
               <button
                 type="button"
                 className="report-dev-btn"
                 onClick={() => switchDevSample(DEV_SAMPLE_CONVERSION, 'conversion')}
               >
-                JE変換失敗
+                JE · {s.kindConversion}
               </button>
               <button
                 type="button"
                 className="report-dev-btn"
                 onClick={() => switchDevSample(DEV_SAMPLE_BEDROCK_MIN, 'conversion')}
               >
-                BE下限・参照候補
+                {s.basisMinimum}
               </button>
               <button
                 type="button"
                 className="report-dev-btn"
                 onClick={() => switchDevSample(DEV_SAMPLE_LIMIT, 'conversion')}
               >
-                読み込み拒否
+                ZIP · {s.quickKeySizeCount}
               </button>
               <button
                 type="button"
                 className="report-dev-btn"
                 onClick={() => switchDevSample(null, 'ui')}
               >
-                変換なし（未選択）
+                {s.unselectedText}
               </button>
             </div>
           </div>

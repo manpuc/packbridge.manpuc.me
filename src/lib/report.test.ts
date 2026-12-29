@@ -9,6 +9,7 @@ import {
   getCountBand,
   getSizeBand,
   isValidLastConversion,
+  isValidReportSelection,
   maskLogForReport,
   submitReportOnce,
   validateCreditDisplayName,
@@ -283,22 +284,19 @@ describe('snapshot guard and submitReportOnce state classification', () => {
     expect(isValidLastConversion(null)).toBe(false);
   });
 
-  it('classifies confirmed (with receipt_id), ack_unconfirmed (200 without receipt), rejected (429/offline), and unknown (timeout)', async () => {
+  it('does not trust an unverified receipt, classifies 429/offline and timeout separately', async () => {
     const fetchConfirmed = vi.fn(async () =>
       new Response(JSON.stringify({ receipt_id: 'REC-123' }), { status: 200 })
     );
     const res1 = await submitReportOnce({ summary: 'a' }, {
-      endpoint: 'https://example.invalid',
-      idempotencyKey: 'idem-1',
       fetchImpl: fetchConfirmed as unknown as typeof fetch,
       isOnline: () => true,
     });
-    expect(res1).toEqual({ status: 'confirmed', receiptId: 'REC-123' });
+    expect(res1).toEqual({ status: 'ack_unconfirmed', reason: 'unverified_ack' });
     expect(fetchConfirmed).toHaveBeenCalledTimes(1);
 
     const fetchAckOnly = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     const res2 = await submitReportOnce({ summary: 'a' }, {
-      endpoint: 'https://example.invalid',
       fetchImpl: fetchAckOnly as unknown as typeof fetch,
       isOnline: () => true,
     });
@@ -306,7 +304,6 @@ describe('snapshot guard and submitReportOnce state classification', () => {
 
     const fetch429 = vi.fn(async () => new Response('', { status: 429, headers: { 'Retry-After': '30' } }));
     const res3 = await submitReportOnce({ summary: 'a' }, {
-      endpoint: 'https://example.invalid',
       fetchImpl: fetch429 as unknown as typeof fetch,
       isOnline: () => true,
     });
@@ -318,17 +315,105 @@ describe('snapshot guard and submitReportOnce state classification', () => {
       throw err;
     });
     const res4 = await submitReportOnce({ summary: 'a' }, {
-      endpoint: 'https://example.invalid',
       fetchImpl: fetchAbort as unknown as typeof fetch,
       isOnline: () => true,
     });
     expect(res4).toEqual({ status: 'unknown', reason: 'timeout' });
 
     const resOffline = await submitReportOnce({ summary: 'a' }, {
-      endpoint: 'https://example.invalid',
       fetchImpl: fetchConfirmed as unknown as typeof fetch,
       isOnline: () => false,
     });
     expect(resOffline).toEqual({ status: 'rejected', reason: 'offline' });
   });
+});
+
+describe('direct reporting boundary', () => {
+  it.each([
+    [{ receipt_id: 'not-a-receipt' }, 'ack_unconfirmed'],
+    [{ ok: true }, 'ack_unconfirmed'],
+    [{ ok: false, error: 'invalid' }, 'unknown'],
+    [{ errors: [{}] }, 'unknown'],
+    ['<!doctype html>', 'unknown'],
+  ] as const)('does not infer durable receipt from %j', async (body, status) => {
+    const mock = vi.fn(async (_: RequestInfo | URL, options?: RequestInit) => {
+      return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 });
+    });
+    const result = await submitReportOnce({ summary: 'demo' }, {
+      fetchImpl: mock, isOnline: () => true,
+    });
+    expect(result.status).toBe(status);
+    expect(mock).toHaveBeenCalledOnce();
+    expect(new Headers(mock.mock.calls[0][1]?.headers).has('Idempotency-Key')).toBe(false);
+  });
+
+  it.each([
+    { packLoad: 'private.zip' }, { fileName: {} }, { fileSize: -1 }, { log: [] }, { sizeBand: 'not a valid band' },
+    { countKind: 'wrong' }, { countBand: '123' }, { sourceBasis: 'fake' },
+    { referenceVersion: 'other/unsafe' }, { declaredMinimum: 'not a version' },
+    { sourceVersion: 'made-up' }, { targetVersion: 'anything' },
+  ])('drops malformed session snapshots (%j)', fields => {
+    expect(isValidLastConversion({ ...sampleCtx, ...fields })).toBe(false);
+  });
+
+  it('uses the same body fields for both kinds of safety refusal without a guessed version', () => {
+    for (const [reason, detail] of [['too_many_files', 'file_cap'], ['too_many_entries', 'entry_cap']] as const) {
+      const context: LastConversion = {
+        ...sampleCtx, stage: 'preview', reason, detail, sourceEdition: '', targetEdition: '',
+        sourceBasis: undefined, sourceVersion: '', targetVersion: '', declaredFormat: undefined,
+        referenceVersion: undefined, countBand: '>=25001', countKind: 'scanned',
+      };
+      expect(isValidLastConversion(context)).toBe(true);
+      const payload = buildQuickSnapshotPayload(context, { browser: 'webkit', os: 'ios' });
+      expect(payload).toMatchObject({ reason, detail, direction: 'unknown', source_edition: 'unknown', target_edition: 'unselected' });
+      expect(payload).not.toHaveProperty('file_info');
+    }
+  });
+});
+
+describe('Full report declarations without an exact source', () => {
+  const draft: ReportDraft = {
+    kind: 'conversion', summary: 'Failed', expected: '', steps: '', contact: '',
+    sourceEdition: 'bedrock', sourceVersion: '', targetEdition: 'java', targetVersion: '1.16.2',
+    sourceBasis: 'minimum', declaredMinimum: '1.21.60', referenceVersion: '1.21.50',
+  };
+  const options = { diag: true, version: true, env: true, rawLog: false, file: false };
+  const env = { browser: 'other', os: 'other' } as const;
+  it('discloses the manifest minimum separately from the reference and does not invent the version', () => {
+    const data = buildFullReportPayload(draft, null, env, options, 'Conversion');
+    expect(data).toMatchObject({ source_basis: 'minimum', declared_minimum: '1.21.60', reference_version: '1.21.50' });
+    expect(data).not.toHaveProperty('source_version');
+    const text = formatFullReportText(draft, null, env, options, fullLabels);
+    expect(text).toContain('1.21.60');
+    expect(text).toContain('1.21.50');
+  });
+  it('omits the declaration after clearing the source', () => {
+    const data = buildFullReportPayload({ ...draft, sourceEdition: '' }, null, env, options, 'Conversion');
+    expect(data).not.toHaveProperty('declared_minimum');
+    expect(data).not.toHaveProperty('reference_version');
+  });
+});
+
+describe('report context before errors or after a clean conversion', () => {
+  const selected = {
+    source: 'selection',
+    sourceEdition: 'java', sourceVersion: '1.18.0', sourceBasis: 'manual',
+    targetEdition: 'bedrock', targetVersion: '1.26.70', declaredFormat: '8',
+  };
+
+  it('prefills versions without enabling diagnostics for a selection', () => {
+    expect(isValidReportSelection(selected)).toBe(true);
+    expect(isValidLastConversion(selected)).toBe(false);
+    expect(isValidReportSelection(sampleCtx)).toBe(false);
+    expect(isValidReportSelection({
+      source: 'selection', sourceEdition: 'bedrock', sourceVersion: '', sourceBasis: 'minimum',
+      declaredMinimum: '1.21.60', referenceVersion: '1.21.50', targetEdition: 'java', targetVersion: '26.4.0',
+    })).toBe(true);
+  });
+
+  it.each([{ source: 'other' }, { sourceEdition: 'other' }, { sourceVersion: 'x' },
+    { declaredMinimum: '1.21.60' }, { targetVersion: '' }, { targetEdition: 'java' }])(
+    'rejects inconsistent selection %j', fields => {
+      expect(isValidReportSelection({ ...selected, ...fields })).toBe(false);
+    });
 });

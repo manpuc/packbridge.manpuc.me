@@ -21,7 +21,7 @@ It is formatted to serve both as a development specification and as context for 
 The following fields are strictly forbidden from being collected or ingested:
 1. `file.name` / Pack names / Descriptions in `pack.mcmeta`
 2. Texture / asset internal paths (e.g., `textures/entity/...`)
-3. Raw error messages or stack traces (to prevent path leaks like `C:\Users\<username>\...`). *Exceptions: Failures carrying `workerDiagnostics` always send a fixed code (`"WORKER_STARTUP_FAILED" | "WORKER_RUNTIME_ERROR" | "WORKER_MESSAGE_ERROR" | "WORKER_ERROR"`) in `conversion_failed.error_message` (neither raw nor masked exception text is sent). For non-worker-diagnostic failures only, sanitized first-line error messages (up to 200 characters, with filenames, paths, URLs, emails, UUIDs, IPv4 addresses, Bearer/key-value secrets, JSON snippets, quoted free text, and remaining non-ASCII text masked via `sanitizeErrorMessage`) are permitted in `conversion_failed.error_message`.*
+3. Raw or redacted error text and stack traces. Use fixed error codes only. Report text, contact details and diagnostic logs must never enter analytics.
 4. Pack UUIDs (`manifest.json` UUIDs)
 5. User IDs / Persistent tracking tokens
 6. Precise file sizes in bytes (all sizes must be bucketed)
@@ -30,6 +30,18 @@ The following fields are strictly forbidden from being collected or ingested:
 ---
 
 ## 3. Event Schema & Data Dictionary
+
+### Archive load on existing events
+
+`conversion_start`, `conversion_success`, `conversion_failed`, `file_abandoned` and `file_rejected` carry the same optional `pack_load` classification. This adds no events or identifiers.
+
+- `large` when the scan finds at least 20,000 ZIP entries or either archive length or declared expanded length reaches 64 MiB. File-count, entry-count and expanded-size guard failures already establish a high load.
+- `standard` after a complete scan below all three advisory thresholds.
+- `unknown` when evidence is incomplete. Keep missing fields from earlier builds separate. `file_selected` fires before scanning and retains its existing size tier.
+
+`too_many_entries` means over 30,000 entries including directories. `too_many_files` means over 25,000 entries charged as files. Only valid empty directory records are exempt from that second count. Never interpret these refusals as conversion failures.
+
+Compare failures and successes per start in the same build, direction, target and existing device class. Inspect resets and refusals separately. A manual reset is an idle selection action, not proof of a mid-conversion cancellation. Starts without results are an aggregate discrepancy. A closed tab, telemetry quota, network loss, reporting delay or a crash can all cause it. Do not join analytics to reports or infer individual outcomes. Review confirmed severe failures and reproducible differences before a human decision about restricting large packs.
 
 ### Event 1: `file_selected`
 Triggered when a selected or dropped file passes the `.zip` or `.mcpack` extension check. Archive validation can still trigger `file_rejected` for the same file.
@@ -104,7 +116,7 @@ Triggered when a conversion attempt throws, the worker fails, or the worker retu
 | `source_java_version` | String *(optional)* | Present only for `"java-to-java"` updates with a known input version, detected or explicitly selected. |
 | `source_bedrock_version` | String *(optional)* | Present only for `"bedrock-to-bedrock"` updates with a known input version, detected or explicitly selected. |
 | `error_category` | `"INVALID_ARCHIVE"` \| `"INVALID_PACK"` \| `"OUT_OF_MEMORY"` \| `"WORKER_CRASH"` \| `"FFMPEG_ERROR"` \| `"ZERO_CONVERTED"` \| `"UNKNOWN"` | Abstracted category of failure (raw stack traces are never recorded). **Precedence note**: `FFMPEG_ERROR` and `OUT_OF_MEMORY` take precedence over `WORKER_CRASH` in `categorizeError`, so worker-diagnostic failures matching audio/FFmpeg or memory patterns are categorized as `FFMPEG_ERROR` or `OUT_OF_MEMORY` while still carrying `worker_crash_reason`. **Comparability note**: `WORKER_CRASH` now also matches errors carrying a valid `workerDiagnostics.worker_crash_reason` even when the message lacks `"worker"`/`"terminated"`, widening its scope compared to the previous implementation; raw week-over-week comparisons across the rollout boundary are invalid. |
-| `error_message` | String (max 200 chars) | Fixed code for failures carrying `workerDiagnostics` (`"WORKER_STARTUP_FAILED" \| "WORKER_RUNTIME_ERROR" \| "WORKER_MESSAGE_ERROR" \| "WORKER_ERROR"` — never raw or masked exception text, even when `error_category` is `OUT_OF_MEMORY` or `FFMPEG_ERROR`); `"ZERO_CONVERTED"` for zero-converted failures; sanitized first-line error message masked with fixed placeholders (`[file]`, `[path]`, `[url]`, `[email]`, `[uuid]`, `[ip]`, `[redacted]`, `[json]`, `[text]`) for non-worker-diagnostic failures only. |
+| `error_message` | Fixed enum | A worker diagnostic code, a recognized pack validation code, `ZERO_CONVERTED` or the fixed category above. No exception text, paths or other free text. |
 | `opt_audio_reencode` | `boolean` | Correlates whether ffmpeg.wasm was active during the failure. |
 | `size_tier` | Enum (same as `file_selected`) | Pack size tier that caused the failure. |
 | `zero_converted_reason` | `"UNSUPPORTED_TARGET"` \| `"FORMAT_OR_DECODE_FAILED"` \| `"NO_CONVERTIBLE_ASSETS"` \| `"MIXED_OR_UNKNOWN"` *(optional)* | Sent only with `ZERO_CONVERTED`. Reports a confirmed unsupported destination, a confirmed format or decode failure, or an input with only recognized non-resource files or no files to process. Mixed causes, unclassified files or outcomes, and reports without the field use `MIXED_OR_UNKNOWN`. Contains only a fixed category. |
@@ -145,7 +157,7 @@ Triggered whenever a presented file is rejected before or during initial archive
 | Property | Type / Enum | Definition & AI Interpretation |
 | :--- | :--- | :--- |
 | `stage` | `"extension_check"` \| `"archive_parse"` \| `"pack_validation"` \| `"safety_limit"` | Distinguishes the extension check, ZIP parsing, pack recognition and safety limits. |
-| `reason` | `"unsupported_extension"` \| `"corrupt_or_unreadable"` \| `"invalid_pack"` \| `"unsupported_version"` \| `"compression_ratio"` \| `"too_many_files"` \| `"uncompressed_too_large"` \| `"empty_drop"` | Abstracted rejection reason. `"empty_drop"` indicates a file drop where `DataTransfer.files` was empty. |
+| `reason` | `"unsupported_extension"` \| `"corrupt_or_unreadable"` \| `"invalid_pack"` \| `"unsupported_version"` \| `"compression_ratio"` \| `"too_many_files" \| "too_many_entries"` \| `"uncompressed_too_large"` \| `"empty_drop"` | Abstracted rejection reason. `"empty_drop"` indicates a file drop where `DataTransfer.files` was empty. |
 | `ext_class` | `"rar"` \| `"jar"` \| `"7z"` \| `"folder_or_none"` \| `"other"` | Bucketed extension category (raw filenames and arbitrary extensions are never sent). Desktop folder drops typically appear as `"folder_or_none"`. |
 | `input_method` | `"drop"` \| `"file_picker"` | User input UX: dropped via drag-and-drop vs. selected through the file dialog. |
 | `size_tier` | `"<10MB"` \| `"10-50MB"` \| `"50-100MB"` \| `">100MB"` *(optional)* | Binned file size. Omitted when size is unavailable or `0` (e.g., `empty_drop` or folder drops). |

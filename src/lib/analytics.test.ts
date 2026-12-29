@@ -136,7 +136,7 @@ describe('getConversionErrorMessageForAnalytics', () => {
           },
         }
       );
-      expect(getConversionErrorMessageForAnalytics(err, 'My Private Pack.zip')).toBe(reason);
+      expect(getConversionErrorMessageForAnalytics(err)).toBe(reason);
     }
   );
 
@@ -146,14 +146,14 @@ describe('getConversionErrorMessageForAnalytics', () => {
       { workerDiagnostics: { worker_crash_reason: 'WORKER_RUNTIME_ERROR' } }
     );
     expect(categorizeError(oomErr)).toBe('OUT_OF_MEMORY');
-    expect(getConversionErrorMessageForAnalytics(oomErr, 'My Secret Pack.zip')).toBe('WORKER_RUNTIME_ERROR');
+    expect(getConversionErrorMessageForAnalytics(oomErr)).toBe('WORKER_RUNTIME_ERROR');
 
     const ffmpegErr = Object.assign(
       new Error('ffmpeg failed on /Users/alice/audio.ogg'),
       { workerDiagnostics: { worker_crash_reason: 'WORKER_RUNTIME_ERROR' } }
     );
     expect(categorizeError(ffmpegErr)).toBe('FFMPEG_ERROR');
-    expect(getConversionErrorMessageForAnalytics(ffmpegErr, 'audio.ogg')).toBe('WORKER_RUNTIME_ERROR');
+    expect(getConversionErrorMessageForAnalytics(ffmpegErr)).toBe('WORKER_RUNTIME_ERROR');
   });
 
   it('returns WORKER_ERROR when workerDiagnostics is present with an invalid reason', () => {
@@ -161,14 +161,13 @@ describe('getConversionErrorMessageForAnalytics', () => {
       new Error('Unexpected failure on alice@example.com /Users/alice/pack.zip'),
       { workerDiagnostics: { worker_crash_reason: 'secret.zip' } }
     );
-    expect(getConversionErrorMessageForAnalytics(err, 'pack.zip')).toBe('WORKER_ERROR');
+    expect(getConversionErrorMessageForAnalytics(err)).toBe('WORKER_ERROR');
   });
 
-  it('delegates non-worker-diagnostic errors to sanitizeErrorMessage', () => {
-    const err = new Error('Failed to parse My Custom Pack (v2).zip: corrupt header');
-    expect(getConversionErrorMessageForAnalytics(err, 'My Custom Pack (v2).zip')).toBe(
-      sanitizeErrorMessage(err, 'My Custom Pack (v2).zip')
-    );
+  it('uses only fixed categories when non-worker exceptions contain private details', () => {
+    const error = new Error('Secret Person, alice@example.test at C:/private/logs');
+    expect(getConversionErrorMessageForAnalytics(error)).toBe('UNKNOWN');
+    expect(getConversionErrorMessageForAnalytics(new Error('Invalid or corrupted ZIP archive: private name'))).toBe('INVALID_ARCHIVE');
   });
 });
 

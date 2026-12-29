@@ -54,8 +54,8 @@ const copy = changelog[lang];
 				// Fixed panels animate in with transforms. Use their final layout position.
 				if (panel.getBoundingClientRect().right > edge.left) bottom = Math.min(bottom, panel.offsetTop - 8);
 			}
-			// The entire drop zone opens the picker. Move above controls from bottom to top.
-			const controls = document.querySelectorAll(".dropzone-empty, .report-submit, :focus-visible");
+			// Protect the whole form, including labels and consent text, when moving above controls.
+			const controls = document.querySelectorAll(".dropzone-empty, .report-shell, :focus-visible");
 			for (const control of Array.from(controls).reverse()) {
 				if (toast.contains(control)) continue;
 				const box = control.getBoundingClientRect();

@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, MotionConfig, LayoutGroup } from 'framer-motion';
 import { SPRING_MORPH } from '@/lib/motion';
@@ -18,14 +18,17 @@ import {
   type DiagDetail,
   type DiagReason,
   type DiagStage,
+  REPORT_PREVIEW,
   type LastConversion,
   type MockSubmitMode,
   type ReportContextSource,
   type ReportEdition,
+  type ReportSelection,
   type SourceBasis,
 } from '@/lib/report';
 import {
   trackEvent,
+  type PackLoadBand,
   getSizeTier,
   getDurationTier,
   getFileCountTier,
@@ -121,7 +124,7 @@ export default function Converter({
   const [error, setError] = useState<string | null>(null);
   const [load, setLoad] = useState<PackLoadAssessment | null>(null);
   const [errorContext, setErrorContext] = useState<LastConversion | null>(null);
-  const [devQuickMock, setDevQuickMock] = useState<MockSubmitMode>(import.meta.env.DEV ? 'confirmed' : 'off');
+  const [devQuickMock, setDevQuickMock] = useState<MockSubmitMode>(REPORT_PREVIEW ? 'ack_unconfirmed' : 'off');
   const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
   const [enableGuiConversion, setEnableGuiConversion] = useState(false);
   const [enableAudioReencode, setEnableAudioReencode] = useState(false);
@@ -221,6 +224,7 @@ export default function Converter({
       trackEvent('file_rejected', {
         stage: 'extension_check',
         reason: 'unsupported_extension',
+        pack_load: 'unknown',
         ext_class: getExtClass(selectedFile.name),
         input_method: inputMethod,
         ...(selectedFile.size > 0 ? { size_tier: getSizeTier(selectedFile.size) } : {}),
@@ -235,6 +239,7 @@ export default function Converter({
     trackEvent('file_rejected', {
       stage: 'extension_check',
       reason: 'empty_drop',
+      pack_load: 'unknown',
       ext_class: 'folder_or_none',
       input_method: 'drop',
     });
@@ -265,11 +270,13 @@ export default function Converter({
     fileBufferRef.current = null;
 
     const loadZipAndIcon = async () => {
+      let packLoad: PackLoadBand = file.size >= LARGE_PACK_BYTES ? 'large' : 'unknown';
       try {
         const rawBuffer = await file.arrayBuffer();
         if (!isMounted || attemptSeq !== attemptSeqRef.current) return;
 
         const preview = inspectZipPreview(rawBuffer);
+        packLoad = isLargePack(preview) ? 'large' : 'standard';
         const input = inspectPack(preview);
         if (input.editions.length === 1 && !(input.editions[0] === 'java' ? input.javaChoices : input.bedrockChoices).length) {
           throw new Error('UNSUPPORTED_PACK_VERSION');
@@ -278,7 +285,7 @@ export default function Converter({
         if (file.size <= MAX_PRELOAD_BUFFER_BYTES) {
           fileBufferRef.current = rawBuffer;
         }
-        if (isLargePack(preview)) {
+        if (packLoad === 'large') {
           const { entryCount, expandedSizeBytes, archiveSizeBytes } = preview;
           // Match the phone layout in either orientation, not a narrow mouse window.
           const mobile = window.matchMedia('(pointer: coarse) and (hover: none)').matches &&
@@ -301,6 +308,7 @@ export default function Converter({
         const isSubpackGuidance =
           code === 'SUBPACK_REQUIRED' || code === 'SUBPACK_INVALID' || code === 'SUBPACK_MISSING';
 
+        if (limit && limit !== 'compression_ratio') packLoad = 'large';
         // Capture safe frozen snapshot BEFORE clearing inputs
         let rejectCtx: LastConversion | null = null;
         if (!isNotFound && !isSubpackGuidance) {
@@ -326,6 +334,7 @@ export default function Converter({
             attemptId: createAttemptId(),
             source: limit ? 'limit_rejected' : 'archive_invalid',
             stage: 'preview',
+            packLoad,
             reason,
             detail,
             sizeBand: getSizeBand(file.size),
@@ -356,7 +365,8 @@ export default function Converter({
         }
         trackEvent('file_rejected', {
           stage: limit ? 'safety_limit' : packError ? 'pack_validation' : 'archive_parse',
-          reason: limit === 'too_many_entries' ? 'too_many_files' : limit ?? (packError ? (code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack') : 'corrupt_or_unreadable'),
+          pack_load: packLoad,
+          reason: limit ?? (packError ? (code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack') : 'corrupt_or_unreadable'),
           ext_class: getExtClass(file.name),
           input_method: lastInputMethodRef.current,
           size_tier: getSizeTier(file.size),
@@ -439,22 +449,10 @@ export default function Converter({
     };
   }, [downloadUrl]);
 
-  const startConversion = async () => {
-    if (!file || !pack || unsupported || isProcessing) return;
-    if (selection?.error) {
-      setError(packErrorMessage(selection.error, t) ?? t.errorInvalidPack);
-      triggerSubpackShake();
-      subpackSelect.current?.focus();
-      return;
-    }
-    setIsProcessing(true);
-    setProgress(null);
-    setError(null);
-    setErrorContext(null);
-    const attemptSeq = ++attemptSeqRef.current;
-    const startTime = Date.now();
-
-    // Freeze source/target snapshot metadata at conversion start (handoff: never re-read live selects later)
+  // A full report can be opened before converting or after a clean download.
+  // Keep only the selected versions unless a result needs actual diagnostics.
+  const versionFields = useMemo(() => {
+    if (!pack || unsupported) return null;
     const snapSrcEd: ReportEdition = fromJava ? 'java' : 'bedrock';
     const snapDstEd: ReportEdition = direction.endsWith('java') ? 'java' : 'bedrock';
     const snapDstVer = direction.endsWith('java') ? selectedJavaVersion : selectedBedrockVersion;
@@ -475,7 +473,7 @@ export default function Converter({
       if (manualJava) {
         snapSourceBasis = 'manual';
         snapSrcVer = manualJava;
-        snapReferenceVersion = pack.javaDefault?.id;
+        snapReferenceVersion = manualJava;
       } else if (pack.javaDefault) {
         snapSourceBasis = 'format_candidate';
         snapSrcVer = pack.javaDefault.id;
@@ -489,11 +487,46 @@ export default function Converter({
         snapReferenceVersion = bedrockSource.schemaId;
       } else if (pack.bedrockDeclared && pack.engine) {
         snapSourceBasis = 'minimum';
-        snapSrcVer = bedrockSource.schemaId ?? '';
+        snapSrcVer = bedrockSource.unlisted ? '' : bedrockSource.schemaId ?? '';
         snapReferenceVersion = bedrockSource.schemaId;
       }
     }
 
+    return {
+      sourceEdition: snapSrcEd,
+      sourceVersion: snapSrcVer,
+      targetEdition: snapDstEd,
+      targetVersion: snapDstVer,
+      declaredFormat: snapDeclaredFormat,
+      declaredMinimum: snapDeclaredMinimum,
+      sourceBasis: snapSourceBasis,
+      referenceVersion: snapReferenceVersion,
+    };
+  }, [pack, unsupported, fromJava, direction, selectedJavaVersion, selectedBedrockVersion,
+      manualJava, manualBedrock, bedrockSource.schemaId, bedrockSource.unlisted]);
+
+  useEffect(() => {
+    if (!versionFields || errorContext || report) return;
+    const selection: ReportSelection = { source: 'selection', ...versionFields };
+    try { sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(selection)); } catch { /* storage disabled */ }
+  }, [versionFields, errorContext, report]);
+
+  const startConversion = async () => {
+    if (!file || !pack || !versionFields || isProcessing) return;
+    if (selection?.error) {
+      setError(packErrorMessage(selection.error, t) ?? t.errorInvalidPack);
+      triggerSubpackShake();
+      subpackSelect.current?.focus();
+      return;
+    }
+    setIsProcessing(true);
+    setProgress(null);
+    setError(null);
+    setErrorContext(null);
+    const attemptSeq = ++attemptSeqRef.current;
+    const startTime = Date.now();
+
+    const packLoad = load?.status === 'large' ? 'large' : 'standard';
     const freezeSnapshot = (
       log: string,
       opts: {
@@ -509,6 +542,7 @@ export default function Converter({
         ? `${log.slice(0, MAX_LOG_CHARS)}\n... [truncated ${log.length - MAX_LOG_CHARS} chars]`
         : log;
       const payload: LastConversion = {
+        packLoad,
         attemptId: createAttemptId(),
         source: opts.source,
         stage: opts.stage,
@@ -517,14 +551,7 @@ export default function Converter({
         sizeBand: getSizeBand(file.size),
         countBand: typeof opts.fileCount === 'number' ? getCountBand(opts.fileCount) : 'unknown',
         countKind: typeof opts.fileCount === 'number' ? 'target' : 'unknown',
-        sourceEdition: snapSrcEd,
-        sourceVersion: snapSrcVer,
-        targetEdition: snapDstEd,
-        targetVersion: snapDstVer,
-        declaredFormat: snapDeclaredFormat,
-        declaredMinimum: snapDeclaredMinimum,
-        sourceBasis: snapSourceBasis,
-        referenceVersion: snapReferenceVersion,
+        ...versionFields,
         direction: `${direction} (java ${selectedJavaVersion}, bedrock ${selectedBedrockVersion})`,
         fileName: file.name,
         fileSize: file.size,
@@ -547,6 +574,7 @@ export default function Converter({
     };
 
     trackEvent('conversion_start', {
+      pack_load: packLoad,
       direction,
       java_version: selectedJavaVersion,
       bedrock_version: selectedBedrockVersion,
@@ -633,6 +661,7 @@ export default function Converter({
           }
         );
         trackEvent('conversion_failed', {
+          pack_load: packLoad,
           direction,
           java_version: selectedJavaVersion,
           bedrock_version: selectedBedrockVersion,
@@ -668,12 +697,11 @@ export default function Converter({
             fileCount: result.report.totalFiles,
           }
         );
-      } else {
-        try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
       }
 
       const safety = analyzeReportSafety(result.report);
       trackEvent('conversion_success', {
+        pack_load: packLoad,
         direction,
         java_version: selectedJavaVersion,
         bedrock_version: selectedBedrockVersion,
@@ -727,12 +755,13 @@ export default function Converter({
         lastWorkerAttempt;
 
       trackEvent('conversion_failed', {
+        pack_load: packLoad,
         direction,
         java_version: selectedJavaVersion,
         bedrock_version: selectedBedrockVersion,
         ...sameEditionSourceVersions,
         error_category: errorCategory,
-        error_message: getConversionErrorMessageForAnalytics(err, file.name),
+        error_message: getConversionErrorMessageForAnalytics(err),
         opt_audio_reencode: enableAudioReencode,
         size_tier: getSizeTier(file.size),
         worker_crash_reason: getWorkerCrashReasonForAnalytics(workerDiag?.worker_crash_reason),
@@ -829,6 +858,7 @@ export default function Converter({
     if (file && !report && !isProcessing) {
       trackEvent('file_abandoned', {
         reason: 'manual_reset',
+        pack_load: load?.status === 'large' || file.size >= LARGE_PACK_BYTES ? 'large' : pack ? 'standard' : 'unknown',
         has_warning: !!warning || load?.status === 'large',
       });
     }
@@ -1047,6 +1077,7 @@ export default function Converter({
             ) : null}
             quickReportSlot={showQuickReport && errorContext ? (
               <QuickReport
+                key={errorContext.attemptId + devQuickMock}
                 lang={initialLang}
                 context={errorContext}
                 fullReportHref={reportEntryHref}
@@ -1063,22 +1094,22 @@ export default function Converter({
             t={t}
           />
 
-          {import.meta.env.DEV && showQuickReport && (
-            <aside className="report-dev-bar" aria-label="Quick report preview mock">
+          {REPORT_PREVIEW && showQuickReport && (
+            <aside className="report-dev-bar" aria-label={rs.testOnly}>
               <div className="report-dev-row">
-                <span className="report-dev-label">DEV クイック報告モック7状態（外部送信なし）</span>
+                <span className="report-dev-label">{rs.testOnly}</span>
                 <select
                   className="report-dev-select"
-                  aria-label="Mock quick submit result"
+                  aria-label={rs.testOnly}
                   value={devQuickMock}
                   onChange={(e) => setDevQuickMock(e.target.value as MockSubmitMode)}
                 >
-                  <option value="confirmed">confirmed（受領票で確認）</option>
-                  <option value="ack_unconfirmed">ack_unconfirmed（応答あり・未照合）</option>
-                  <option value="unknown">unknown（タイムアウト・結果不明）</option>
-                  <option value="rejected">rejected（保存前拒否・再試行時刻）</option>
-                  <option value="pending">pending（同期ロック固定）</option>
-                  <option value="invalidated">invalidated（別試行で失効）</option>
+                  <option value="confirmed">{rs.srConfirmed} confirmed</option>
+                  <option value="ack_unconfirmed">{rs.srAckUnconfirmed} ack_unconfirmed</option>
+                  <option value="unknown">{rs.srUnknown} unknown</option>
+                  <option value="rejected">{rs.srRejected} rejected</option>
+                  <option value="pending">{rs.submitting} pending</option>
+                  <option value="invalidated">{rs.srInvalidated} invalidated</option>
                 </select>
               </div>
             </aside>

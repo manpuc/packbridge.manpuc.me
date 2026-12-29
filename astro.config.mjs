@@ -34,6 +34,10 @@ export default defineConfig({
   })],
   site: 'https://packbridge.manpuc.me',
   vite: {
+    // Preview deployments exercise report states locally and must never send real reports.
+    define: {
+      'import.meta.env.PB_REPORT_PREVIEW': JSON.stringify(process.env.VERCEL_ENV === 'preview'),
+    },
     server: {
       // ngrok 経由でスマホ実機から dev を確認するためのホスト許可
       allowedHosts: ['.ngrok-free.app', '.ngrok-free.dev', '.ngrok.app', '.ngrok.io'],

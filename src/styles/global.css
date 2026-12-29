@@ -2310,7 +2310,8 @@ footer {
 }
 
 .report-dev-select {
-  min-height: 36px;
+  max-width: 100%;
+  min-height: 44px;
   padding: 4px 10px;
   border: none;
   border-radius: var(--radius-sm);
@@ -2328,7 +2329,7 @@ footer {
 }
 
 .report-dev-btn {
-  min-height: 36px;
+  min-height: 44px;
   padding: 4px 12px;
   border: none;
   border-radius: var(--radius-full);
