@@ -69,32 +69,45 @@ describe('update notice', () => {
   it('serializes stale tabs without Web Locks and waits for the transaction to commit', async () => {
     const read = { result: undefined as string | undefined, onsuccess: () => {} };
     const put = vi.fn();
-    const tx = { objectStore: () => ({ get: () => read, put }), oncomplete: () => {}, onabort: () => {} };
+    const tx = {
+      objectStore: () => ({ get: () => read, put }),
+      oncomplete: () => {}, onabort: () => {}, onerror: () => {},
+    };
     const db = { transaction: vi.fn(() => tx), close: vi.fn() };
     const open = { result: db, onsuccess: () => {} };
     vi.stubGlobal('indexedDB', { open: () => open });
     try {
       // Each transaction sees the preceding commit, but each tab reads a stale 1.6.10.
       const tabs = [
-        ['1.7.0', 'departed'], ['1.7.0', 'abort'], ['1.7.0', 'win'],
+        ['1.7.0', 'departed'], ['1.7.0', 'error'], ['1.7.0', 'abort'], ['1.7.0', 'hidden'],
         ['1.7.0', 'duplicate'], ['1.6.11', 'rollback'], ['1.8.0', 'win'],
       ] as const;
       for (const [current, outcome] of tabs) {
-        const expected = outcome === 'win';
+        const expected = outcome === 'win' || outcome === 'hidden';
+        let visible = outcome !== 'departed';
         const local = storage('1.6.10');
         const done = vi.fn();
-        const pending = reserveFallbackUpdate(current, () => outcome !== 'departed')
+        const pending = reserveFallbackUpdate(current, () => visible)
           .then(won => won && claimUpdate(local, current)).then(done);
         open.onsuccess();
-        read.onsuccess();
+        if (outcome === 'error') tx.onerror();
+        read.onsuccess?.();
+        if (outcome === 'hidden') visible = false; // The write is already queued.
         await Promise.resolve();
         expect(done).not.toHaveBeenCalled();
         expect(local.getItem(LAST_SEEN_KEY)).toBe('1.6.10');
         expect(put).toHaveBeenCalledTimes(expected || outcome === 'abort' ? 1 : 0);
         if (expected) read.result = put.mock.calls[0][0];
         put.mockClear();
-        if (outcome === 'abort') tx.onabort();
-        else tx.oncomplete();
+        if (outcome === 'abort' || outcome === 'error') {
+          tx.onabort();
+          tx.oncomplete(); // A late completion cannot turn a failed reservation into a win.
+          await expect(pending).rejects.toThrow();
+          expect(done).not.toHaveBeenCalled();
+          expect(local.getItem(LAST_SEEN_KEY)).toBe('1.6.10');
+          continue;
+        }
+        tx.oncomplete();
         await pending;
         expect(done).toHaveBeenCalledWith(expected);
         expect(local.getItem(LAST_SEEN_KEY)).toBe(expected ? current : '1.6.10');
@@ -102,6 +115,35 @@ describe('update notice', () => {
       expect(db.transaction).toHaveBeenCalledWith(expect.any(String), 'readwrite');
       expect(db.close).toHaveBeenCalledTimes(tabs.length);
       expect(read.result).toBe('1.8.0');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['blocked', 'error', 'upgrade'] as const)('abandons a failed open (%s) even if it resumes', async reason => {
+    const abort = vi.fn();
+    const db = { close: vi.fn(), transaction: vi.fn(), createObjectStore: vi.fn(() => { throw new Error(); }) };
+    const open = {
+      result: db, transaction: reason === 'upgrade' ? { abort } : null, onblocked: () => {}, onerror: () => {},
+      onupgradeneeded: () => {}, onsuccess: () => {},
+    };
+    vi.stubGlobal('indexedDB', { open: () => open });
+    try {
+      const pending = reserveFallbackUpdate('1.7.0', () => true);
+      if (reason === 'blocked') open.onblocked();
+      if (reason === 'error') open.onerror();
+      if (reason === 'upgrade') open.onupgradeneeded();
+      // No need to wait for the blocking tab to close before releasing the page.
+      await expect(Promise.race([pending, Promise.resolve('still waiting')])).rejects.toThrow();
+      if (reason === 'blocked') {
+        open.transaction = { abort };
+        open.onupgradeneeded();
+        expect(db.createObjectStore).not.toHaveBeenCalled();
+      }
+      expect(abort).toHaveBeenCalledTimes(reason === 'error' ? 0 : 1);
+      open.onsuccess();
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(db.close).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
     }

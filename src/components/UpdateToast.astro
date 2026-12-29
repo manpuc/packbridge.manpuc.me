@@ -29,6 +29,8 @@ const copy = changelog[lang];
 <script>
 	import { claimUpdate, compareVersions, LAST_SEEN_KEY, reserveFallbackUpdate } from "@/lib/updates";
 
+	const packSelected = () => document.querySelector(".converter-card:not(.is-empty)");
+
 	function display(toast: HTMLElement, release?: () => void) {
 		const slot = toast.parentElement!;
 		const listeners = new AbortController();
@@ -44,7 +46,7 @@ const copy = changelog[lang];
 
 		function place() {
 			// Leave the converter unobstructed once a pack has been selected.
-			if (document.querySelector(".converter-card:not(.is-empty)")) return close();
+			if (packSelected()) return close();
 			const edge = slot.getBoundingClientRect();
 			let bottom = edge.bottom;
 			for (const panel of document.querySelectorAll<HTMLElement>(".in-app-notice, .lang-suggestion-toast")) {
@@ -102,12 +104,16 @@ const copy = changelog[lang];
 				let left = false;
 				const leave = () => { left = true; };
 				window.addEventListener("pagehide", leave);
+				document.addEventListener("astro:before-swap", leave);
 				try {
-					const active = () => !left && toast.isConnected && !document.hidden;
-					const won = await reserveFallbackUpdate(version, active);
+					const active = () => !left && toast.isConnected && !packSelected();
+					const won = await reserveFallbackUpdate(version, () => active() && !document.hidden);
+					// A committed reservation belongs to this page even if another tab now has focus.
+					// Keep the notice mounted for the return, with the usual dismissal listeners.
 					if (won && active() && claim()) display(toast);
 				} finally {
 					window.removeEventListener("pagehide", leave);
+					document.removeEventListener("astro:before-swap", leave);
 				}
 			}
 		} catch {

@@ -36,17 +36,34 @@ export function claimUpdate(
   }
 }
 
+// A blocked open cannot be cancelled. Detach the page callbacks, abort a current
+// or later upgrade (never commit an empty database), and close any late result.
+function discardOpen(open: IDBOpenDBRequest) {
+  const abortUpgrade = () => {
+    try { open.transaction?.abort(); } catch { /* Already aborting. */ }
+  };
+  open.onblocked = open.onerror = null;
+  open.onupgradeneeded = abortUpgrade;
+  open.onsuccess = () => open.result.close();
+  abortUpgrade();
+}
+
 // Tabs without Web Locks can read stale localStorage. Overlapping readwrite
 // transactions run in order, and only the latest reserved version is retained.
 export function reserveFallbackUpdate(current: string, active: () => boolean): Promise<boolean> {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const open = indexedDB.open(LAST_SEEN_KEY);
-    open.onerror = () => resolve(false);
+    const abandon = () => {
+      discardOpen(open);
+      reject(new Error('Update notice storage unavailable'));
+    };
+    open.onblocked = open.onerror = abandon;
     open.onupgradeneeded = () => {
       try {
+        if (!active()) return open.transaction?.abort();
         open.result.createObjectStore('notice');
       } catch {
-        resolve(false);
+        abandon();
       }
     };
     open.onsuccess = () => {
@@ -56,7 +73,10 @@ export function reserveFallbackUpdate(current: string, active: () => boolean): P
         const store = tx.objectStore('notice');
         const read = store.get('version');
         let reserved = false;
-        tx.onabort = () => resolve(false);
+        tx.onerror = tx.onabort = () => {
+          read.onsuccess = null;
+          reject(tx.error ?? new Error('Update notice reservation failed'));
+        };
         tx.oncomplete = () => resolve(reserved);
         read.onsuccess = () => {
           const last: unknown = read.result;
@@ -65,12 +85,12 @@ export function reserveFallbackUpdate(current: string, active: () => boolean): P
             if (!active()) return;
             store.put(current, 'version');
             reserved = true;
-          } catch {
-            resolve(false);
+          } catch (error) {
+            reject(error);
           }
         };
-      } catch {
-        resolve(false);
+      } catch (error) {
+        reject(error);
       } finally {
         db.close();
       }
