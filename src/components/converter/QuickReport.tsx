@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from '@/components/ui/Icons';
+import { ReportPrivacy, ReportRecovery } from '@/components/ReportFeedback';
 import type { Language } from '@/lib/i18n';
-import { APP_VERSION, getReportStrings, termsHref } from '@/lib/i18n/report';
+import { APP_VERSION, getReportStrings } from '@/lib/i18n/report';
 import {
   buildQuickSnapshotPayload,
   deriveDirection,
@@ -51,7 +52,6 @@ export function QuickReport({
   const activeAttemptRef = useRef(context.attemptId);
   const timerRef = useRef<number | null>(null);
   const statusHeadingRef = useRef<HTMLParagraphElement | null>(null);
-  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setCoarseEnv(getCoarseEnv());
@@ -164,13 +164,11 @@ export function QuickReport({
         } else if (effectiveMock === 'rejected') {
           setRetryAfterSec(30);
           setSubmitState('rejected');
-          requestAnimationFrame(() => retryBtnRef.current?.focus());
         } else if (effectiveMock === 'invalidated') {
           setSubmitState('invalidated');
           requestAnimationFrame(() => statusHeadingRef.current?.focus());
         } else {
           setSubmitState(effectiveMock);
-          requestAnimationFrame(() => retryBtnRef.current?.focus());
         }
       }, 550);
       return;
@@ -182,14 +180,8 @@ export function QuickReport({
     if (activeAttemptRef.current !== sendAttemptId) return;
     inFlightRef.current = false;
 
-    if (outcome.status === 'rejected') {
-      setRetryAfterSec(outcome.retryAfterSec);
-      setSubmitState('rejected');
-      requestAnimationFrame(() => retryBtnRef.current?.focus());
-    } else {
-      setSubmitState(outcome.status);
-      requestAnimationFrame(() => retryBtnRef.current?.focus());
-    }
+    if (outcome.status === 'rejected') setRetryAfterSec(outcome.retryAfterSec);
+    setSubmitState(outcome.status);
   };
 
   const copyQuick = async () => {
@@ -267,28 +259,27 @@ export function QuickReport({
             {context.reason === 'zero_converted' ? s.quickTitleZeroConverted : s.quickTitle}
           </h2>
           <p id="pb-quick-lead" className="pb-quick-lead">
-            {s.quickLead}{' '}{s.quickTransportNote}{' '}
-            <a href={`${termsHref(lang)}#bug-report-privacy`} className="report-inline-link">
-              {s.quickDetailLink}
-            </a>
+            {s.quickLead}
           </p>
         </div>
 
         <div className="report-disclosure-group">
         <button
           type="button"
+          id="pb-quick-detail-toggle"
           className="report-disclosure-btn"
           aria-expanded={showDetails}
           aria-controls="pb-quick-detail-panel"
           onClick={() => setShowDetails((prev) => !prev)}
         >
-          <span>{s.quickDetailToggle}</span>
+          <span>{s.disclosureLabel}</span>
           <span className="t-acc-chevron" data-open={showDetails ? 'true' : 'false'}>
             <ChevronDown size={16} aria-hidden="true" />
           </span>
         </button>
 
         <div id="pb-quick-detail-panel" className="report-disclosure-body" hidden={!showDetails}>
+          <ReportPrivacy lang={lang} />
           <ul className="pb-quick-list">
             <li>
               <span className="pb-quick-key">{s.quickKeyDiag}:</span>{' '}
@@ -398,100 +389,16 @@ export function QuickReport({
         </div>
       )}
 
-      {submitState === 'ack_unconfirmed' && (
-        <div className="report-status-panel is-unconfirmed">
-          <div className="report-status-copy">
-            <p className="report-status-heading">
-              <span className="report-sr-only">{s.srAckUnconfirmed}</span>
-              {s.ackUnconfirmedTitle}
-            </p>
-            <p className="report-status-body">{s.ackUnconfirmedBody}</p>
-          </div>
-          <div className="report-status-actions">
-            <div className="report-status-actions-left">
-              <button type="button" className="report-pill-tonal" onClick={copyQuick}>
-                {s.copyReport}
-              </button>
-              <button type="button" className="report-pill-tonal" onClick={saveQuick}>
-                {s.downloadReport}
-              </button>
-            </div>
-            <button
-              ref={retryBtnRef}
-              type="button"
-              className="report-pill-primary"
-              onClick={() => void handleSubmit()}
-            >
-              {s.resendAnyway}
-            </button>
-          </div>
-          {feedback && <p className="report-inline-feedback">{feedback}</p>}
-        </div>
-      )}
-
-      {submitState === 'unknown' && (
-        <div className="report-status-panel is-unconfirmed">
-          <div className="report-status-copy">
-            <p className="report-status-heading">
-              <span className="report-sr-only">{s.srUnknown}</span>
-              {s.unknownTitle}
-            </p>
-            <p className="report-status-body">{s.unknownBody}</p>
-          </div>
-          <div className="report-status-actions">
-            <div className="report-status-actions-left">
-              <button type="button" className="report-pill-tonal" onClick={copyQuick}>
-                {s.copyReport}
-              </button>
-              <button type="button" className="report-pill-tonal" onClick={saveQuick}>
-                {s.downloadReport}
-              </button>
-            </div>
-            <button
-              ref={retryBtnRef}
-              type="button"
-              className="report-pill-primary"
-              onClick={() => void handleSubmit()}
-            >
-              {s.resendAnyway}
-            </button>
-          </div>
-          {feedback && <p className="report-inline-feedback">{feedback}</p>}
-        </div>
-      )}
-
-      {submitState === 'rejected' && (
-        <div className="report-status-panel is-failed" role="alert">
-          <div className="report-status-copy">
-            <p className="report-status-heading">
-              <span className="report-sr-only">{s.srRejected}</span>
-              {s.rejectedTitle}
-            </p>
-            <p className="report-status-body">
-              {s.rejectedBody}
-              {retryAfterSec ? ` ${s.rejectedRetryAfter.replace('{sec}', String(retryAfterSec))}` : ''}
-            </p>
-          </div>
-          <div className="report-status-actions">
-            <div className="report-status-actions-left">
-              <button type="button" className="report-pill-tonal" onClick={copyQuick}>
-                {s.copyReport}
-              </button>
-              <button type="button" className="report-pill-tonal" onClick={saveQuick}>
-                {s.downloadReport}
-              </button>
-            </div>
-            <button
-              ref={retryBtnRef}
-              type="button"
-              className="report-pill-primary"
-              onClick={() => void handleSubmit()}
-            >
-              {s.retrySubmit}
-            </button>
-          </div>
-          {feedback && <p className="report-inline-feedback">{feedback}</p>}
-        </div>
+      {(submitState === 'ack_unconfirmed' || submitState === 'unknown' || submitState === 'rejected') && (
+        <ReportRecovery
+          s={s}
+          state={submitState}
+          retryAfterSec={retryAfterSec}
+          feedback={feedback}
+          onCopy={copyQuick}
+          onSave={saveQuick}
+          onRetry={handleSubmit}
+        />
       )}
 
       {submitState === 'invalidated' && (
@@ -530,7 +437,7 @@ export function QuickReport({
           <button
             type="button"
             className="report-pill-primary"
-            aria-describedby="pb-quick-lead"
+            aria-describedby="pb-quick-lead pb-quick-detail-toggle"
             disabled={isPending}
             aria-busy={isPending}
             onClick={() => void handleSubmit()}

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown } from '@/components/ui/Icons';
+import { ReportPrivacy, ReportRecovery } from '@/components/ReportFeedback';
 import type { Language } from '@/lib/i18n';
-import { APP_VERSION, getReportStrings, LAST_CONVERSION_KEY, termsHref } from '@/lib/i18n/report';
+import { APP_VERSION, getReportStrings, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
   buildFullReportPayload,
   CREDIT_NAME_MAX_CHARS,
@@ -142,7 +143,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
   });
 
   const [showAuto, setShowAuto] = useState(false);
-  const [showPreview, setShowPreview] = useState(false);
   const [submitState, setSubmitState] = useState<ReportSubmitState>('ready');
   const [receiptId, setReceiptId] = useState<string | null>(null);
   const [retryAfterSec, setRetryAfterSec] = useState<number | undefined>(undefined);
@@ -166,7 +166,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
   const sendEpochRef = useRef(0);
   const mockTimerRef = useRef<number | null>(null);
   const confirmedHeadingRef = useRef<HTMLHeadingElement | null>(null);
-  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
   const summaryWrapRef = useRef<HTMLDivElement | null>(null);
   const creditWrapRef = useRef<HTMLDivElement | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
@@ -471,12 +470,10 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
         } else if (mockMode === 'rejected') {
           setRetryAfterSec(30);
           setSubmitState('rejected');
-          requestAnimationFrame(() => retryBtnRef.current?.focus());
         } else if (mockMode === 'invalidated') {
           setSubmitState('invalidated');
         } else {
           setSubmitState(mockMode);
-          requestAnimationFrame(() => retryBtnRef.current?.focus());
         }
       }, 600);
       return;
@@ -490,19 +487,13 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     if (outcome.status === 'ack_unconfirmed') {
       try { sessionStorage.setItem(COOLDOWN_KEY, String(Date.now())); } catch { /* storage disabled */ }
     }
-    if (outcome.status === 'rejected') {
-      setRetryAfterSec(outcome.retryAfterSec);
-      setSubmitState('rejected');
-      requestAnimationFrame(() => retryBtnRef.current?.focus());
-    } else {
-      setSubmitState(outcome.status);
-      requestAnimationFrame(() => retryBtnRef.current?.focus());
-    }
+    if (outcome.status === 'rejected') setRetryAfterSec(outcome.retryAfterSec);
+    setSubmitState(outcome.status);
   };
 
   const handleSubmit = (e: React.SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
-    void runSubmit();
+    if (submitState === 'ready') void runSubmit();
   };
 
   const copyFullReport = async () => {
@@ -1057,7 +1048,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
             aria-controls="report-auto-panel"
             onClick={() => setShowAuto((prev) => !prev)}
           >
-            <span>{s.auto}</span>
+            <span>{s.disclosureLabel}</span>
             <span className="report-disclosure-count">{autoCountLabel}</span>
             <span className="t-acc-chevron" data-open={showAuto ? 'true' : 'false'}>
               <ChevronDown size={16} aria-hidden="true" />
@@ -1065,6 +1056,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
           </button>
 
           <div id="report-auto-panel" className="report-disclosure-body" hidden={!showAuto}>
+            <ReportPrivacy lang={lang} />
             <p className="report-hint-v2">{ctx ? s.autoHint : s.autoEmpty}</p>
 
             <ul className="report-attach-list">
@@ -1091,20 +1083,9 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
               <p className="report-hint-v2">{s.truncated}</p>
             )}
 
-            <button
-              type="button"
-              className="report-disclosure-btn"
-              aria-expanded={showPreview}
-              aria-controls="report-preview-panel"
-              onClick={() => setShowPreview((prev) => !prev)}
-            >
-              <span>{s.preview}</span>
-              <span className="t-acc-chevron" data-open={showPreview ? 'true' : 'false'}>
-                <ChevronDown size={16} aria-hidden="true" />
-              </span>
-            </button>
-            <div id="report-preview-panel" hidden={!showPreview}>
-              <pre className="report-code-box">{fullReportText}</pre>
+            <div id="report-preview-panel">
+              <p className="report-hint-v2" id="report-preview-label">{s.preview}</p>
+              <pre className="report-code-box" role="region" tabIndex={0} aria-labelledby="report-preview-label">{fullReportText}</pre>
             </div>
 
             {submitState === 'ready' && (
@@ -1142,12 +1123,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
               setContact(e.target.value);
             }}
           />
-          <p id="report-transport-note" className="pb-quick-meta-note">
-            <span>{s.quickTransportNote}</span>{' '}
-            <a href={`${termsHref(lang)}#bug-report-privacy`} className="report-inline-link">
-              {s.storagePolicyLink}
-            </a>
-          </p>
         </div>
 
         {validationNotice && (
@@ -1156,100 +1131,16 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
           </p>
         )}
 
-        {submitState === 'ack_unconfirmed' && (
-          <div className="report-status-panel is-unconfirmed">
-            <div className="report-status-copy">
-              <p className="report-status-heading">
-                <span className="report-sr-only">{s.srAckUnconfirmed}</span>
-                {s.ackUnconfirmedTitle}
-              </p>
-              <p className="report-status-body">{s.ackUnconfirmedBody}</p>
-            </div>
-            <div className="report-status-actions">
-              <div className="report-status-actions-left">
-                <button type="button" className="report-pill-tonal" onClick={copyFullReport}>
-                  {s.copyReport}
-                </button>
-                <button type="button" className="report-pill-tonal" onClick={downloadFullReport}>
-                  {s.downloadReport}
-                </button>
-              </div>
-              <button
-                ref={retryBtnRef}
-                type="button"
-                className="report-pill-primary"
-                onClick={() => void runSubmit()}
-              >
-                {s.resendAnyway}
-              </button>
-            </div>
-            {feedback && <p className="report-inline-feedback">{feedback}</p>}
-          </div>
-        )}
-
-        {submitState === 'unknown' && (
-          <div className="report-status-panel is-unconfirmed">
-            <div className="report-status-copy">
-              <p className="report-status-heading">
-                <span className="report-sr-only">{s.srUnknown}</span>
-                {s.unknownTitle}
-              </p>
-              <p className="report-status-body">{s.unknownBody}</p>
-            </div>
-            <div className="report-status-actions">
-              <div className="report-status-actions-left">
-                <button type="button" className="report-pill-tonal" onClick={copyFullReport}>
-                  {s.copyReport}
-                </button>
-                <button type="button" className="report-pill-tonal" onClick={downloadFullReport}>
-                  {s.downloadReport}
-                </button>
-              </div>
-              <button
-                ref={retryBtnRef}
-                type="button"
-                className="report-pill-primary"
-                onClick={() => void runSubmit()}
-              >
-                {s.resendAnyway}
-              </button>
-            </div>
-            {feedback && <p className="report-inline-feedback">{feedback}</p>}
-          </div>
-        )}
-
-        {submitState === 'rejected' && (
-          <div className="report-status-panel is-failed" role="alert">
-            <div className="report-status-copy">
-              <p className="report-status-heading">
-                <span className="report-sr-only">{s.srRejected}</span>
-                {s.rejectedTitle}
-              </p>
-              <p className="report-status-body">
-                {s.rejectedBody}
-                {retryAfterSec ? ` ${s.rejectedRetryAfter.replace('{sec}', String(retryAfterSec))}` : ''}
-              </p>
-            </div>
-            <div className="report-status-actions">
-              <div className="report-status-actions-left">
-                <button type="button" className="report-pill-tonal" onClick={copyFullReport}>
-                  {s.copyReport}
-                </button>
-                <button type="button" className="report-pill-tonal" onClick={downloadFullReport}>
-                  {s.downloadReport}
-                </button>
-              </div>
-              <button
-                ref={retryBtnRef}
-                type="button"
-                className="report-pill-primary"
-                onClick={() => void runSubmit()}
-              >
-                {s.retrySubmit}
-              </button>
-            </div>
-            {feedback && <p className="report-inline-feedback">{feedback}</p>}
-          </div>
+        {(submitState === 'ack_unconfirmed' || submitState === 'unknown' || submitState === 'rejected') && (
+          <ReportRecovery
+            s={s}
+            state={submitState}
+            retryAfterSec={retryAfterSec}
+            feedback={feedback}
+            onCopy={copyFullReport}
+            onSave={downloadFullReport}
+            onRetry={runSubmit}
+          />
         )}
 
         {submitState === 'invalidated' && (
@@ -1286,7 +1177,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
               id="report-submit"
               type="submit"
               className="report-pill-primary is-full"
-              aria-describedby="report-transport-note"
+              aria-describedby="report-auto-toggle"
               disabled={isPending}
               aria-busy={isPending}
             >
