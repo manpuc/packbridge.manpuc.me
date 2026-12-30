@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from '@/components/ui/Icons';
-import { ReportPrivacy, ReportRecovery } from '@/components/ReportFeedback';
+import { ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
 import type { Language } from '@/lib/i18n';
 import { APP_VERSION, getReportStrings } from '@/lib/i18n/report';
 import {
@@ -43,7 +43,7 @@ export function QuickReport({
   const [submitState, setSubmitState] = useState<ReportSubmitState>('ready');
   const [receiptId, setReceiptId] = useState<string | null>(null);
   const [receiptCopied, setReceiptCopied] = useState(false);
-  const [retryAfterSec, setRetryAfterSec] = useState<number | undefined>(undefined);
+  const { retryAfterSec, setRetryAfterSec } = useReportRetry();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copyFallbackOpen, setCopyFallbackOpen] = useState(false);
 
@@ -72,7 +72,6 @@ export function QuickReport({
     inFlightRef.current = false;
     setReceiptId(null);
     setReceiptCopied(false);
-    setRetryAfterSec(undefined);
     setFeedback(null);
     setCopyFallbackOpen(false);
     setSubmitState(wasPending ? 'invalidated' : 'ready');
@@ -141,14 +140,13 @@ export function QuickReport({
 
   const handleSubmit = async () => {
     // Synchronous lock before any async work prevents double-submit
-    if (inFlightRef.current || submitState === 'invalidated' || submitState === 'confirmed') return;
+    if (inFlightRef.current || retryAfterSec > 0 || submitState === 'invalidated' || submitState === 'confirmed') return;
     inFlightRef.current = true;
 
     const sendAttemptId = context.attemptId;
     const frozenPayload = buildQuickSnapshotPayload(context, coarseEnv);
 
     setFeedback(null);
-    setRetryAfterSec(undefined);
     setSubmitState('pending');
 
     if (REPORT_PREVIEW) {
@@ -424,6 +422,9 @@ export function QuickReport({
         />
       )}
 
+      {showConsentRow && retryAfterSec > 0 && (
+        <p className="pb-quick-meta-note" id="pb-quick-wait">{s.rejectedRetryAfter.replace('{sec}', String(retryAfterSec))}</p>
+      )}
       {showConsentRow ? (
         <div className="pb-quick-actions">
           <a
@@ -437,8 +438,8 @@ export function QuickReport({
           <button
             type="button"
             className="report-pill-primary"
-            aria-describedby="pb-quick-lead pb-quick-detail-toggle"
-            disabled={isPending}
+            aria-describedby={retryAfterSec > 0 ? 'pb-quick-lead pb-quick-detail-toggle pb-quick-wait' : 'pb-quick-lead pb-quick-detail-toggle'}
+            disabled={isPending || retryAfterSec > 0}
             aria-busy={isPending}
             onClick={() => void handleSubmit()}
           >

@@ -13,6 +13,8 @@ import {
   isValidReportSelection,
   maskLogForReport,
   submitReportOnce,
+  retryAfterSeconds,
+  reportContextForEntry,
   validateCreditDisplayName,
   type LastConversion,
   type QuickReportLabels,
@@ -421,4 +423,65 @@ describe('report context before errors or after a clean conversion', () => {
     'rejects inconsistent selection %j', fields => {
       expect(isValidReportSelection({ ...selected, ...fields })).toBe(false);
     });
+});
+
+describe('report throttling and context handoff', () => {
+  const now = Date.UTC(2026, 11, 30, 14, 59, 40, 700);
+
+  it.each([
+    ['0019', 19],
+    ['0', 0],
+    ['Wed, 30 Dec 2026 15:00:00 GMT', 20],
+    ['Wednesday, 30-Dec-26 15:00:00 GMT', 20],
+    ['Wed Dec 30 15:00:00 2026', 20],
+    ['Wed, 30 Dec 2026 14:59:40 GMT', 0],
+    ['Wed, 30 Dec 2026 14:59:41 GMT', 1],
+    ['Sunday, 06-Nov-94 08:49:37 GMT', 0],
+    ['Thu, 31 Feb 2028 15:00:00 GMT', undefined],
+    ['Wed, 30 Dec 2026 15:00:00', undefined],
+    ['2026-12-30', undefined], ['-1', undefined], ['1.5', undefined], ['1e2', undefined],
+    ['9'.repeat(80), undefined], ['invalid', undefined], [null, undefined],
+  ] as const)('handles Retry-After %s without guessing a delay', (header, wait) => {
+    expect(retryAfterSeconds(header, now)).toBe(wait);
+  });
+
+  it('accepts the server deadline without automatically resending', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', {
+      status: 429, headers: { 'Retry-After': 'Wed, 30 Dec 2026 15:00:00 GMT' },
+    }));
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      expect(await submitReportOnce({ summary: 'test' }, { fetchImpl, isOnline: () => true })).toEqual({
+        status: 'rejected', reason: 'rate_limited', retryAfterSec: 20,
+      });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    } finally {
+      time.mockRestore();
+    }
+  });
+
+  it('never recovers an earlier failure on direct entry or from a query parameter alone', () => {
+    const failed = { ...sampleCtx, source: 'conversion_error' };
+    expect(reportContextForEntry(failed, null)).toBeNull();
+    expect(reportContextForEntry(failed, 'conversion')).toBeNull();
+    for (const from of ['limit', 'conversion']) {
+      const entry = { ...failed, reportEntry: from };
+      expect(reportContextForEntry(entry, from)).toBe(entry);
+      expect(reportContextForEntry(entry, null)).toBeNull();
+      expect(reportContextForEntry(entry, 'external')).toBeNull();
+      expect(reportContextForEntry({ ...entry, attemptId: '' }, from)).toBeNull();
+    }
+  });
+
+  it('can still prefill version fields without implicit diagnostics', () => {
+    const selected = { source: 'selection', sourceEdition: 'java', sourceVersion: '1.21.4',
+      targetEdition: 'bedrock', targetVersion: '1.26.70' };
+    expect(reportContextForEntry(selected, null)).toEqual(selected);
+    const completed = { ...sampleCtx, source: 'conversion_warning', stage: 'complete' };
+    const manual = reportContextForEntry(completed, null);
+    expect(manual).toMatchObject(selected);
+    expect(manual).not.toHaveProperty('log');
+    expect(manual).not.toHaveProperty('fileName');
+    expect(reportContextForEntry({ ...completed, reportEntry: 'conversion' }, 'conversion')?.source).toBe('conversion_warning');
+  });
 });

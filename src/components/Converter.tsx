@@ -124,7 +124,7 @@ export default function Converter({
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [load, setLoad] = useState<PackLoadAssessment | null>(null);
-  const [errorContext, setErrorContext] = useState<LastConversion | null>(null);
+  const [reportContext, setReportContext] = useState<LastConversion | null>(null);
   const [devQuickMock, setDevQuickMock] = useState<MockSubmitMode>(REPORT_PREVIEW ? 'ack_unconfirmed' : 'off');
   const [progress, setProgress] = useState<{ processed: number; total: number } | null>(null);
   const [enableGuiConversion, setEnableGuiConversion] = useState(false);
@@ -165,15 +165,15 @@ export default function Converter({
   }, []);
 
   const clearConvertError = () => {
-    if (errorContext?.stage !== 'convert') return;
+    if (reportContext?.stage !== 'convert') return;
     attemptSeqRef.current += 1;
     setError(null);
-    setErrorContext(null);
+    setReportContext(null);
     try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* storage disabled */ }
   };
 
   const saveRejection = useCallback((context: LastConversion) => {
-    setErrorContext(context);
+    setReportContext(context);
     try { sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(context)); } catch { /* storage disabled */ }
   }, []);
 
@@ -200,7 +200,7 @@ export default function Converter({
     setSourceBedrockVersion(undefined);
     setLoad(null);
     setError(null);
-    setErrorContext(null);
+    setReportContext(null);
     try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
   }, []);
 
@@ -467,10 +467,10 @@ export default function Converter({
       manualJava, manualBedrock, bedrockSource.schemaId, bedrockSource.unlisted]);
 
   useEffect(() => {
-    if (!versionFields || errorContext || report) return;
+    if (!versionFields || reportContext || report) return;
     const selection: ReportSelection = { source: 'selection', ...versionFields };
     try { sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(selection)); } catch { /* storage disabled */ }
-  }, [versionFields, errorContext, report]);
+  }, [versionFields, reportContext, report]);
 
   const startConversion = async () => {
     if (!file || !pack || !versionFields || isProcessing) return;
@@ -483,7 +483,7 @@ export default function Converter({
     setIsProcessing(true);
     setProgress(null);
     setError(null);
-    setErrorContext(null);
+    setReportContext(null);
     const attemptSeq = ++attemptSeqRef.current;
     const startTime = Date.now();
 
@@ -518,9 +518,7 @@ export default function Converter({
         fileSize: file.size,
         log: cappedLog,
       };
-      if (opts.source !== 'conversion_warning') {
-        setErrorContext(payload);
-      }
+      setReportContext(payload);
       try {
         sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(payload));
       } catch { /* ignore */ }
@@ -764,7 +762,7 @@ export default function Converter({
         log: '[DIAG] convert / conversion_error / models_uv',
       };
       setError(t.errorConversion);
-      setErrorContext(sample);
+      setReportContext(sample);
       try {
         sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(sample));
       } catch { /* ignore */ }
@@ -788,7 +786,7 @@ export default function Converter({
         log: '[REJECT] preview / too_many_files / file_cap',
       };
       setError(t.errorArchiveLimit);
-      setErrorContext(sample);
+      setReportContext(sample);
       try {
         sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify(sample));
       } catch { /* ignore */ }
@@ -810,11 +808,20 @@ export default function Converter({
     error === t.errorZeroConverted ||
     isLimitError ||
     isPackRejectError;
-  const showQuickReport = showErrorReport && Boolean(errorContext);
+  const showQuickReport = showErrorReport && Boolean(reportContext);
   const showCompletedReportLink =
     !showQuickReport &&
     Boolean(report && (report.errorCount > 0 || report.skippedCount > 0 || report.details.some((d) => d.warning)));
-  const reportEntryHref = `${reportHref(initialLang)}?from=${isLimitError ? 'limit' : 'conversion'}`;
+  const reportEntry = isLimitError ? 'limit' : 'conversion';
+  const reportEntryHref = reportHref(initialLang) + '?from=' + reportEntry;
+  const openReport = (source: 'error_banner' | 'report_summary') => {
+    if (reportContext) {
+      try {
+        sessionStorage.setItem(LAST_CONVERSION_KEY, JSON.stringify({ ...reportContext, reportEntry }));
+      } catch { /* The form also works without saved context. */ }
+    }
+    trackEvent('report_click', { source });
+  };
 
   const reset = () => {
     if (file && !report && !isProcessing) {
@@ -837,7 +844,7 @@ export default function Converter({
     setReport(null);
     setShowReportDetails(false);
     setError(null);
-    setErrorContext(null);
+    setReportContext(null);
     setProgress(null);
     try { sessionStorage.removeItem(LAST_CONVERSION_KEY); } catch { /* ignore */ }
   };
@@ -1037,16 +1044,14 @@ export default function Converter({
                 t={t}
               />
             ) : null}
-            quickReportSlot={showQuickReport && errorContext ? (
+            quickReportSlot={showQuickReport && reportContext ? (
               <QuickReport
-                key={errorContext.attemptId + devQuickMock}
+                key={reportContext.attemptId + devQuickMock}
                 lang={initialLang}
-                context={errorContext}
+                context={reportContext}
                 fullReportHref={reportEntryHref}
                 devMockMode={devQuickMock}
-                onFullReportClick={() => {
-                  trackEvent('report_click', { source: 'error_banner' });
-                }}
+                onFullReportClick={() => openReport('error_banner')}
               />
             ) : null}
             onFileSelect={handleFile}
@@ -1086,9 +1091,7 @@ export default function Converter({
               data-astro-prefetch="tap"
               className="report-entry"
               id="report-entry"
-              onClick={() => {
-                trackEvent('report_click', { source: 'report_summary' });
-              }}
+              onClick={() => openReport('report_summary')}
             >
               {rs.reportThis}
             </motion.a>

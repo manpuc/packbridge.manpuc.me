@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown } from '@/components/ui/Icons';
-import { ReportPrivacy, ReportRecovery } from '@/components/ReportFeedback';
+import { ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
 import type { Language } from '@/lib/i18n';
 import { APP_VERSION, getReportStrings, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
@@ -15,8 +15,7 @@ import {
   getCoarseEnv,
   getVersionOptions,
   hasSourceEvidence,
-  isValidLastConversion,
-  isValidReportSelection,
+  reportContextForEntry,
   type ReportSelection,
   maskLogForReport,
   REPORT_LOG_SUBMIT_LIMIT,
@@ -145,7 +144,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
   const [showAuto, setShowAuto] = useState(false);
   const [submitState, setSubmitState] = useState<ReportSubmitState>('ready');
   const [receiptId, setReceiptId] = useState<string | null>(null);
-  const [retryAfterSec, setRetryAfterSec] = useState<number | undefined>(undefined);
+  const { retryAfterSec, setRetryAfterSec } = useReportRetry();
   const [touched, setTouched] = useState(false);
   const [validationNotice, setValidationNotice] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -194,7 +193,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     if (submitState === 'ack_unconfirmed' || submitState === 'unknown' || submitState === 'rejected') {
       // A changed draft always requires another explicit submit.
       setSubmitState('ready');
-      setRetryAfterSec(undefined);
     }
   };
 
@@ -234,18 +232,14 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     setCoarseEnv(getCoarseEnv());
     mountTimeRef.current = Date.now();
     try {
+      const from = new URLSearchParams(window.location.search).get('from');
       const raw = sessionStorage.getItem(LAST_CONVERSION_KEY);
       if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (isValidReportSelection(parsed) || isValidLastConversion(parsed)) {
-          applyContext(parsed, true);
-        } else {
-          // Discard malformed / stale storage values per handoff
-          sessionStorage.removeItem(LAST_CONVERSION_KEY);
-        }
+        // Consume once, including malformed or unrelated entries.
+        sessionStorage.removeItem(LAST_CONVERSION_KEY);
+        const entry = reportContextForEntry(JSON.parse(raw), from);
+        if (entry) applyContext(entry, true);
       } else if (import.meta.env.DEV) {
-        // Note: `from` query param alone is neither permission nor consent; in DEV it loads a fictional mock only.
-        const from = new URLSearchParams(window.location.search).get('from');
         if (from === 'conversion') applyContext(DEV_SAMPLE_CONVERSION, true);
         else if (from === 'limit') applyContext(DEV_SAMPLE_LIMIT, true);
       }
@@ -335,12 +329,19 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     [draft, ctx, coarseEnv, include, s, kindLabel, basisLabels]
   );
 
+  const detachDiagnostics = () => {
+    setCtx(null);
+    setInclude(prev => ({ ...prev, diag: false, rawLog: false, file: false }));
+    setCopyFallbackOpen(false);
+  };
+
   // Source / target mutation helpers honoring handoff rules:
   // - Changing one side resets only that side's version & related basis; opposite side preserved.
   // - Clearing source version drops declaredFormat / declaredMinimum / referenceVersion.
   // - User correction switches sourceBasis to 'user_correction' and never secretly re-attaches old inferred data.
   const handleSourceEditionChange = (next: ReportEdition) => {
     markDraftEdited();
+    detachDiagnostics();
     setSourceEdition(next);
     setSourceVersion('');
     setDeclaredFormat(undefined);
@@ -351,6 +352,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
 
   const handleSourceVersionChange = (next: string) => {
     markDraftEdited();
+    if (!next) detachDiagnostics();
     setSourceVersion(next);
     if (!next) {
       setDeclaredFormat(undefined);
@@ -367,33 +369,20 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
 
   const handleTargetEditionChange = (next: ReportEdition) => {
     markDraftEdited();
+    detachDiagnostics();
     setTargetEdition(next);
     setTargetVersion('');
   };
 
   const handleTargetVersionChange = (next: string) => {
     markDraftEdited();
+    if (!next) detachDiagnostics();
     setTargetVersion(next);
-  };
-
-  const clearSourceOnly = () => {
-    markDraftEdited();
-    setSourceEdition('');
-    setSourceVersion('');
-    setSourceBasis(undefined);
-    setDeclaredFormat(undefined);
-    setDeclaredMinimum(undefined);
-    setReferenceVersion(undefined);
-  };
-
-  const clearTargetOnly = () => {
-    markDraftEdited();
-    setTargetEdition('');
-    setTargetVersion('');
   };
 
   const clearConversionPair = () => {
     markDraftEdited();
+    detachDiagnostics();
     setSourceEdition('');
     setSourceVersion('');
     setTargetEdition('');
@@ -407,12 +396,11 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
 
   const runSubmit = async () => {
     // Synchronous lock before first async operation prevents double submit
-    if (inFlightRef.current || submitState === 'invalidated') return;
+    if (inFlightRef.current || retryAfterSec > 0 || submitState === 'invalidated') return;
 
     setTouched(true);
     setValidationNotice(null);
     setFeedback(null);
-    setRetryAfterSec(undefined);
 
     if (!summary.trim()) {
       document.getElementById('report-summary')?.focus();
@@ -542,7 +530,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     inFlightRef.current = false;
     setSubmitState('ready');
     setReceiptId(null);
-    setRetryAfterSec(undefined);
     setSummary('');
     setExpected('');
     setSteps('');
@@ -953,14 +940,14 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
                 <span className="report-conv-auto">{s.autoFilledBadge}</span>
               )}
             </div>
-            {hasAnyConv && !isPending && (
+            {(hasAnyConv || ctx) && !isPending && (
               <div className="report-conv-clear-group">
                 {hasSource && hasTarget && (
                   <>
-                    <button type="button" className="report-clear-link" onClick={clearSourceOnly}>
+                    <button type="button" className="report-clear-link" onClick={() => handleSourceEditionChange('')}>
                       {s.clearSourceBtn}
                     </button>
-                    <button type="button" className="report-clear-link" onClick={clearTargetOnly}>
+                    <button type="button" className="report-clear-link" onClick={() => handleTargetEditionChange('')}>
                       {s.clearTargetBtn}
                     </button>
                   </>
@@ -1168,6 +1155,9 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
 
         {(submitState === 'ready' || submitState === 'pending') && (
           <div className="report-submit-area">
+            {retryAfterSec > 0 && (
+              <p className="report-hint-v2" id="report-wait">{s.rejectedRetryAfter.replace('{sec}', String(retryAfterSec))}</p>
+            )}
             {isPending && (
               <p className="report-hint-v2" aria-busy="true">
                 {s.submittingHint}
@@ -1177,8 +1167,8 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
               id="report-submit"
               type="submit"
               className="report-pill-primary is-full"
-              aria-describedby="report-auto-toggle"
-              disabled={isPending}
+              aria-describedby={retryAfterSec > 0 ? 'report-auto-toggle report-wait' : 'report-auto-toggle'}
+              disabled={isPending || retryAfterSec > 0}
               aria-busy={isPending}
             >
               {isPending && <span className="report-spinner" aria-hidden="true" />}
@@ -1202,6 +1192,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
                 sendEpochRef.current += 1;
                 inFlightRef.current = false;
                 setMockMode(next);
+                setRetryAfterSec(undefined);
                 if (submitState !== 'ready') {
                   if (next === 'confirmed') setReceiptId(generateMockReceiptId());
                   if (next === 'rejected') setRetryAfterSec(30);

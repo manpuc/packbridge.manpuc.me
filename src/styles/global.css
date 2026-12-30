@@ -2758,13 +2758,18 @@ footer {
   transition: background-color var(--duration-quick) ease, color var(--duration-quick) ease;
 }
 
-.report-pill-ghost:hover {
+.report-pill-ghost:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.report-pill-ghost:hover:not(:disabled) {
   background: var(--color-track-bg);
   color: var(--color-text);
   opacity: 1;
 }
 
-.report-pill-ghost:active {
+.report-pill-ghost:active:not(:disabled) {
   transform: scale(0.98);
 }
 

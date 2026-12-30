@@ -75,8 +75,85 @@ export const changelog = {
   close: string;
 }>;
 
+const sectionTitles = {
+  ja: ['新機能・改善', '不具合修正'],
+  en: ['New features and improvements', 'Bug fixes'],
+  ko: ['새 기능 및 개선 사항', '버그 수정'],
+  zh: ['新功能与改进', '问题修复'],
+  tl: ['Mga bagong feature at pagpapahusay', 'Mga naayos na problema'],
+  es: ['Novedades y mejoras', 'Corrección de errores'],
+  fr: ['Nouveautés et améliorations', 'Correctifs'],
+  de: ['Neuerungen und Verbesserungen', 'Fehlerbehebungen'],
+} satisfies Record<Language, [string, string]>;
+
 // Newest first. Keep release notes in Astro frontmatter so future entries never ship to the browser.
 const releases = {
+  '1.7.1': {
+    ja: [
+      '大容量のテクスチャパックへの対応を改善しました。以前はファイル数の制限で変換できなかった一部のパックが変換できるようになりました。',
+      'スマートフォンで負荷の高いパックを変換する前に、確認画面を表示するようになりました。',
+      '変換に失敗したとき、少ない操作でエラーを報告できるようになりました。',
+      '不具合報告に変換元・変換先のバージョンを追加し、報告内容のコピーや保存にも対応しました。',
+      'Java版から統合版への変換時、一部の効果音が正しく変換されない問題を修正しました。',
+      '更新通知や変換ページ、報告画面の表示を改善しました。',
+    ],
+    en: [
+      'Improved support for large texture packs. You can now convert some packs that previously hit the file count limit.',
+      'On phones, PackBridge asks for confirmation before starting a resource-intensive conversion.',
+      'You can report a failed conversion in fewer steps.',
+      'Bug reports now include optional source and target versions. You can also copy or save your report.',
+      'Fixed an issue that caused some sound effects to convert incorrectly from Java Edition to Bedrock Edition.',
+      'Improved the layout of update notifications, conversion pages and report forms.',
+    ],
+    ko: [
+      '대용량 텍스처 팩 지원을 개선했습니다. 파일 수 제한으로 변환할 수 없었던 일부 팩도 이제 변환할 수 있습니다.',
+      '스마트폰에서 처리 부담이 큰 팩을 변환하기 전에 확인 화면이 표시됩니다.',
+      '변환에 실패했을 때 더 간편하게 오류를 신고할 수 있습니다.',
+      '오류 신고에 변환 전후의 버전을 선택할 수 있는 항목을 추가했습니다. 신고 내용도 복사하거나 저장할 수 있습니다.',
+      '자바 에디션에서 베드락 에디션으로 변환할 때 일부 효과음이 제대로 변환되지 않던 문제를 수정했습니다.',
+      '업데이트 알림과 변환 페이지, 오류 신고 화면의 표시를 개선했습니다.',
+    ],
+    zh: [
+      '改进了对大型纹理包的支持。部分此前因文件数量超限而无法转换的纹理包现在可以转换了。',
+      '在手机上转换资源占用较高的纹理包前，系统会先请你确认。',
+      '转换失败时，你可以用更少的步骤报告错误。',
+      '报告问题时可以填写转换前后的版本，还能复制或保存报告内容。',
+      '修复了从 Java 版转换到基岩版时部分音效无法正确转换的问题。',
+      '改进了更新通知、转换页面和问题报告页面的显示效果。',
+    ],
+    tl: [
+      'Mas marami nang malalaking texture pack ang puwedeng i-convert, kabilang ang ilang pack na dati ay lumalampas sa limitasyon sa bilang ng file.',
+      'Sa telepono, hihingi muna ng kumpirmasyon ang PackBridge bago mag-convert ng pack na mabigat sa device.',
+      'Mas kaunti na ang hakbang sa pag-uulat ng error kapag hindi natuloy ang conversion.',
+      'Puwede mo nang ilagay sa ulat ang bersyon ng orihinal na pack at ang bersyong pinili mong kalabasan. Puwede mo ring kopyahin o i-save ang ulat.',
+      'Inayos ang ilang sound effect na hindi na-convert nang tama mula sa Java Edition papuntang Bedrock Edition.',
+      'Pinahusay ang hitsura ng mga abiso sa update, mga pahina ng conversion at form sa pag-uulat.',
+    ],
+    es: [
+      'Mejoramos la compatibilidad con los paquetes de texturas grandes. Ahora puedes convertir algunos paquetes que antes superaban el límite de archivos.',
+      'En el móvil, PackBridge te pide confirmación antes de convertir un paquete que requiere muchos recursos.',
+      'Ahora puedes informar de un error de conversión en menos pasos.',
+      'Puedes indicar las versiones de origen y destino en los informes de errores, así como copiar o guardar el informe.',
+      'Corregimos un problema que impedía convertir correctamente algunos efectos de sonido de Java Edition a Bedrock Edition.',
+      'Mejoramos la presentación de los avisos de actualización, las páginas de conversión y los formularios de informe.',
+    ],
+    fr: [
+      'La prise en charge des packs de textures volumineux a été améliorée. Vous pouvez désormais convertir certains packs qui dépassaient la limite de fichiers.',
+      'Sur smartphone, PackBridge vous demande confirmation avant de lancer une conversion qui nécessite beaucoup de ressources.',
+      'Vous pouvez signaler un échec de conversion en moins d’étapes.',
+      'Vous pouvez préciser les versions source et cible dans votre signalement, puis le copier ou l’enregistrer.',
+      'Nous avons corrigé un problème qui empêchait la conversion de certains effets sonores de Java Edition vers Bedrock Edition.',
+      'Nous avons amélioré l’affichage des notifications de mise à jour, des pages de conversion et des formulaires de signalement.',
+    ],
+    de: [
+      'Wir haben die Unterstützung für große Texturpakete verbessert. Einige Pakete, die bisher die maximale Dateianzahl überschritten haben, lassen sich jetzt konvertieren.',
+      'Auf dem Smartphone fragt PackBridge vor einer besonders aufwendigen Konvertierung nach deiner Bestätigung.',
+      'Wenn eine Konvertierung fehlschlägt, kannst du den Fehler jetzt in weniger Schritten melden.',
+      'Du kannst in Fehlermeldungen die Ausgangs- und Zielversion angeben und die Meldung kopieren oder speichern.',
+      'Ein Fehler bei der Konvertierung bestimmter Soundeffekte von der Java Edition zur Bedrock Edition wurde behoben.',
+      'Die Darstellung von Update-Hinweisen, Konvertierungsseiten und Meldeformularen wurde verbessert.',
+    ],
+  },
   '1.7.0': {
     ja: [
       '統合版からJava版への変換で、使いたいサブパックを選べます。ベータ機能の「ベースのみ抽出」をオンにすると、共通の素材だけを変換できます。',
@@ -364,5 +441,16 @@ export function getReleases(lang: Language, current: string) {
   const stable = compareVersions(current, LAST_UNTRACKED_VERSION) === undefined ? LAST_UNTRACKED_VERSION : current;
   return Object.entries(releases)
     .filter(([version]) => (compareVersions(stable, version) ?? -1) >= 0)
-    .map(([version, translations]) => ({ version, notes: translations[lang] }));
+    .map(([version, translations]) => {
+      const notes = translations[lang];
+      if (version !== '1.7.1') return { version, notes };
+      const [improvements, fixes] = sectionTitles[lang];
+      return {
+        version, notes, date: '2026-12-30',
+        sections: [
+          { title: improvements, items: notes.slice(0, 4) },
+          { title: fixes, items: notes.slice(4) },
+        ],
+      };
+    });
 }

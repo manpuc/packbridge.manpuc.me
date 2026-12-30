@@ -447,6 +447,20 @@ export function isValidReportSelection(raw: unknown): raw is ReportSelection {
     obj.targetVersion !== '' && validVersionFields(obj);
 }
 
+// Only an explicit report link carries diagnostics. A selected or completed
+// conversion can still prefill the editable version fields on ordinary entry.
+export function reportContextForEntry(raw: unknown, from: string | null): LastConversion | ReportSelection | null {
+  if (isValidReportSelection(raw)) return raw;
+  if (!isValidLastConversion(raw)) return null;
+  if ((from === 'conversion' || from === 'limit') && 'reportEntry' in raw && raw.reportEntry === from) return raw;
+  if (raw.source !== 'conversion_warning' || raw.stage !== 'complete') return null;
+  const { sourceEdition, sourceVersion, targetEdition, targetVersion, sourceBasis,
+    declaredFormat, declaredMinimum, referenceVersion } = raw;
+  const selection = { source: 'selection', sourceEdition, sourceVersion, targetEdition, targetVersion,
+    sourceBasis, declaredFormat, declaredMinimum, referenceVersion };
+  return isValidReportSelection(selection) ? selection : null;
+}
+
 function validVersionFields(obj: Record<string, unknown>): boolean {
   if (obj.sourceBasis !== undefined &&
       !['manual', 'minimum', 'format_candidate', 'user_correction', 'unknown'].includes(obj.sourceBasis as string)) return false;
@@ -766,6 +780,35 @@ export function formatFullReportText(
   return lines.join('\n');
 }
 
+// RFC 9110 §§ 10.2.3 and 5.6.7. Normalize both obsolete HTTP dates to IMF-fixdate
+// before parsing. Date.parse alone also accepts local dates and fractional numbers.
+export function retryAfterSeconds(header: string | null, now = Date.now()): number | undefined {
+  const value = header?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) {
+    const delay = Number(value);
+    return Number.isSafeInteger(now + delay * 1000) ? delay : undefined;
+  }
+
+  let canonical = value;
+  const old = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}:\d{2}:\d{2}) GMT$/.exec(value);
+  const ascii = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ( \d|\d{2}) (\d{2}:\d{2}:\d{2}) (\d{4})$/.exec(value);
+  if (old) {
+    const [, day, date, month, yy, time] = old;
+    const limit = new Date(now);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 50);
+    let year = Math.floor(limit.getUTCFullYear() / 100) * 100 + Number(yy);
+    if (Date.parse(`${date} ${month} ${year} ${time} GMT`) > limit.getTime()) year -= 100;
+    canonical = `${day.slice(0, 3)}, ${date} ${month} ${year} ${time} GMT`;
+  } else if (ascii) {
+    const [, day, month, date, time, year] = ascii;
+    canonical = `${day}, ${date.replace(' ', '0')} ${month} ${year} ${time} GMT`;
+  }
+  const deadline = new Date(canonical);
+  if (!Number.isFinite(deadline.getTime()) || deadline.toUTCString() !== canonical) return undefined;
+  return Math.max(0, Math.ceil((deadline.getTime() - now) / 1000));
+}
+
 export interface SubmitReportOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -815,14 +858,10 @@ export async function submitReportOnce(
       return { status: 'ack_unconfirmed', reason: 'unverified_ack' };
     }
 
-    if (res.status === 429) {
-      const retryHeader = res.headers?.get?.('Retry-After');
-      const retryAfterSec = retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader) : undefined;
-      return { status: 'rejected', reason: 'rate_limited', retryAfterSec };
-    }
-
     if (res.status >= 400 && res.status < 500 && res.status !== 408) {
-      return { status: 'rejected', reason: res.status === 422 || res.status === 400 ? 'validation' : 'http_rejected' };
+      const reason = res.status === 429 ? 'rate_limited'
+        : res.status === 422 || res.status === 400 ? 'validation' : 'http_rejected';
+      return { status: 'rejected', reason, retryAfterSec: retryAfterSeconds(res.headers.get('Retry-After')) };
     }
 
     return { status: 'unknown', reason: 'ambiguous_response' };

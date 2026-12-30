@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { REPORT_PREVIEW } from '../lib/report';
 import type { Language } from '@/lib/i18n';
 import { getReportStrings, termsHref, type ReportStrings } from '../lib/i18n/report';
 
@@ -15,6 +16,50 @@ export function ReportPrivacy({ lang }: { lang: Language }) {
       </a>
     </p>
   );
+}
+
+const RETRY_UNTIL = 'pb_report_retry_until';
+
+// Share only the server deadline within this tab. Mock waits stay in the preview component.
+export function useReportRetry() {
+  const [until, setUntil] = useState(0);
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    if (REPORT_PREVIEW) return;
+    const restore = () => {
+      try {
+        const saved = Number(sessionStorage.getItem(RETRY_UNTIL));
+        if (Number.isSafeInteger(saved) && saved > Date.now()) {
+          setNow(Date.now());
+          setUntil(saved);
+        } else if (saved) {
+          sessionStorage.removeItem(RETRY_UNTIL);
+        }
+      } catch { /* Storage is optional. */ }
+    };
+    restore();
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
+
+  const retryAfterSec = Math.max(0, Math.ceil((until - now) / 1000));
+  useEffect(() => {
+    if (until <= now) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(1000, until - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [until, now]);
+
+  function setRetryAfterSec(seconds?: number) {
+    const start = Date.now();
+    const deadline = seconds ? start + seconds * 1000 : 0;
+    setNow(start);
+    setUntil(deadline);
+    if (deadline && !REPORT_PREVIEW) {
+      try { sessionStorage.setItem(RETRY_UNTIL, String(deadline)); } catch { /* Keep the in-memory wait. */ }
+    }
+  }
+  return { retryAfterSec, setRetryAfterSec };
 }
 
 interface ReportRecoveryProps {
@@ -51,7 +96,9 @@ export function ReportRecovery({ s, state, retryAfterSec, feedback, onCopy, onSa
         </p>
         <p id={explanationId} className="report-status-body">
           {body}
-          {rejected && retryAfterSec ? ` ${s.rejectedRetryAfter.replace('{sec}', String(retryAfterSec))}` : ''}
+          {rejected && retryAfterSec ? (
+            <span aria-live="off"> {s.rejectedRetryAfter.replace('{sec}', String(retryAfterSec))}</span>
+          ) : null}
         </p>
       </div>
       <div className="report-status-actions">
@@ -63,7 +110,7 @@ export function ReportRecovery({ s, state, retryAfterSec, feedback, onCopy, onSa
             {s.downloadReport}
           </button>
         </div>
-        <button type="button" className="report-pill-ghost" aria-describedby={explanationId} onClick={onRetry}>
+        <button type="button" className="report-pill-ghost" aria-describedby={explanationId} disabled={rejected && Boolean(retryAfterSec)} onClick={onRetry}>
           {rejected ? s.retrySubmit : s.resendAnyway}
         </button>
       </div>

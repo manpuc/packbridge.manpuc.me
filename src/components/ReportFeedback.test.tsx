@@ -32,6 +32,7 @@ describe('report disclosure and recovery', () => {
     expect(html.match(/type="button"/g)).toHaveLength(3);
     const buttons = [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(m => m[1]);
     expect(buttons).toEqual([s.copyReport, s.downloadReport, state === 'rejected' ? s.retrySubmit : s.resendAnyway]);
+    expect(html.includes('disabled=""')).toBe(state === 'rejected');
     expect(html).toContain(state === 'rejected' ? '30' : '重複');
     const bodyId = html.match(/<p id="([^"]+)" class="report-status-body">/)?.[1];
     expect(bodyId).toBeTruthy();
