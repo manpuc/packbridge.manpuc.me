@@ -26,6 +26,7 @@ declare global {
 /**
  * 厳格なイベント定義（禁忌データを排除したホワイトリスト型）
  */
+export type PackLoadBand = 'standard' | 'large' | 'unknown';
 export type AnalyticsEventMap = {
   file_selected: {
     format: 'zip' | 'mcpack';
@@ -33,10 +34,12 @@ export type AnalyticsEventMap = {
     input_method: 'drop' | 'file_picker';
   };
   file_abandoned: {
+    pack_load?: PackLoadBand;
     reason: 'manual_reset';
     has_warning: boolean;
   };
   conversion_start: {
+    pack_load?: PackLoadBand;
     direction: ConversionDirection;
     java_version: string;
     bedrock_version: string;
@@ -51,6 +54,7 @@ export type AnalyticsEventMap = {
     worker_file: string;
   };
   conversion_success: {
+    pack_load?: PackLoadBand;
     direction: ConversionDirection;
     java_version: string;
     bedrock_version: string;
@@ -66,6 +70,7 @@ export type AnalyticsEventMap = {
     worker_attempt: WorkerAttempt;
   };
   conversion_failed: {
+    pack_load?: PackLoadBand;
     direction: ConversionDirection;
     java_version: string;
     bedrock_version: string;
@@ -117,6 +122,7 @@ export type AnalyticsEventMap = {
     source: 'error_banner' | 'report_summary' | 'footer';
   };
   file_rejected: {
+    pack_load?: PackLoadBand;
     stage: 'extension_check' | 'archive_parse' | 'pack_validation' | 'safety_limit';
     reason:
     | 'unsupported_extension'
@@ -125,6 +131,7 @@ export type AnalyticsEventMap = {
     | 'unsupported_version'
     | 'compression_ratio'
     | 'too_many_files'
+    | 'too_many_entries'
     | 'uncompressed_too_large'
     | 'empty_drop';
     ext_class: 'rar' | 'jar' | '7z' | 'folder_or_none' | 'other';
@@ -330,12 +337,9 @@ function getWorkerDiagnosticsCrashReason(err: unknown): WorkerCrashReason | unde
 
 /**
  * Worker診断付き失敗では固定コードのみを返し、生メッセージやマスク済み文は送信しない。
- * それ以外の失敗のみ sanitizeErrorMessage に委譲する。
+ * それ以外も固定分類に限定し、例外文や入力パスは送らない。
  */
-export function getConversionErrorMessageForAnalytics(
-  err: unknown,
-  sensitiveFileName?: string
-): string {
+export function getConversionErrorMessageForAnalytics(err: unknown): string {
   const workerCrashReason = getWorkerDiagnosticsCrashReason(err);
   if (workerCrashReason) {
     return workerCrashReason;
@@ -343,7 +347,10 @@ export function getConversionErrorMessageForAnalytics(
   if (hasWorkerDiagnostics(err)) {
     return 'WORKER_ERROR';
   }
-  return sanitizeErrorMessage(err, sensitiveFileName);
+  // Free-form exceptions may contain personal data even after redaction.
+  const category = categorizeError(err);
+  if (category === 'INVALID_PACK' && err instanceof Error) return err.message.toUpperCase();
+  return category;
 }
 
 /**

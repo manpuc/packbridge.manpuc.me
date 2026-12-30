@@ -2,10 +2,12 @@
 import Layout from "@/layouts/Layout.astro";
 import Footer from "@/components/Footer.astro";
 import { getTranslation } from "@/lib/i18n";
+import { getReportStrings } from "@/lib/i18n/report";
 import { getConvertHubCopy } from "@/lib/seo/version-pages-i18n";
 
 const lang = "ja";
 const t = getTranslation(lang);
+const rs = getReportStrings(lang);
 const hubCopy = getConvertHubCopy(lang);
 ---
 
@@ -34,16 +36,17 @@ const hubCopy = getConvertHubCopy(lang);
 
 		<div class="terms-grid">
 			{
-				t.termsSections.map((item, idx) => (
-					<>
-						{idx > 0 && <div class="flat-divider" role="separator" />}
-						<section class="terms-section">
-							<h2>{item.title}</h2>
-							<p>{item.content}</p>
-						</section>
-					</>
+				t.termsSections.map((item) => (
+					<section class="terms-section">
+						<h2>{item.title}</h2>
+						<p>{item.content}</p>
+					</section>
 				))
 			}
+			<section id="bug-report-privacy" class="terms-section">
+				<h2>{rs.termsBugReportTitle}</h2>
+				<p>{rs.termsBugReportBody}</p>
+			</section>
 		</div>
 
 		<div class="terms-footer">
@@ -73,15 +76,8 @@ const hubCopy = getConvertHubCopy(lang);
 	.terms-grid {
 		display: flex;
 		flex-direction: column;
-		gap: 22px;
+		gap: 28px;
 		padding: 4px 14px;
-	}
-
-	.flat-divider {
-		height: 1px;
-		background: var(--color-border);
-		width: 100%;
-		opacity: 0.8;
 	}
 
 	.terms-section {
@@ -92,6 +88,7 @@ const hubCopy = getConvertHubCopy(lang);
 		border: none;
 		box-shadow: none;
 		padding: 0;
+		scroll-margin-top: 24px;
 	}
 
 	.terms-section h2 {
@@ -114,13 +111,12 @@ const hubCopy = getConvertHubCopy(lang);
 	}
 
 	.terms-footer {
-		margin-top: 12px;
+		margin-top: 28px;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		gap: 16px;
-		padding: 28px 14px 0;
-		border-top: 1px solid var(--color-border);
+		padding: 16px 14px 0;
 	}
 
 	.os-text {

@@ -96,7 +96,7 @@ function eventIndexOf(parsed: Record<string, unknown>, refs?: SoundReferences) {
   return index;
 }
 
-function normalizeSoundPath(raw: unknown, refs?: SoundReferences): string | null {
+function normalizeSoundPath(raw: unknown, source: 'java' | 'bedrock', refs?: SoundReferences): string | null {
   if (typeof raw !== 'string') return null;
   let p = raw.trim().replace(/\\/g, '/');
   if (!p) return null;
@@ -108,7 +108,10 @@ function normalizeSoundPath(raw: unknown, refs?: SoundReferences): string | null
     p = p.slice(colonIdx + 1);
   }
 
-  p = p.replace(/^(?:\.\/|\/)+/, '').replace(/^sounds\//i, '').replace(AUDIO_EXT_RE, '').toLowerCase();
+  p = p.replace(/^(?:\.\/|\/)+/, '').replace(AUDIO_EXT_RE, '').toLowerCase();
+  // Java file IDs are relative to the namespace's sounds directory. Only
+  // Bedrock definitions include the pack-relative sounds/ root in the name.
+  if (source === 'bedrock') p = p.replace(/^sounds\//, '');
   if (!p || p.endsWith('/') || p.includes('//') || !/^[a-z0-9/._-]+$/.test(p)) return null;
   if (p.split('/').some(seg => seg === '.' || seg === '..')) return null;
   return refs?.file?.(p) ?? p;
@@ -343,7 +346,7 @@ function resolveJavaSoundEntries(
       break;
     }
     if (typeof s === 'string') {
-      const clean = normalizeSoundPath(s, state);
+      const clean = normalizeSoundPath(s, 'java', state);
       if (clean) out.push(`sounds/${clean}`);
       else state.warn?.(UNSUPPORTED_ENTRY);
       continue;
@@ -391,7 +394,7 @@ function resolveJavaSoundEntries(
       continue;
     }
 
-    const clean = normalizeSoundPath(s.name, state);
+    const clean = normalizeSoundPath(s.name, 'java', state);
     if (!clean) {
       state.warn?.(UNSUPPORTED_ENTRY);
       continue;
@@ -644,12 +647,12 @@ export function bedrockToJavaSounds(
     const jSounds = data.sounds
       .map((s: any) => {
         if (typeof s === 'string') {
-          const clean = normalizeSoundPath(s, options);
+          const clean = normalizeSoundPath(s, 'bedrock', options);
           if (!clean) return null;
           return attenuationDistance !== undefined ? { name: clean, attenuation_distance: attenuationDistance } : clean;
         }
         if (!isPlainObject(s) || (s.type !== undefined && s.type !== 'file' && s.type !== 'sound')) return null;
-        const cleanName = normalizeSoundPath(s.name, options);
+        const cleanName = normalizeSoundPath(s.name, 'bedrock', options);
         if (!cleanName) return null;
         const newObj: Record<string, any> = { name: cleanName };
         const vol = s.volume !== undefined && s.volume !== null ? normalizePositiveNumber(s.volume) : null;

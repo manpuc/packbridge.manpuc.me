@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import {
   MAX_SAFE_FILE_COUNT,
+  MAX_SAFE_ENTRY_COUNT,
   MAX_SAFE_UNCOMPRESSED_BYTES,
   createZipSafetyFilter,
   inspectZipPreview,
+  isLargePack,
   isSafePath,
   isSystemHiddenFile,
   isUnsafeObjectKey,
@@ -107,16 +109,16 @@ describe('security utilities', () => {
 
   it('inspectZipPreview prioritizes root icons, skips oversized metadata text, and handles empty zips', () => {
     const emptyPreview = inspectZipPreview(toArrayBuffer(zipSync({})));
-    expect(emptyPreview).toEqual({
-      root: '', fileKeys: [], directoryKeys: [],
+    expect(emptyPreview).toMatchObject({
+      root: '', fileKeys: [], directoryKeys: [], entryCount: 0, expandedSizeBytes: 0,
       packMcmetaText: null,
       manifestText: null,
       iconBytes: null,
     });
 
     const dirOnlyPreview = inspectZipPreview(toArrayBuffer(zipSync({ 'assets/': new Uint8Array(0) })));
-    expect(dirOnlyPreview).toEqual({
-      root: '', fileKeys: [], directoryKeys: ['assets/'],
+    expect(dirOnlyPreview).toMatchObject({
+      root: '', fileKeys: [], directoryKeys: ['assets/'], entryCount: 1, expandedSizeBytes: 0,
       packMcmetaText: null,
       manifestText: null,
       iconBytes: null,
@@ -169,8 +171,54 @@ describe('security utilities', () => {
         expect(() => inspectZipPreview(toArrayBuffer(input))).toThrow(/duplicate path/);
       }
     }
-    const almostFull = createZipSafetyFilter({ fileCount: MAX_SAFE_FILE_COUNT - 1, totalUncompressedBytes: 0 });
-    expect(almostFull({ name: 'last/' })).toBe(false);
-    expect(() => almostFull({ name: 'more/' })).toThrow(/too many files/);
+  });
+
+  it('charges every record to the scan limit but only discounts safe empty directory records from the file limit', () => {
+    for (const directoriesFirst of [true, false]) {
+      const tracker = { fileCount: 24999, totalUncompressedBytes: 0 };
+      const accept = createZipSafetyFilter(tracker);
+      const folders = () => {
+        for (let i = 0; i < 5000; i++) accept({ name: `./subpacks/empty${i}\\`, originalSize: 0, size: 2 });
+      };
+      if (directoriesFirst) folders();
+      expect(accept({ name: 'manifest.json', originalSize: 23 })).toBe(true);
+      if (!directoriesFirst) folders();
+      expect(tracker.fileCount).toBe(25000);
+      expect(() => accept({ name: 'one-more/', originalSize: 0 })).toThrowError(
+        expect.objectContaining({ safetyReason: 'too_many_entries' }),
+      );
+    }
+    expect([MAX_SAFE_ENTRY_COUNT, MAX_SAFE_FILE_COUNT]).toEqual([30000, 25000]);
+  });
+
+  it.each([
+    'pack.mcmeta', 'subpacks/unselected/readme', '.hidden', '__MACOSX/a/', 'a/../x/',
+    'a//b/', 'subpacks/hi/./', '__proto__/', 'dir-with-payload/', 'd/'.repeat(128),
+  ])('does not exempt %s from the file budget', name => {
+    const accept = createZipSafetyFilter({ fileCount: 25000, totalUncompressedBytes: 0 });
+    expect(() => accept({ name, originalSize: name === 'dir-with-payload/' ? 1 : 0 })).toThrowError(
+      expect.objectContaining({ safetyReason: 'too_many_files' }),
+    );
+  });
+
+  it('separates archive totals from retained files, including filtered bytes in the absolute limit', () => {
+    const data = zipSync({
+      'pack.mcmeta': strToU8('{}'), 'subpacks/empty/': new Uint8Array(),
+      '.hidden': new Uint8Array(8), '../skipped': new Uint8Array(16),
+    });
+    expect(inspectZipPreview(toArrayBuffer(data))).toMatchObject({
+      entryCount: 4, expandedSizeBytes: 26, archiveSizeBytes: data.byteLength, directoryKeys: ['subpacks/empty/'], fileKeys: ['pack.mcmeta'],
+    });
+    const filter = createZipSafetyFilter({ fileCount: 0, totalUncompressedBytes: MAX_SAFE_UNCOMPRESSED_BYTES - 1 });
+    expect(filter({ name: '.hidden', originalSize: 1 })).toBe(false);
+    expect(() => filter({ name: 'last', originalSize: 1 })).toThrow(/uncompressed/);
+  });
+
+  it('advises on scan or size pressure without changing the rejection thresholds', () => {
+    const small = { entryCount: 19999, expandedSizeBytes: 64 * 1024 ** 2 - 1, archiveSizeBytes: 64 * 1024 ** 2 - 1 };
+    expect(isLargePack(small)).toBe(false);
+    for (const key of Object.keys(small) as (keyof typeof small)[]) {
+      expect(isLargePack({ ...small, [key]: small[key] + 1 })).toBe(true);
+    }
   });
 });

@@ -15,14 +15,15 @@ const copy = changelog[lang];
 
 <div class="update-slot" role="status" aria-atomic="true">
 	<div class="update-toast" data-update-version={APP_VERSION} hidden>
-		<div>
-			<strong>{copy.updated}</strong>
+		<div class="update-toast-body">
+			<strong class="update-toast-title">{copy.updated}</strong>
 			<div class="update-links">
-				<span>v{APP_VERSION}</span>
-				<a href={href} class="footer-link" data-astro-reload data-astro-prefetch="tap">{copy.view}</a>
+				<span class="update-toast-version">v{APP_VERSION}</span>
+				<span class="update-toast-sep" aria-hidden="true">·</span>
+				<a href={href} class="update-toast-link" data-astro-reload data-astro-prefetch="tap">{copy.view}</a>
 			</div>
 		</div>
-		<button type="button" aria-label={copy.close}><X size={20} /></button>
+		<button type="button" class="update-toast-close" aria-label={copy.close}><X size={18} /></button>
 	</div>
 </div>
 
@@ -53,8 +54,8 @@ const copy = changelog[lang];
 				// Fixed panels animate in with transforms. Use their final layout position.
 				if (panel.getBoundingClientRect().right > edge.left) bottom = Math.min(bottom, panel.offsetTop - 8);
 			}
-			// The entire drop zone opens the picker. Move above controls from bottom to top.
-			const controls = document.querySelectorAll(".dropzone-empty, .report-submit, :focus-visible");
+			// Protect the whole form, including labels and consent text, when moving above controls.
+			const controls = document.querySelectorAll(".dropzone-empty, .report-shell, :focus-visible");
 			for (const control of Array.from(controls).reverse()) {
 				if (toast.contains(control)) continue;
 				const box = control.getBoundingClientRect();
@@ -136,9 +137,9 @@ const copy = changelog[lang];
 	.update-slot {
 		position: fixed;
 		z-index: 1000;
-		right: calc(12px + env(safe-area-inset-right));
-		bottom: calc(12px + env(safe-area-inset-bottom));
-		max-width: min(360px, 100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+		right: calc(16px + env(safe-area-inset-right));
+		bottom: calc(16px + env(safe-area-inset-bottom));
+		max-width: min(348px, 100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right));
 		display: flex;
 		pointer-events: none;
 	}
@@ -147,45 +148,74 @@ const copy = changelog[lang];
 		/* Move off keyboard focus immediately, even with the global reduced-motion duration. */
 		transition-property: none;
 		gap: 8px;
-		align-items: flex-start;
+		align-items: center;
 		padding: 8px 8px 8px 16px;
-		background: #fff;
+		background: #ffffff;
 		color: var(--color-text);
 		border-radius: var(--radius-md);
-		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 		pointer-events: auto;
 		overflow-wrap: anywhere;
 	}
 	:global([data-theme="dark"]) .update-toast:not([hidden]) {
-		background: var(--color-surface);
+		background: var(--color-surface-hover);
 		box-shadow: none;
 	}
 	:global(body:has(.lang-dropdown-anchor, .drag-overlay)) .update-slot {
 		visibility: hidden;
 	}
-	strong {
+	.update-toast-body {
+		min-width: 0;
+		flex: 1;
+		padding-block: 4px;
+	}
+	.update-toast-title {
 		display: block;
-		margin-top: 8px;
-		font-size: 15px;
+		font-size: 14px;
 		font-weight: 700;
+		line-height: 1.35;
+		color: var(--color-text);
 		text-wrap: balance;
 	}
 	.update-links {
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 0 12px;
+		gap: 0 6px;
+		margin-top: 2px;
 		color: var(--color-text-muted);
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 600;
+		line-height: 1.4;
 		font-variant-numeric: tabular-nums;
 	}
-	.update-links a {
-		padding: 0;
-		color: var(--color-accent-blue);
-		font-weight: 600;
+	.update-toast-version {
+		color: var(--color-text-muted);
 	}
-	button {
+	.update-toast-sep {
+		opacity: 0.55;
+		user-select: none;
+	}
+	.update-toast-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		margin-block: -12px;
+		padding-inline: 2px;
+		color: var(--color-accent-blue);
+		font-size: 13px;
+		font-weight: 600;
+		text-decoration-line: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 4px;
+		text-decoration-color: color-mix(in srgb, var(--color-accent-blue) 42%, transparent);
+		transition: color var(--duration-quick) ease, text-decoration-color var(--duration-fast) ease;
+	}
+	.update-toast-link:hover,
+	.update-toast-link:focus-visible {
+		text-decoration-color: currentColor;
+	}
+	.update-toast-close {
 		flex: none;
 		width: 44px;
 		height: 44px;
@@ -194,20 +224,35 @@ const copy = changelog[lang];
 		background: transparent;
 		color: var(--color-text-muted);
 	}
-	button:hover {
+	.update-toast-close:hover {
 		background: var(--color-track-bg);
 		color: var(--color-text);
 	}
-	:is(button, a):focus-visible {
+	.update-toast-close:active {
+		transform: scale(0.96);
+	}
+	:is(.update-toast-close, .update-toast-link):focus-visible {
 		outline: 2px solid var(--color-accent-blue);
 		outline-offset: 2px;
+	}
+	@media (max-width: 600px) {
+		.update-slot {
+			left: calc(12px + env(safe-area-inset-left));
+			right: calc(12px + env(safe-area-inset-right));
+			bottom: calc(12px + env(safe-area-inset-bottom));
+			max-width: none;
+		}
+		.update-toast:not([hidden]) {
+			width: 100%;
+			justify-content: space-between;
+		}
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		.update-toast:not([hidden]) {
 			animation: appear var(--duration-quick) var(--ease-smooth-out);
 		}
 		@keyframes appear {
-			from { opacity: 0; }
+			from { opacity: 0; transform: translateY(6px); }
 		}
 	}
 </style>

@@ -231,12 +231,14 @@ const webSiteStructuredData = {
 				])}
 			/>
 		)}
-		<script
-			is:inline
-			defer
-			src="https://cloud.manpuc.me/script.js"
-			data-website-id="2a52c3db-b2b2-4863-9bcb-736adb8780ca"
-		></script>
+		{!import.meta.env.DEV && !import.meta.env.PB_REPORT_PREVIEW && (
+			<script
+				is:inline
+				defer
+				src="https://cloud.manpuc.me/script.js"
+				data-website-id="2a52c3db-b2b2-4863-9bcb-736adb8780ca"
+			></script>
+		)}
 		<ClientRouter />
 	</head>
 	<body>

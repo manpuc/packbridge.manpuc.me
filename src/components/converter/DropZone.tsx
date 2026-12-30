@@ -53,7 +53,9 @@ export function PackUploadIcon({ className, size }: { className?: string; size?:
   );
 }
 import { useInAppBrowser } from '@/lib/inAppBrowser';
-import type { Translation } from '@/lib/i18n';
+import type { Language, Translation } from '@/lib/i18n';
+import { getLargePackStrings } from '@/lib/i18n/large-pack';
+import { LargePackMobileCardNotice, PackSafetyRejection, type PackLoadAssessment } from './LargePackUI';
 
 interface ConversionStory {
   sourceText: string;
@@ -61,7 +63,9 @@ interface ConversionStory {
 }
 
 interface DropZoneProps {
-  file: File | null;
+  file: Pick<File, 'name' | 'size'> | null;
+  lang: Language;
+  load: PackLoadAssessment | null;
   iconUrl: string | null;
   error: string | null;
   warning: string | null;
@@ -75,6 +79,7 @@ interface DropZoneProps {
   betaSection?: React.ReactNode;
   completeCard?: React.ReactNode;
   completeDrawer?: React.ReactNode;
+  quickReportSlot?: React.ReactNode;
   onFileSelect: (file: File, inputMethod?: 'drop' | 'file_picker', coords?: { x: number; y: number }) => void;
   onEmptyDrop?: () => void;
   onPickerOpen?: () => void;
@@ -91,6 +96,8 @@ const ctaTextTransition = FADE_FAST;
 
 export function DropZone({
   file,
+  lang,
+  load,
   iconUrl,
   error,
   warning,
@@ -104,6 +111,7 @@ export function DropZone({
   betaSection,
   completeCard,
   completeDrawer,
+  quickReportSlot,
   onFileSelect,
   onEmptyDrop,
   onPickerOpen,
@@ -295,6 +303,14 @@ export function DropZone({
     }
   };
 
+  const handleConvert = (event: React.MouseEvent<HTMLButtonElement>) => {
+    // Keep the keyboard's place when the start button unmounts.
+    if (event.detail === 0 && event.currentTarget === document.activeElement) {
+      dropzoneRef.current?.focus({ preventScroll: true });
+    }
+    onConvert();
+  };
+
   const fileSizeLabel = file
     ? file.size < 1024 * 1024
       ? `${Math.max(1, Math.round(file.size / 1024))} KB`
@@ -303,6 +319,7 @@ export function DropZone({
   const metaParts: string[] = [];
   if (fileSizeLabel) metaParts.push(fileSizeLabel);
   if (isAutoDetected) metaParts.push(t.autoDetected);
+  const hasQuickReport = !isComplete && !isProcessing && Boolean(quickReportSlot);
 
   return (
     <motion.div
@@ -571,6 +588,9 @@ export function DropZone({
             </div>
           </div>
 
+          {load?.status === 'rejected' ? (
+            <PackSafetyRejection reason={load.reason} lang={lang} onPickAnotherFile={openPicker} onReset={onReset} />
+          ) : (
           <motion.div
             key="loaded-body"
             initial={{ opacity: 0 }}
@@ -602,6 +622,18 @@ export function DropZone({
 
             {betaSection}
 
+            {load?.status === 'large' && !load.mobile && (
+              <p className="pb-large-pc-hint-text" role="status">{getLargePackStrings(lang).pcHint}</p>
+            )}
+            {load?.status === 'large' && load.mobile ? (
+              <LargePackMobileCardNotice
+                lang={lang}
+                metrics={load.metrics}
+                disabled={!canConvert}
+                onContinue={handleConvert}
+                onCancel={onReset}
+              />
+            ) : (
             <div className="converter-actions">
               <button
                 type="button"
@@ -618,15 +650,9 @@ export function DropZone({
                 transition={ctaMorphTransition}
                 style={{ borderRadius: 23 }}
                 whileTap={canConvert ? { scale: 0.98 } : undefined}
-                className="primary converter-start-btn"
+                className={hasQuickReport ? 'secondary converter-start-btn is-demoted' : 'primary converter-start-btn'}
                 disabled={!canConvert}
-                onClick={(event) => {
-                  // Keep the keyboard's place when the start button unmounts.
-                  if (event.detail === 0 && event.currentTarget === document.activeElement) {
-                    dropzoneRef.current?.focus({ preventScroll: true });
-                  }
-                  onConvert();
-                }}
+                onClick={handleConvert}
               >
                 <motion.span
                   key="cta-convert"
@@ -640,9 +666,12 @@ export function DropZone({
                 </motion.span>
               </motion.button>
             </div>
+            )}
           </motion.div>
+          )}
         </>
       )}
+      {hasQuickReport ? quickReportSlot : null}
       </div>
       </motion.div>
 

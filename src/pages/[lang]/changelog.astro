@@ -31,16 +31,22 @@ const releases = getReleases(lang, APP_VERSION);
 		</header>
 
 		<div class="releases">
-			{releases.map(({ version, notes }, index) => (
+			{releases.map(({ version, notes, date, sections }, index) => (
 				<details open={index === 0}>
 					<summary>
 						v{version}
 						{index === 0 && <span class="latest">{copy.latest}</span>}
 						<span class="t-acc-chevron"><ChevronDown size={18} /></span>
 					</summary>
-					<ul>
-						{notes.map(note => <li>{note}</li>)}
-					</ul>
+					{date && <time datetime={date}>{date}</time>}
+					{(sections ?? [{ title: '', items: notes }]).map(({ title, items }) => (
+						<>
+							{title && <h2>{title}</h2>}
+							<ul>
+								{items.map(note => <li>{note}</li>)}
+							</ul>
+						</>
+					))}
 				</details>
 			))}
 		</div>
@@ -106,6 +112,15 @@ const releases = getReleases(lang, APP_VERSION);
 	:is(summary, header a):focus-visible {
 		outline: 2px solid var(--color-accent-blue);
 		outline-offset: 2px;
+	}
+	time {
+		font-size: 13px;
+		color: var(--color-text-muted);
+	}
+	h2 {
+		margin: 8px 0;
+		font-size: inherit;
+		font-weight: 700;
 	}
 	ul {
 		padding: 0 0 20px 20px;
