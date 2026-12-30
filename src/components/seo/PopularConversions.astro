@@ -1,4 +1,5 @@
 ---
+import { ChevronDown } from "@/components/ui/Icons";
 import type { Language } from "@/lib/i18n/config";
 import {
 	getAllVersionPages,
@@ -48,7 +49,8 @@ const hubHref = getConvertHubHref(lang);
 		morePages.length > 0 && (
 			<details class="popular-more">
 				<summary class="popular-more-toggle">
-					{hubCopy.popularMore} ({morePages.length})
+					<span>{hubCopy.popularMore} ({morePages.length})</span>
+					<span class="t-acc-chevron"><ChevronDown size={16} aria-hidden="true" /></span>
 				</summary>
 				<div class="pill-grid popular-more-list">
 					{morePages.map((spec) => (
@@ -185,7 +187,10 @@ const hubHref = getConvertHubHref(lang);
 	}
 
 	.popular-more-toggle {
-		display: inline-flex;
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		width: 100%;
 		align-items: center;
 		min-height: 44px;
 		padding: 8px 12px;
@@ -196,6 +201,15 @@ const hubHref = getConvertHubHref(lang);
 		cursor: pointer;
 		list-style: none;
 		transition: color 0.15s ease, background-color 0.15s ease;
+	}
+
+	.popular-more[open] > .popular-more-toggle .t-acc-chevron {
+		transform: scaleY(-1);
+	}
+
+	.popular-more-toggle:focus-visible {
+		outline: 2px solid var(--color-accent-blue);
+		outline-offset: -2px;
 	}
 
 	.popular-more-toggle::-webkit-details-marker {

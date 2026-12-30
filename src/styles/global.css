@@ -2026,6 +2026,12 @@ footer {
   line-height: 1.35;
 }
 
+.report-status-heading:focus-visible,
+.report-code-box:focus-visible {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: 2px;
+}
+
 .report-status-panel.is-failed .report-status-heading {
   color: var(--color-danger);
 }
@@ -2508,6 +2514,16 @@ footer {
   max-width: 65ch;
 }
 
+.report-privacy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.report-privacy > span {
+  flex-basis: 100%;
+}
+
 .report-inline-link {
   color: inherit;
   font-weight: 600;
@@ -2791,16 +2807,13 @@ footer {
   }
 
   .report-status-actions {
-    flex-direction: column-reverse;
+    flex-direction: column;
     align-items: stretch;
-  }
-
-  .report-status-actions > .report-pill-primary {
-    width: 100%;
   }
 
   .report-status-actions-left {
     display: grid;
+    align-items: stretch;
     grid-template-columns: 1fr 1fr;
   }
 
