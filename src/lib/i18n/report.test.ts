@@ -14,8 +14,14 @@ describe('report text', () => {
     }
     expect(text.quickTransportNote).toContain('Formspree');
     expect(text.termsBugReportBody).toContain('Formspree');
+    expect(tokens(text.packEmailLink)).toEqual(['{email}']);
+    expect(text.confirmedTitle).not.toBe(text.ackUnconfirmedTitle);
+    expect(text.confirmedBody).not.toBe(text.ackUnconfirmedBody);
     if (lang !== 'en') {
-      for (const key of ['testOnly', 'ackUnconfirmedBody', 'submitAnonymous', 'creditPolicy'] as const) {
+      for (const key of [
+        'testOnly', 'ackUnconfirmedBody', 'submitAnonymous', 'creditPolicy',
+        'confirmedTitle', 'confirmedBody', 'packEmailLink', 'packEmailRights',
+      ] as const) {
         expect(text[key], key).not.toEqual(english[key]);
       }
     }

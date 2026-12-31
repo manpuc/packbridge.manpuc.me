@@ -26,16 +26,7 @@ const hubCopy = getConvertHubCopy(lang);
 			<span aria-current="page">{s.pageTitle}</span>
 		</nav>
 
-		<header>
-			<div class="brand-signature">
-				<img src="/favicon.svg" alt="" width="20" height="20" class="brand-signature-icon" />
-				<span>{t.heading}</span>
-			</div>
-			<h1>{s.pageTitle}</h1>
-			<p class="description">{s.pageDescription}</p>
-		</header>
-
-		<ReportForm client:load lang="ja" backToHome={t.backToHome} />
+		<ReportForm client:load lang="ja" brand={t.heading} backToHome={t.backToHome} />
 
 		<Footer t={t} lang="ja" />
 	</main>

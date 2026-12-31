@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown } from '@/components/ui/Icons';
-import { ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
+import { ArrowLeft, ChevronDown } from '@/components/ui/Icons';
+import { focusReportResult, ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
 import type { Language } from '@/lib/i18n';
 import { APP_VERSION, getReportStrings, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
@@ -37,12 +37,14 @@ import { TonalSelect } from '@/components/ui/TonalSelect';
 
 export type { LastConversion };
 
+const PACK_EMAIL = 'info@manpuc.me';
 const COOLDOWN_KEY = 'pb_report_last_sent';
 const COOLDOWN_MS = 45000;
 const TIME_TRAP_MS = 2500;
 
 interface ReportFormProps {
   lang: Language;
+  brand: string;
   homeHref?: string;
   backToHome: string;
 }
@@ -110,7 +112,7 @@ const DEV_SAMPLE_BEDROCK_MIN: LastConversion = {
   log: '[DIAG] bedrock_min=1.21.60 ref=1.21.50',
 };
 
-export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: ReportFormProps) {
+export default function ReportForm({ lang, brand, homeHref = `/${lang}`, backToHome }: ReportFormProps) {
   const s = getReportStrings(lang);
 
   const [kind, setKind] = useState<ReportKind>('conversion');
@@ -165,7 +167,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
   const inFlightRef = useRef(false);
   const sendEpochRef = useRef(0);
   const mockTimerRef = useRef<number | null>(null);
-  const confirmedHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const summaryWrapRef = useRef<HTMLDivElement | null>(null);
   const creditWrapRef = useRef<HTMLDivElement | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
@@ -455,7 +456,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
           setCreditTouched(false);
           setCreditStatus('idle');
           setSubmitState('confirmed');
-          requestAnimationFrame(() => confirmedHeadingRef.current?.focus());
         } else if (mockMode === 'rejected') {
           setRetryAfterSec(30);
           setSubmitState('rejected');
@@ -542,7 +542,9 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     setCreditName('');
     setCreditTouched(false);
     setCreditStatus('idle');
+    setShowCreditDisclosure(false);
     setReceiptCopied(false);
+    requestAnimationFrame(() => document.getElementById('report-summary')?.focus());
   };
 
   const switchDevSample = (nextCtx: LastConversion | null, nextKind?: ReportKind) => {
@@ -650,165 +652,177 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
               ? `${s.srInvalidated}${s.invalidatedTitle}`
               : feedback ?? '';
 
-  // Post-receipt `confirmed` view: separate independent Contributor Credit step lives ONLY here
-  if (REPORT_PREVIEW && submitState === 'confirmed') {
-    const showCreditErr = creditTouched && !creditValidation.valid;
-    return (
+  const confirmed = REPORT_PREVIEW && submitState === 'confirmed';
+  const renderPage = (content: React.ReactNode) => (
+    <>
+      {!confirmed && (
+        <header>
+          <div className="brand-signature">
+            <img src="/favicon.svg" alt="" width="20" height="20" className="brand-signature-icon" />
+            <span>{brand}</span>
+          </div>
+          <h1>{s.pageTitle}</h1>
+          <p className="description">{s.pageDescription}</p>
+        </header>
+      )}
       <div className="report-shell">
+        {/* Keep the live region mounted when the form gives way to the receipt. */}
         <div className="report-sr-only" role="status" aria-live="polite" aria-atomic="true">
           {statusAnnouncement}
         </div>
-
-        <section className="report-surface report-sent-panel">
-          <p className="pb-quick-meta-note">{s.testOnly}</p>
-          <div className="report-sent-hero">
-            <Check size={32} className="report-sent-check" aria-hidden="true" />
-            <h2 ref={confirmedHeadingRef} tabIndex={-1} className="report-sent-heading">
-              <span className="report-sr-only">{s.srConfirmed}</span>
-              {s.confirmedThanksTitle}
-            </h2>
-            <p className="report-sent-body">{s.confirmedBody}</p>
-
-            {receiptId && (
-              <>
-                <div className="report-receipt-pill">
-                  <div className="report-receipt-pill-meta">
-                    <span className="report-receipt-pill-label">{s.receiptPillLabel}</span>
-                    <code className="report-receipt-code">{receiptId}</code>
-                  </div>
-                  <button
-                    type="button"
-                    className="report-receipt-copy-pill"
-                    onClick={copyReceiptCode}
-                  >
-                    {receiptCopied ? s.copiedReceipt : s.copyReceipt}
-                  </button>
-                </div>
-                <p className="report-hint-v2" style={{ maxWidth: '48ch' }}>{s.receiptHint}</p>
-              </>
-            )}
-
-            <div className="report-sent-actions">
-              <button type="button" className="report-pill-tonal" onClick={resetForNewReport}>
-                {s.again}
-              </button>
-              <a href={homeHref} className="report-pill-primary">
-                <ArrowLeft size={16} aria-hidden="true" />
-                <span>{backToHome}</span>
-              </a>
-            </div>
-          </div>
-
-          {/* Independent post-receipt Contributor Credit opt-in (collapsed by default) */}
-          {receiptId && (
-            <section className="report-sent-credit-wrap" aria-labelledby="report-credit-heading">
-              <button
-                type="button"
-                id="report-credit-heading"
-                className="report-disclosure-btn"
-                aria-expanded={showCreditDisclosure}
-                aria-controls="report-credit-panel"
-                onClick={() => setShowCreditDisclosure((prev) => !prev)}
-              >
-                <span>{s.creditDisclosureLabel}</span>
-                <span className="t-acc-chevron" data-open={showCreditDisclosure ? 'true' : 'false'}>
-                  <ChevronDown size={16} aria-hidden="true" />
-                </span>
-              </button>
-
-              <div id="report-credit-panel" className="report-disclosure-body" hidden={!showCreditDisclosure}>
-                {creditStatus === 'submitted' ? (
-                  <div className="report-status-panel is-success">
-                    <div className="report-status-copy">
-                      <p className="report-status-heading">{s.creditSubmittedTitle}</p>
-                      <p className="report-status-body">
-                        {s.creditSubmittedBody} ({creditName})
-                      </p>
-                    </div>
-                    <div className="report-action-row" style={{ justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        className="report-pill-tonal is-compact"
-                        onClick={() => {
-                          setCreditStatus('withdrawn');
-                          setCreditOptIn(false);
-                        }}
-                      >
-                        {s.creditWithdrawBtn}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <form onSubmit={handleCreditSubmit} noValidate className="report-credit-inline">
-                    {creditStatus === 'withdrawn' && (
-                      <p className="report-hint-v2" role="status">
-                        {s.creditWithdrawnNotice}
-                      </p>
-                    )}
-
-                    <label className="report-credit-check">
-                      <input
-                        type="checkbox"
-                        id="report-credit-optin"
-                        checked={creditOptIn}
-                        onChange={(e) => {
-                          setCreditOptIn(e.target.checked);
-                          setCreditTouched(false);
-                        }}
-                      />
-                      <span className="report-credit-text">
-                        <span>{s.creditOptInLabel}</span>
-                        <span className="report-credit-policy">{s.creditPolicy}</span>
-                      </span>
-                    </label>
-
-                    {creditOptIn && (
-                      <div className="report-credit-expand">
-                        <div ref={creditWrapRef} className={`report-field t-input-wrap${showCreditErr ? ' is-error' : ''}`}>
-                          <label className="report-label" htmlFor="report-credit-name">
-                            <span>{s.creditNameLabel}</span>
-                            <span className="report-optional">{creditName.length}/{CREDIT_NAME_MAX_CHARS}</span>
-                          </label>
-                          <div className={`t-input${showCreditErr ? ' is-error' : ''}`}>
-                            <input
-                              id="report-credit-name"
-                              type="text"
-                              className="report-input-tonal"
-                              maxLength={32}
-                              value={creditName}
-                              placeholder={s.creditNamePlaceholder}
-                              aria-invalid={showCreditErr}
-                              aria-describedby={showCreditErr ? 'report-credit-error' : undefined}
-                              onChange={(e) => {
-                                setCreditName(e.target.value);
-                                if (!creditTouched) setCreditTouched(true);
-                              }}
-                            />
-                          </div>
-                          {showCreditErr && !creditValidation.valid && (
-                            <p id="report-credit-error" className="report-error" role="alert">
-                              {creditErrorText(creditValidation.reason)}
-                            </p>
-                          )}
-                        </div>
-                        <div className="report-action-row" style={{ justifyContent: 'flex-end' }}>
-                          <button
-                            type="submit"
-                            className="report-pill-tonal is-compact"
-                            disabled={!creditValidation.valid}
-                          >
-                            {s.creditSubmitBtn}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </form>
-                )}
-              </div>
-            </section>
-          )}
-        </section>
+        {content}
       </div>
+    </>
+  );
+
+  if (confirmed) {
+    const showCreditErr = creditTouched && !creditValidation.valid;
+    return renderPage(
+      <section className="report-surface report-sent-panel">
+        <div className="report-sent-hero">
+          <h1 ref={focusReportResult} tabIndex={-1} className="report-sent-heading" aria-describedby="report-mock-note">
+            <span className="report-sr-only">{s.srConfirmed}</span>
+            {s.confirmedTitle}
+          </h1>
+          <p className="report-sent-body">{s.confirmedBody}</p>
+          <p id="report-mock-note" className="pb-quick-meta-note">{s.testOnly}</p>
+          <a href={homeHref} className="report-pill-primary is-full">
+            <ArrowLeft size={16} aria-hidden="true" />
+            <span>{backToHome}</span>
+          </a>
+        </div>
+
+        {receiptId && (
+          <div className="report-receipt-pill">
+            <div className="report-receipt-pill-meta">
+              <span className="report-receipt-pill-label">{s.receiptPillLabel}</span>
+              <code className="report-receipt-code">{receiptId}</code>
+            </div>
+            <button
+              type="button"
+              className="report-receipt-copy-pill"
+              onClick={copyReceiptCode}
+            >
+              {receiptCopied ? s.copiedReceipt : s.copyReceipt}
+            </button>
+          </div>
+        )}
+
+        {/* Independent post-receipt Contributor Credit opt-in (collapsed by default) */}
+        {receiptId && (
+          <section className="report-sent-credit-wrap" aria-labelledby="report-credit-heading">
+            <button
+              type="button"
+              id="report-credit-heading"
+              className="report-disclosure-btn"
+              aria-expanded={showCreditDisclosure}
+              aria-controls="report-credit-panel"
+              aria-describedby={creditStatus === 'withdrawn' ? 'report-credit-withdrawn' : undefined}
+              onClick={() => setShowCreditDisclosure((prev) => !prev)}
+            >
+              <span>{s.creditDisclosureLabel}</span>
+              <span className="t-acc-chevron" data-open={showCreditDisclosure ? 'true' : 'false'}>
+                <ChevronDown size={16} aria-hidden="true" />
+              </span>
+            </button>
+
+            {creditStatus === 'withdrawn' && (
+              <p id="report-credit-withdrawn" className="report-hint-v2" role="status">
+                {s.creditWithdrawnNotice}
+              </p>
+            )}
+            <div id="report-credit-panel" className="report-disclosure-body" hidden={!showCreditDisclosure}>
+              <p className="report-hint-v2">{s.receiptHint}</p>
+              {creditStatus === 'submitted' ? (
+                <div className="report-status-panel is-success">
+                  <div className="report-status-copy">
+                    <p id="report-credit-result" ref={focusReportResult} className="report-status-heading" tabIndex={-1}>{s.creditSubmittedTitle}</p>
+                    <p className="report-status-body">
+                      {s.creditSubmittedBody} ({creditName})
+                    </p>
+                  </div>
+                  <div className="report-action-row" style={{ justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="report-pill-tonal is-compact"
+                      onClick={() => {
+                        setCreditStatus('withdrawn');
+                        setCreditOptIn(false);
+                        setShowCreditDisclosure(false);
+                        document.getElementById('report-credit-heading')?.focus();
+                      }}
+                    >
+                      {s.creditWithdrawBtn}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleCreditSubmit} noValidate className="report-credit-inline">
+                  <label className="report-credit-check">
+                    <input
+                      type="checkbox"
+                      id="report-credit-optin"
+                      checked={creditOptIn}
+                      onChange={(e) => {
+                        setCreditOptIn(e.target.checked);
+                        setCreditTouched(false);
+                      }}
+                    />
+                    <span className="report-credit-text">
+                      <span>{s.creditOptInLabel}</span>
+                      <span className="report-credit-policy">{s.creditPolicy}</span>
+                    </span>
+                  </label>
+
+                  {creditOptIn && (
+                    <div className="report-credit-expand">
+                      <div ref={creditWrapRef} className={`report-field t-input-wrap${showCreditErr ? ' is-error' : ''}`}>
+                        <label className="report-label" htmlFor="report-credit-name">
+                          <span>{s.creditNameLabel}</span>
+                          <span className="report-optional">{creditName.length}/{CREDIT_NAME_MAX_CHARS}</span>
+                        </label>
+                        <div className={`t-input${showCreditErr ? ' is-error' : ''}`}>
+                          <input
+                            id="report-credit-name"
+                            type="text"
+                            className="report-input-tonal"
+                            maxLength={32}
+                            value={creditName}
+                            placeholder={s.creditNamePlaceholder}
+                            aria-invalid={showCreditErr}
+                            aria-describedby={showCreditErr ? 'report-credit-error' : undefined}
+                            onChange={(e) => {
+                              setCreditName(e.target.value);
+                              if (!creditTouched) setCreditTouched(true);
+                            }}
+                          />
+                        </div>
+                        {showCreditErr && !creditValidation.valid && (
+                          <p id="report-credit-error" className="report-error" role="alert">
+                            {creditErrorText(creditValidation.reason)}
+                          </p>
+                        )}
+                      </div>
+                      <div className="report-action-row" style={{ justifyContent: 'flex-end' }}>
+                        <button
+                          type="submit"
+                          className="report-pill-tonal is-compact"
+                          disabled={!creditValidation.valid}
+                        >
+                          {s.creditSubmitBtn}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </form>
+              )}
+            </div>
+          </section>
+        )}
+        <button type="button" className="report-pill-ghost" onClick={resetForNewReport}>
+          {s.again}
+        </button>
+      </section>
     );
   }
 
@@ -819,13 +833,8 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
       ? s.submitDirect
       : s.submitAnonymous;
 
-  return (
-    <div className="report-shell">
-      {/* Pre-existing live status region per handoff A11y rule */}
-      <div className="report-sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {statusAnnouncement}
-      </div>
-
+  return renderPage(
+    <>
       {REPORT_PREVIEW && <p className="pb-quick-meta-note">{s.testOnly}</p>}
       <form className="report-surface report-form-v2" onSubmit={handleSubmit} noValidate>
         <input
@@ -1134,7 +1143,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
         {submitState === 'invalidated' && (
           <div className="report-status-panel is-unconfirmed">
             <div className="report-status-copy">
-              <p className="report-status-heading">
+              <p ref={focusReportResult} tabIndex={-1} className="report-status-heading">
                 <span className="report-sr-only">{s.srInvalidated}</span>
                 {s.invalidatedTitle}
               </p>
@@ -1178,6 +1187,15 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
           </div>
         )}
       </form>
+
+      {submitState === 'ready' && (
+        <p className="report-hint-v2">
+          <a className="report-inline-link report-pack-email" href={`mailto:${PACK_EMAIL}`}>
+            {s.packEmailLink.replace('{email}', PACK_EMAIL)}
+          </a>
+          {s.packEmailRights}
+        </p>
+      )}
 
       {REPORT_PREVIEW && (
         <aside className="report-dev-bar" aria-label={s.testOnly}>
@@ -1244,6 +1262,6 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
           </div>
         </aside>
       )}
-    </div>
+    </>
   );
 }

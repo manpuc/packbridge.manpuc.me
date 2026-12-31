@@ -92,6 +92,12 @@ export interface Translation {
 	errorWorkerLoad: string;
 	errorFileExpired?: string;
 	errorZeroConverted: string;
+	errorZeroNoAssets: string;
+	errorZeroTarget: string;
+	errorZeroUnmapped: string;
+	errorZeroFormat: string;
+	errorZeroPng: string;
+	errorZeroDisabled: string;
 	errorInvalidArchive: string;
 	errorInvalidPack: string;
 	errorArchiveLimit: string;

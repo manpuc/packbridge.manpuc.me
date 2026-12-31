@@ -1,4 +1,5 @@
-import type { ConversionOptions, ConversionResult, WorkerCrashReason } from './pack/types';
+import type { Translation } from './i18n/types';
+import type { ConversionOptions, ConversionResult, PackReport, WorkerCrashReason } from './pack/types';
 import { isReadFailure, PackReadError, readFailures, zipReadFailure, type ReadFailure } from './pack/read-failure';
 import type { LastConversion } from './report';
 
@@ -78,6 +79,38 @@ export function observeZeroConversion(details: ConversionResult[], options: Conv
   if (!example) return;
   if ('option' in example) return { code: example.code, enabled: options[toggles[example.option]] };
   return role ? { code: example.code, role } : { code: example.code };
+}
+
+// An example is useful in a report, but only give specific advice if it
+// accounts for every candidate. Metadata and icons are not candidates.
+export function zeroConversionMessage(
+  t: Translation,
+  report: Pick<PackReport, 'zeroConversionReason' | 'convertibleCandidateCount' | 'details'>,
+  observation?: Observation,
+): string {
+  const { zeroConversionReason: reason, convertibleCandidateCount: count } = report;
+  if (reason === 'NO_CONVERTIBLE_ASSETS' && count === 0) return t.errorZeroNoAssets;
+  if (!count || (reason !== 'UNSUPPORTED_TARGET' && reason !== 'FORMAT_OR_DECODE_FAILED')) return t.errorZeroConverted;
+
+  const fallback = reason === 'UNSUPPORTED_TARGET' ? t.errorZeroTarget : t.errorZeroFormat;
+  const example = examples.find(item => item.code === observation?.code);
+  if (!example) return fallback;
+  const message = 'match' in example ? example.match : example.text;
+  let matches = 0;
+  for (const detail of report.details) {
+    if (detail.status !== 'converted' && detail.reason === message) matches++;
+  }
+  if (matches !== count) return fallback;
+
+  if (reason === 'FORMAT_OR_DECODE_FAILED') {
+    return example.step === 'png_decode' ? t.errorZeroPng : fallback;
+  }
+  if (example.code === 'unmapped') return t.errorZeroUnmapped;
+  if (example.step === 'option_gate' && observation?.enabled === false) {
+    const label = t[toggles[example.option]];
+    if (label) return t.errorZeroDisabled.replace('{option}', label).replace('{beta}', t.betaFeatures);
+  }
+  return fallback;
 }
 
 export interface DiagnosticEvidence {

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { observeZeroConversion } from './report-diagnostics';
-import type { ConversionResult } from './pack/types';
+import { getTranslation, SUPPORTED_LANGUAGES } from './i18n';
+import { observeZeroConversion, zeroConversionMessage } from './report-diagnostics';
+import type { ConversionResult, ZeroConversionReason } from './pack/types';
 import {
   buildFullReportPayload,
   buildQuickSnapshotPayload,
@@ -625,6 +626,39 @@ describe('technical report evidence', () => {
   } as const;
   const zero = { ...sampleCtx, reason: 'zero_converted', detail: 'zero_output', source: 'zero_converted' } as const;
   const asset = (reason: string, filename = privateValue): ConversionResult => ({ filename, status: 'skipped', reason });
+
+  it.each(SUPPORTED_LANGUAGES)('uses the visible option and section labels in %s', lang => {
+    const t = getTranslation(lang);
+    const details = [asset('GUI conversion disabled')];
+    const message = zeroConversionMessage(t, {
+      details, zeroConversionReason: 'UNSUPPORTED_TARGET', convertibleCandidateCount: 1,
+    }, observeZeroConversion(details, options));
+    expect(message).toContain(t.enableGuiConversion);
+    expect(message).toContain(t.betaFeatures);
+    expect(message).not.toMatch(/[{}]/);
+  });
+
+  it('shows an action only for matching zero-output evidence without exposing processor text', () => {
+    const t = getTranslation('ja');
+    const message = (reason: ZeroConversionReason, reasons: string[], count = reasons.length, gui = false) => {
+      const details = [...reasons, 'No convertible resource pack assets found'].map(reason => asset(reason));
+      const sample = observeZeroConversion(details, { ...options, enableGuiConversion: gui });
+      return zeroConversionMessage(t, { details, zeroConversionReason: reason, convertibleCandidateCount: count }, sample);
+    };
+
+    expect(message('NO_CONVERTIBLE_ASSETS', [])).toBe(t.errorZeroNoAssets);
+    expect(message('FORMAT_OR_DECODE_FAILED', ['Invalid or corrupt leaf texture'])).toBe(t.errorZeroPng);
+    expect(message('FORMAT_OR_DECODE_FAILED', ['Invalid Java item or block PNG'])).toBe(t.errorZeroPng);
+    expect(message('FORMAT_OR_DECODE_FAILED', ['TGA decode failed'])).toBe(t.errorZeroFormat);
+    expect(message('UNSUPPORTED_TARGET', ['Unsupported or unmapped file'])).toBe(t.errorZeroUnmapped);
+    const off = 'GUI conversion disabled';
+    expect(message('UNSUPPORTED_TARGET', [off, off])).toContain(t.enableGuiConversion);
+    expect(message('UNSUPPORTED_TARGET', [off, 'Unsupported or unmapped file'])).toBe(t.errorZeroTarget);
+    expect(message('UNSUPPORTED_TARGET', [off], 1, true)).toBe(t.errorZeroTarget);
+    expect(message('UNSUPPORTED_TARGET', [off + privateValue])).toBe(t.errorZeroTarget);
+    expect(message('MIXED_OR_UNKNOWN', [off, 'Invalid or corrupt leaf texture'])).toBe(t.errorZeroConverted);
+    expect(message('NO_CONVERTIBLE_ASSETS', [off])).toBe(t.errorZeroConverted);
+  });
 
   it.each([
     ['GUI conversion disabled', false, 'gui', 'gui_off', 'GUI conversion disabled'],

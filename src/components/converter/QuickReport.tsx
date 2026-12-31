@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from '@/components/ui/Icons';
-import { ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
+import { focusReportResult, ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
 import type { Language } from '@/lib/i18n';
 import { APP_VERSION, getReportStrings } from '@/lib/i18n/report';
 import {
@@ -51,7 +51,6 @@ export function QuickReport({
   const inFlightRef = useRef(false);
   const activeAttemptRef = useRef(context.attemptId);
   const timerRef = useRef<number | null>(null);
-  const statusHeadingRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     setCoarseEnv(getCoarseEnv());
@@ -161,13 +160,11 @@ export function QuickReport({
         if (effectiveMock === 'confirmed') {
           setReceiptId(generateMockReceiptId());
           setSubmitState('confirmed');
-          requestAnimationFrame(() => statusHeadingRef.current?.focus());
         } else if (effectiveMock === 'rejected') {
           setRetryAfterSec(30);
           setSubmitState('rejected');
         } else if (effectiveMock === 'invalidated') {
           setSubmitState('invalidated');
-          requestAnimationFrame(() => statusHeadingRef.current?.focus());
         } else {
           setSubmitState(effectiveMock);
         }
@@ -367,9 +364,9 @@ export function QuickReport({
 
       {submitState === 'confirmed' && (
         <div className="pb-quick-inset">
-          <p ref={statusHeadingRef} tabIndex={-1} className="pb-quick-title">
+          <p ref={focusReportResult} tabIndex={-1} className="pb-quick-title">
             <span className="report-sr-only">{s.srConfirmed}</span>
-            {s.quickConfirmedTitle}
+            {s.confirmedTitle}
           </p>
           <p className="pb-quick-lead">{s.confirmedBody}</p>
           {receiptId && (
@@ -405,7 +402,7 @@ export function QuickReport({
       {submitState === 'invalidated' && (
         <div className="report-status-panel is-unconfirmed">
           <div className="report-status-copy">
-            <p ref={statusHeadingRef} tabIndex={-1} className="report-status-heading">
+            <p ref={focusReportResult} tabIndex={-1} className="report-status-heading">
               <span className="report-sr-only">{s.srInvalidated}</span>
               {s.invalidatedTitle}
             </p>

@@ -9,7 +9,7 @@ import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
 import { selectSubpack, type InvalidSubpack, type Subpack } from '@/lib/pack/subpacks';
 import { inspectPack, resolveBedrockSource, type PackInput } from '@/lib/pack/pack-input';
-import { observeReadFailure, observeZeroConversion, type DiagnosticEvidence } from '@/lib/report-diagnostics';
+import { observeReadFailure, observeZeroConversion, zeroConversionMessage, type DiagnosticEvidence } from '@/lib/report-diagnostics';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
@@ -602,7 +602,8 @@ export default function Converter({
 
       // Zero-converted guard: if no files were converted, treat as failure and offer Quick Report
       if (result.report.convertedCount === 0) {
-        setError(t.errorZeroConverted);
+        const observation = observeZeroConversion(result.report.details, options);
+        setError(zeroConversionMessage(t, result.report, observation));
         const zeroConversionReason = getZeroConversionReasonForAnalytics(result.report.zeroConversionReason);
         freezeSnapshot(
           result.report.details
@@ -616,7 +617,7 @@ export default function Converter({
             detail: 'zero_output',
             zeroConversionReason,
             candidateCountBand: getCandidateCountBand(result.report.convertibleCandidateCount),
-            observation: observeZeroConversion(result.report.details, options),
+            observation,
             fileCount: result.report.totalFiles,
           }
         );
@@ -812,7 +813,7 @@ export default function Converter({
     error === t.errorInvalidFile ||
     error === t.errorConversion ||
     error === t.errorWorkerLoad ||
-    error === t.errorZeroConverted ||
+    reportContext?.reason === 'zero_converted' ||
     isLimitError ||
     isPackRejectError;
   const showQuickReport = showErrorReport && Boolean(reportContext);
