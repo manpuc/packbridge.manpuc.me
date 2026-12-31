@@ -357,7 +357,7 @@ export function capturePreflightRejection(
     stage: 'preview', packLoad, reason, detail, countBand,
     extClass: reason === 'unsupported_extension' ? getExtClass(file.name) : undefined,
     readFailure: observeReadFailure(failure, readStage),
-    packValidationCode: readStage === 'pack' && (reason === 'invalid_pack' || reason === 'unsupported_version')
+    packValidationCode: readStage !== 'file' && (reason === 'invalid_pack' || reason === 'unsupported_version')
       ? getPackValidationCode(failure instanceof Error ? failure.message : failure) : undefined,
     countKind: countBand === 'unknown' ? 'unknown' : 'scanned',
     sizeBand: getSizeBand(file.size),

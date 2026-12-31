@@ -559,6 +559,15 @@ describe('fixed anonymous failure details', () => {
       expect(buildFullReportPayload(draft, ctx, env, include, 'Test').ext_class).toBe(expected);
     });
 
+  it.each(['file', 'zip', 'pack'] as const)('recognizes pack root conflicts during %s only after the file read', phase => {
+    // inspectZipPreview itself calls packRoot, before inspectPack runs.
+    const error = new Error('INVALID_PACK_MULTIPLE');
+    const ctx = capturePreflightRejection(file, 'invalid_pack', 'standard', error, phase);
+    const expected = phase === 'file' ? 'UNKNOWN' : 'INVALID_PACK_MULTIPLE';
+    expect(buildQuickSnapshotPayload(ctx, env).pack_validation_code).toBe(expected);
+    expect(formatDiagnosticSummary(ctx)).toContain(expected);
+  });
+
   it('keeps old reports usable, never guesses a measured zero or a validation subtype', () => {
     expect(buildQuickSnapshotPayload(zero, env)).toMatchObject({
       zero_converted_reason: 'MIXED_OR_UNKNOWN', candidate_count_band: 'unknown',
