@@ -58,6 +58,7 @@ import type { PackLoadAssessment } from './converter/LargePackUI';
 import { TargetControls, BetaFeaturesSection } from './converter/DirectionSettings';
 import { DropZone, PackUploadIcon } from './converter/DropZone';
 import { QuickReport } from './converter/QuickReport';
+import { PreviewPacks } from './converter/PreviewPacks';
 import { ConversionReportCard, ConversionReportDrawer } from './converter/ConversionReport';
 import { InAppBrowserNotice } from './converter/InAppBrowserNotice';
 
@@ -1006,7 +1007,13 @@ export default function Converter({
           )}
         </AnimatePresence>
 
-        <InAppBrowserNotice t={t} />
+        {/* Keep the production child list identical, without even a placeholder for the picker. */}
+        {import.meta.env.PB_REPORT_PREVIEW === true && REPORT_PREVIEW && initialLang === 'ja' && initialDirection === 'java-to-bedrock' ? (
+          <>
+            <InAppBrowserNotice t={t} />
+            <PreviewPacks disabled={isProcessing} onLoad={file => handleFile(file, 'file_picker')} />
+          </>
+        ) : <InAppBrowserNotice t={t} />}
 
         <LayoutGroup id="pb-converter">
           <DropZone
