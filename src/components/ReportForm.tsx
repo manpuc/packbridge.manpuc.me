@@ -9,6 +9,7 @@ import {
   createAttemptId,
   formatCoarseEnv,
   formatFileSize,
+  formatDiagnosticSummary,
   formatFullReportText,
   REPORT_PREVIEW,
   generateMockReceiptId,
@@ -325,8 +326,8 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
         fieldFile: s.fieldFile,
         fieldEnv: s.fieldEnv,
         fieldVersion: s.fieldVersion,
-      }),
-    [draft, ctx, coarseEnv, include, s, kindLabel, basisLabels]
+      }, lang),
+    [draft, ctx, coarseEnv, include, s, kindLabel, basisLabels, lang]
   );
 
   const detachDiagnostics = () => {
@@ -436,7 +437,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
 
     inFlightRef.current = true;
     const epoch = ++sendEpochRef.current;
-    const frozenPayload = buildFullReportPayload(draft, ctx, coarseEnv, include, kindLabel);
+    const frozenPayload = buildFullReportPayload(draft, ctx, coarseEnv, include, kindLabel, lang);
 
     setSubmitState('pending');
 
@@ -611,7 +612,7 @@ export default function ReportForm({ lang, homeHref = `/${lang}`, backToHome }: 
     {
       key: 'diag',
       label: s.fieldDiag,
-      value: ctx ? `${ctx.stage} / ${ctx.reason} / ${ctx.detail} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})` : '',
+      value: ctx ? `${formatDiagnosticSummary(ctx, lang)} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})` : '',
       show: Boolean(ctx),
     },
     { key: 'version', label: s.fieldVersion, value: `v${APP_VERSION}`, show: true },

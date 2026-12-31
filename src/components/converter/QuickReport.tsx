@@ -6,7 +6,7 @@ import { APP_VERSION, getReportStrings } from '@/lib/i18n/report';
 import {
   buildQuickSnapshotPayload,
   deriveDirection,
-  formatCoarseEnv,
+  formatDiagnosticSummary,
   formatEditionVersion,
   formatQuickReportText,
   REPORT_PREVIEW,
@@ -110,7 +110,11 @@ export function QuickReport({
   });
 
   const derivedDir = deriveDirection(context.sourceEdition, context.targetEdition) ?? 'unknown';
-  const diagTriple = `${context.stage} / ${context.reason} / ${context.detail}`;
+  const diagSummary = formatDiagnosticSummary(context, lang);
+  const frozenPayload = useMemo(
+    () => buildQuickSnapshotPayload(context, coarseEnv, lang),
+    [context, coarseEnv, lang]
+  );
   const sizeCountText = `${context.sizeBand} / ${context.countBand} (${countKindLabels[context.countKind]}) · ${context.packLoad ?? 'unknown'}`;
 
   const quickText = useMemo(
@@ -134,8 +138,8 @@ export function QuickReport({
         editionBedrockLong: s.editionBedrockLong,
         basisLabels,
         countKindLabels,
-      }),
-    [context, coarseEnv, s, basisLabels, countKindLabels]
+      }, lang),
+    [context, coarseEnv, s, basisLabels, countKindLabels, lang]
   );
 
   const handleSubmit = async () => {
@@ -144,7 +148,6 @@ export function QuickReport({
     inFlightRef.current = true;
 
     const sendAttemptId = context.attemptId;
-    const frozenPayload = buildQuickSnapshotPayload(context, coarseEnv);
 
     setFeedback(null);
     setSubmitState('pending');
@@ -281,7 +284,7 @@ export function QuickReport({
           <ul className="pb-quick-list">
             <li>
               <span className="pb-quick-key">{s.quickKeyDiag}:</span>{' '}
-              <span className="pb-quick-val">{diagTriple}</span>
+              <span className="pb-quick-val">{diagSummary}</span>
             </li>
             <li>
               <span className="pb-quick-key">{s.quickKeySource}:</span>{' '}
@@ -303,16 +306,16 @@ export function QuickReport({
                 </span>
               </li>
             )}
-            {context.declaredFormat && (
+            {frozenPayload.declared_format && (
               <li>
                 <span className="pb-quick-key">{s.quickKeyDeclared}:</span>{' '}
-                <span className="pb-quick-val">JE pack_format {context.declaredFormat}</span>
+                <span className="pb-quick-val">JE pack_format {frozenPayload.declared_format}</span>
               </li>
             )}
-            {context.declaredMinimum && (
+            {frozenPayload.declared_minimum && (
               <li>
                 <span className="pb-quick-key">{s.quickKeyDeclared}:</span>{' '}
-                <span className="pb-quick-val">BE min_engine_version {context.declaredMinimum}</span>
+                <span className="pb-quick-val">BE min_engine_version {frozenPayload.declared_minimum}</span>
               </li>
             )}
             {context.referenceVersion && (
@@ -331,7 +334,7 @@ export function QuickReport({
             </li>
             <li>
               <span className="pb-quick-key">{s.quickKeyEnv}:</span>{' '}
-              <span className="pb-quick-val">{formatCoarseEnv(coarseEnv)}</span>
+              <span className="pb-quick-val">{frozenPayload.os} / {frozenPayload.browser}</span>
             </li>
             <li>
               <span className="pb-quick-key">{s.quickKeyExcluded}:</span>{' '}

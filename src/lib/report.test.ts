@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
+import { observeZeroConversion } from './report-diagnostics';
+import type { ConversionResult } from './pack/types';
 import {
   buildFullReportPayload,
   buildQuickSnapshotPayload,
   capturePreflightRejection,
   deriveDirection,
   formatFullReportText,
+  formatDiagnosticSummary,
+  getCandidateCountBand,
   formatQuickReportText,
   getCoarseEnv,
   getCountBand,
@@ -483,5 +487,230 @@ describe('report throttling and context handoff', () => {
     expect(manual).not.toHaveProperty('log');
     expect(manual).not.toHaveProperty('fileName');
     expect(reportContextForEntry({ ...completed, reportEntry: 'conversion' }, 'conversion')?.source).toBe('conversion_warning');
+  });
+});
+
+describe('fixed anonymous failure details', () => {
+  const env = { browser: 'chromium', os: 'android' } as const;
+  const draft: ReportDraft = {
+    kind: 'conversion', summary: 'test', expected: '', steps: '', contact: '',
+    sourceEdition: '', sourceVersion: '', targetEdition: '', targetVersion: '',
+  };
+  const include = { diag: true, version: true, env: true, rawLog: false, file: false };
+  const privateText = 'PRIVATE_TOKEN/secret.zip?x=mail@example.invalid';
+  const zero = { ...sampleCtx, reason: 'zero_converted', detail: 'zero_output', source: 'zero_converted' } as const;
+
+  it.each([
+    [0, '0'], [1, '1-100'], [100, '1-100'], [101, '101-500'],
+    [500, '101-500'], [501, '501-2000'], [2000, '501-2000'], [2001, '2001-25000'],
+    [25000, '2001-25000'], [25001, '>=25001'], [undefined, 'unknown'], [null, 'unknown'],
+    [-1, 'unknown'], [1.1, 'unknown'], [NaN, 'unknown'], [Infinity, 'unknown'],
+    [Number.MAX_SAFE_INTEGER + 1, 'unknown'], ['1', 'unknown'], [privateText, 'unknown'],
+  ] as const)('bands classified candidates %s as %s', (n, band) => {
+    expect(getCandidateCountBand(n)).toBe(band);
+  });
+
+  it.each(['NO_CONVERTIBLE_ASSETS', 'UNSUPPORTED_TARGET', 'FORMAT_OR_DECODE_FAILED', 'MIXED_OR_UNKNOWN'] as const)(
+    'keeps %s in the preview, copy, quick and optional full report only', zeroConversionReason => {
+      const ctx: LastConversion = { ...zero, zeroConversionReason, candidateCountBand: zeroConversionReason === 'NO_CONVERTIBLE_ASSETS' ? '0' : '1-100' };
+      expect(isValidLastConversion(ctx)).toBe(true);
+      for (const lang of ['ja', 'en', 'zh', 'ko', 'tl', 'es', 'fr', 'de'] as const) {
+        const quick = buildQuickSnapshotPayload(ctx, env, lang);
+        const full = buildFullReportPayload(draft, ctx, env, include, 'Test', lang);
+        const preview = formatDiagnosticSummary(ctx, lang);
+        expect(quick.zero_converted_reason).toBe(zeroConversionReason);
+        expect(quick.candidate_count_band).toBe(ctx.candidateCountBand);
+        expect(quick.error_hint.trim()).toBeTruthy();
+        for (const key of ['zero_converted_reason', 'candidate_count_band', 'error_hint']) {
+          expect(full[key]).toBe(quick[key]);
+          expect(preview).toContain(quick[key]);
+        }
+        expect(formatQuickReportText(ctx, env, quickLabels, lang)).toContain(preview);
+        expect(formatFullReportText(draft, ctx, env, include, fullLabels, lang)).toContain(preview);
+        const off = { ...include, diag: false };
+        expect(buildFullReportPayload(draft, ctx, env, off, 'Test', lang)).not.toHaveProperty('error_hint');
+        expect(formatFullReportText(draft, ctx, env, off, fullLabels, lang)).not.toContain(zeroConversionReason);
+      }
+    },
+  );
+
+  const file = { name: privateText, size: 235 };
+  it.each(['INVALID_PACK', 'INVALID_PACK_JAVA', 'INVALID_PACK_BEDROCK', 'INVALID_PACK_EDITION',
+    'INVALID_PACK_MULTIPLE', 'UNSUPPORTED_PACK_VERSION'])('retains only the fixed validation code %s', code => {
+    const ctx = capturePreflightRejection(file, code === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack', 'unknown', code);
+    for (const stage of ['preview', 'convert'] as const) {
+      const sample = { ...ctx, stage };
+      const quick = buildQuickSnapshotPayload(sample, env);
+      expect(quick.pack_validation_code).toBe(code);
+      expect(quick.error_hint).toBeTruthy();
+      expect(quick.ext_class).toBeUndefined();
+      expect(formatDiagnosticSummary(sample)).toContain(code);
+      expect(buildFullReportPayload(draft, sample, env, include, 'Test').pack_validation_code).toBe(code);
+    }
+  });
+
+  it.each([['.RAR', 'rar'], ['.jar', 'jar'], ['.7z', '7z'], ['', 'folder_or_none'], ['.private', 'other']])(
+    'reports only the extension class %s', (suffix, expected) => {
+      const ctx = capturePreflightRejection({ name: 'PRIVATE_TOKEN' + suffix, size: 4 }, 'unsupported_extension', 'unknown');
+      const payload = buildQuickSnapshotPayload(ctx, env);
+      expect(payload.ext_class).toBe(expected);
+      expect(formatDiagnosticSummary(ctx)).toContain(expected);
+      expect(JSON.stringify(payload)).not.toContain('PRIVATE_TOKEN');
+      expect(buildFullReportPayload(draft, ctx, env, include, 'Test').ext_class).toBe(expected);
+    });
+
+  it('keeps old reports usable, never guesses a measured zero or a validation subtype', () => {
+    expect(buildQuickSnapshotPayload(zero, env)).toMatchObject({
+      zero_converted_reason: 'MIXED_OR_UNKNOWN', candidate_count_band: 'unknown',
+    });
+    const old = capturePreflightRejection(file, 'invalid_pack', 'unknown');
+    expect(buildQuickSnapshotPayload(old, env).pack_validation_code).toBe('UNKNOWN');
+    expect(buildQuickSnapshotPayload({ ...old, packValidationCode: 'UNSUPPORTED_PACK_VERSION' }, env).pack_validation_code).toBe('UNKNOWN');
+    expect(buildQuickSnapshotPayload({ ...sampleCtx, candidateCountBand: '0' }, env)).not.toHaveProperty('candidate_count_band');
+  });
+
+  it.each([privateText, 'INVALID_PACK_JAVA ' + privateText, '__proto__', 'constructor', 'toString', 0, {}, [privateText]])(
+    'does not echo arbitrary diagnostic data: %j', value => {
+      const invalid = capturePreflightRejection(file, 'invalid_pack', 'unknown', value);
+      expect(invalid.packValidationCode).toBeUndefined();
+      for (const base of [zero, invalid, capturePreflightRejection(file, 'unsupported_extension', 'unknown')]) {
+        const tainted = { ...base, error_hint: privateText, raw: privateText, candidateCountBand: value,
+          zeroConversionReason: value, packValidationCode: value, extClass: value } as unknown as LastConversion;
+        const result = buildQuickSnapshotPayload(tainted, env);
+        const expected = base.reason === 'zero_converted'
+          ? { zero_converted_reason: 'MIXED_OR_UNKNOWN', candidate_count_band: 'unknown' }
+          : base.reason === 'invalid_pack' ? { pack_validation_code: 'UNKNOWN' } : { ext_class: 'unknown' };
+        expect(result).toMatchObject(expected);
+        expect(JSON.stringify([result, formatQuickReportText(tainted, env, quickLabels),
+          buildFullReportPayload(draft, tainted, env, include, 'Test'),
+          formatFullReportText(draft, tainted, env, include, fullLabels)])).not.toContain('PRIVATE_TOKEN');
+      }
+    },
+  );
+
+  it('limits quick declaration values to known single versions without changing opt-in version details', () => {
+    for (const ctx of [
+      { ...zero, declaredFormat: '234567891' },
+      { ...zero, declaredFormat: '1-104' },
+      { ...zero, sourceEdition: 'bedrock', sourceVersion: '', sourceBasis: 'minimum',
+        referenceVersion: '1.21.50', declaredFormat: undefined, declaredMinimum: '1.21.60' },
+    ] as const) {
+      const data = buildQuickSnapshotPayload(ctx, env);
+      expect(data.declared_format).toBeUndefined();
+      expect(data.declared_minimum).toBeUndefined();
+      expect(data.reference_version).toBe(ctx.referenceVersion);
+      expect(formatQuickReportText(ctx, env, quickLabels)).not.toContain(ctx.declaredFormat ?? ctx.declaredMinimum);
+    }
+    expect(buildQuickSnapshotPayload(sampleCtx, env)).toMatchObject({
+      declared_format: '46', source_version: '1.21.4', target_version: '1.26.70',
+    });
+  });
+});
+
+describe('technical report evidence', () => {
+  const env = { browser: 'webkit', os: 'ios' } as const;
+  const privateValue = 'PRIVATE_TOKEN/https://example.invalid/@secret/9d90041f.zip';
+  const options = {
+    direction: 'java-to-bedrock', enableGuiConversion: false, enableModelConversion: true,
+    enableAudioReencode: false, enablePbrConversion: false,
+  } as const;
+  const zero = { ...sampleCtx, reason: 'zero_converted', detail: 'zero_output', source: 'zero_converted' } as const;
+  const asset = (reason: string, filename = privateValue): ConversionResult => ({ filename, status: 'skipped', reason });
+
+  it.each([
+    ['GUI conversion disabled', false, 'gui', 'gui_off', 'GUI conversion disabled'],
+    ['GUI image processing failed', true, 'gui', 'gui_on', 'GUI image processing failed'],
+    ['Invalid or corrupt leaf texture', false, 'block', undefined, 'Invalid or corrupt block texture'],
+    ['TGA decode failed', true, 'texture', undefined, 'TGA decode failed'],
+    ['Invalid sounds.json format', true, 'sound', undefined, 'Invalid Java sound event definitions'],
+    ['PBR/Shader map conversion is disabled (Beta)', true, 'material', 'pbr_off', 'PBR map conversion disabled'],
+    ['Model has no custom elements/cubes to convert', false, 'model', 'model_on', 'Model has no custom elements or cubes'],
+  ] as const)('preserves the cause of %s without unrelated options', (reason, enableGuiConversion, category, option, message) => {
+    const observation = observeZeroConversion([asset(reason)], { ...options, enableGuiConversion });
+    const ctx = { ...zero, observation };
+    const data = buildQuickSnapshotPayload(ctx, env);
+    expect(data.asset_category).toBe(category);
+    expect(data.related_option).toBe(option);
+    expect(data.error_message).toBe(message);
+    expect(data.error_step).toBeTruthy();
+    expect(JSON.stringify(data)).not.toContain('PRIVATE_TOKEN');
+    expect(formatQuickReportText(ctx, env, quickLabels)).toContain(message);
+    expect(formatDiagnosticSummary(ctx)).toContain(message);
+  });
+
+  it('keeps one actionable sample independent of ZIP order and ignores unobserved details', () => {
+    const first = asset('Unsupported or unmapped file', 'assets/private/textures/entity/test.png');
+    const failure = asset('Invalid or corrupt leaf texture');
+    const decoy = { ...asset('TGA decode failed'), status: 'converted' } as const;
+    const observation = observeZeroConversion([first, failure, decoy], options);
+    expect(observeZeroConversion([decoy, failure, first], options)).toEqual(observation);
+    expect(buildQuickSnapshotPayload({ ...zero, observation }, env).asset_category).toBe('block');
+    expect(buildQuickSnapshotPayload({ ...sampleCtx, observation }, env).asset_category).toBeUndefined();
+    expect(buildQuickSnapshotPayload({ ...zero, observation: observeZeroConversion([first], options) }, env))
+      .toMatchObject({ asset_category: 'entity_texture', error_step: 'mapping' });
+  });
+
+  it.each([privateValue, 'TGA decode failed: ' + privateValue, 'GUI conversion disabled\n' + privateValue,
+    'constructor', '__proto__', 'toString', 'Invalid archive'])('drops unfamiliar text %s including suffixes', reason => {
+    const ctx = { ...zero, observation: observeZeroConversion([asset(reason)], options) };
+    expect(buildQuickSnapshotPayload(ctx, env).error_message).toBe('unknown');
+    const forged = { ...zero, observation: { code: reason, enabled: privateValue, category: privateValue } } as unknown as LastConversion;
+    const tainted = { os: privateValue, browser: privateValue } as unknown as typeof env;
+    for (const entry of [ctx, forged]) {
+      const body = buildQuickSnapshotPayload(entry, tainted);
+      expect(body).toMatchObject({ error_message: 'unknown', os: 'unknown', browser: 'unknown' });
+      expect(JSON.stringify([body, formatQuickReportText(entry, tainted, quickLabels)])).not.toContain('PRIVATE_TOKEN');
+    }
+  });
+
+  it('refuses option conflicts, forged scope and unknown worker fields', () => {
+    const observation = observeZeroConversion([asset('GUI conversion disabled')], options)!;
+    expect(buildQuickSnapshotPayload({ ...zero, observation: { ...observation, enabled: true } }, env))
+      .toMatchObject({ error_message: 'unknown' });
+    expect(buildQuickSnapshotPayload({ ...zero, observation: { ...observation, enabled: undefined } }, env))
+      .toMatchObject({ related_option: 'unknown' });
+    const spoof = { ...sampleCtx, detail: 'runtime_error', workerFailure: '__proto__',
+      readFailure: 'java_metadata', observation } as unknown as LastConversion;
+    expect(buildQuickSnapshotPayload(spoof, env).error_message).toBe('unknown');
+    expect(buildQuickSnapshotPayload(spoof, env)).not.toHaveProperty('related_option');
+    const unsafe = { ...zero, stage: privateValue, referenceVersion: privateValue } as unknown as LastConversion;
+    expect(buildQuickSnapshotPayload(unsafe, env).stage).toBe('unknown');
+    expect(formatQuickReportText(unsafe, env, quickLabels)).not.toContain('PRIVATE_TOKEN');
+    expect(reportContextForEntry({ ...unsafe, reportEntry: 'conversion' }, 'conversion')).toBeNull();
+  });
+
+  it('classifies only known directory roles and never guesses from a basename or an ambiguous mix', () => {
+    const from = (path: string) => asset('Unsupported or unmapped file', path);
+    const item = from('assets/mod/textures/item/SECRET_MARKER.png');
+    const block = from('assets/mod/textures/block/SECRET_MARKER.png');
+    for (const [items, expected] of [
+      [[item], 'item'], [[block], 'block'], [[block, item], 'unknown'], [[item, block], 'unknown'],
+      [[from('SECRET_MARKER/assets/private/textures/gui/item.png')], 'unknown'],
+    ] as [ConversionResult[], string][]) {
+      const data = buildQuickSnapshotPayload({ ...zero, observation: observeZeroConversion(items, options) }, env);
+      expect(data.asset_category).toBe(expected);
+      expect(JSON.stringify(data)).not.toContain('SECRET_MARKER');
+    }
+  });
+
+  it('does not mistake a file read error with the same number for a ZIP error', () => {
+    const error = Object.assign(new Error(privateValue), { code: 14 });
+    const file = { name: privateValue, size: 17 };
+    const ctx = capturePreflightRejection(file, 'corrupt_or_unreadable', 'unknown', error, 'file');
+    expect(buildQuickSnapshotPayload(ctx, env)).toMatchObject({ error_step: 'file_read', error_message: 'unknown' });
+  });
+
+  it('does not use exception text or trust a compression method in the message', () => {
+    const ctx = (err: unknown) => capturePreflightRejection({ name: privateValue, size: 17 }, 'corrupt_or_unreadable', 'unknown', err, 'zip');
+    const fake = new Error('unknown compression type 12 ' + privateValue);
+    expect(buildQuickSnapshotPayload(ctx(fake), env).error_message).toBe('unknown');
+    const known = Object.assign(fake, { code: 14 });
+    const data = buildQuickSnapshotPayload(ctx(known), env);
+    expect(data).toMatchObject({ error_step: 'zip_read', error_message: 'Unsupported ZIP compression method' });
+    expect(JSON.stringify(data)).not.toContain('PRIVATE_TOKEN');
+    const dom = capturePreflightRejection({ name: privateValue, size: 17 }, 'corrupt_or_unreadable', 'unknown',
+      new DOMException(privateValue, 'NotReadableError'), 'file');
+    expect(buildQuickSnapshotPayload(dom, env).error_message).toBe('Browser could not read the selected file');
+    expect(formatQuickReportText(dom, env, quickLabels)).not.toContain('PRIVATE_TOKEN');
   });
 });

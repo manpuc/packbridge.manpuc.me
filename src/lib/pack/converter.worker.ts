@@ -1,3 +1,4 @@
+import { PackReadError } from './read-failure';
 import type { ConversionOptions } from './types';
 import { convertBuffer } from './convert-core';
 
@@ -27,6 +28,7 @@ self.onmessage = async (e: MessageEvent<{ fileBuffer: ArrayBuffer; fileName: str
   } catch (err) {
     postMessage({
       type: 'error',
+      ...(err instanceof PackReadError && err.readFailure && { readFailure: err.readFailure }),
       error: err instanceof Error ? err.message : 'Unknown worker error'
     });
   }

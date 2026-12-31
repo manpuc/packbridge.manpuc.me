@@ -1,3 +1,4 @@
+import { PackReadError, zipReadFailure } from './read-failure';
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
 import { bedrockBlockParticle, displayTextureFormat, unboundBlockParticle, getActiveMappings, getFallbackMappings, getTargetContext, loadLegacyJavaMappings, loadMappings, namedAtlasSprites } from './rules';
@@ -214,7 +215,7 @@ export async function convertBuffer(
     if (err instanceof Error && (err as { isZipSafetyError?: boolean }).isZipSafetyError) {
       throw err;
     }
-    throw new Error('Invalid or corrupted ZIP archive');
+    throw new PackReadError('Invalid or corrupted ZIP archive', zipReadFailure(err));
   }
   fileBuffer = null as unknown as ArrayBuffer;
   if (Object.keys(sourceFiles).some((k) => k.includes('\\'))) {
@@ -4368,7 +4369,7 @@ export async function convertBuffer(
       return hasResourceContent(name, file[0]);
     });
     if (!hasResource) {
-      if (foundResourcePath) throw new Error('INVALID_PACK');
+      if (foundResourcePath) throw new PackReadError('INVALID_PACK', 'output_content');
       // A same-edition copy can contain only credits or inactive overlays.
       for (const detail of report.details) {
         if (detail.status !== 'converted') continue;

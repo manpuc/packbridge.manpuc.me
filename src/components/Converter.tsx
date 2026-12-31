@@ -9,16 +9,17 @@ import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
 import { selectSubpack, type InvalidSubpack, type Subpack } from '@/lib/pack/subpacks';
 import { inspectPack, resolveBedrockSource, type PackInput } from '@/lib/pack/pack-input';
+import { observeReadFailure, observeZeroConversion, type DiagnosticEvidence } from '@/lib/report-diagnostics';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
   createAttemptId,
   capturePreflightRejection,
+  getCandidateCountBand,
   getCountBand,
+  getPackValidationCode,
   getSizeBand,
   type DiagDetail,
-  type DiagReason,
-  type DiagStage,
   REPORT_PREVIEW,
   type LastConversion,
   type MockSubmitMode,
@@ -276,11 +277,14 @@ export default function Converter({
 
     const loadZipAndIcon = async () => {
       let packLoad: PackLoadBand = file.size >= LARGE_PACK_BYTES ? 'large' : 'unknown';
+      let readStage: 'file' | 'zip' | 'pack' = 'file';
       try {
         const rawBuffer = await file.arrayBuffer();
         if (!isMounted || attemptSeq !== attemptSeqRef.current) return;
 
+        readStage = 'zip';
         const preview = inspectZipPreview(rawBuffer);
+        readStage = 'pack';
         packLoad = isLargePack(preview) ? 'large' : 'standard';
         const input = inspectPack(preview);
         if (input.editions.length === 1 && !(input.editions[0] === 'java' ? input.javaChoices : input.bedrockChoices).length) {
@@ -316,7 +320,7 @@ export default function Converter({
         if (limit && limit !== 'compression_ratio') packLoad = 'large';
         const reason = limit ?? (code === 'UNSUPPORTED_PACK_VERSION'
           ? 'unsupported_version' : packError ? 'invalid_pack' : 'corrupt_or_unreadable');
-        const rejectCtx = isNotFound || isSubpackGuidance ? null : capturePreflightRejection(file, reason, packLoad);
+        const rejectCtx = isNotFound || isSubpackGuidance ? null : capturePreflightRejection(file, reason, packLoad, e, readStage);
         clearInput();
         if (rejectCtx) saveRejection(rejectCtx);
         if (limit) {
@@ -490,13 +494,9 @@ export default function Converter({
     const packLoad = load?.status === 'large' ? 'large' : 'standard';
     const freezeSnapshot = (
       log: string,
-      opts: {
-        source: ReportContextSource;
-        stage: DiagStage;
-        reason: DiagReason;
-        detail: DiagDetail;
-        fileCount?: number;
-      }
+      { fileCount, ...diagnostic }: Pick<LastConversion,
+        'stage' | 'reason' | 'detail' | 'zeroConversionReason' | 'candidateCountBand' | 'packValidationCode'
+      > & DiagnosticEvidence & { source: ReportContextSource; fileCount?: number }
     ) => {
       const MAX_LOG_CHARS = 100_000;
       const cappedLog = log.length > MAX_LOG_CHARS
@@ -505,13 +505,10 @@ export default function Converter({
       const payload: LastConversion = {
         packLoad,
         attemptId: createAttemptId(),
-        source: opts.source,
-        stage: opts.stage,
-        reason: opts.reason,
-        detail: opts.detail,
+        ...diagnostic,
         sizeBand: getSizeBand(file.size),
-        countBand: typeof opts.fileCount === 'number' ? getCountBand(opts.fileCount) : 'unknown',
-        countKind: typeof opts.fileCount === 'number' ? 'target' : 'unknown',
+        countBand: typeof fileCount === 'number' ? getCountBand(fileCount) : 'unknown',
+        countKind: typeof fileCount === 'number' ? 'target' : 'unknown',
         ...versionFields,
         direction: `${direction} (java ${selectedJavaVersion}, bedrock ${selectedBedrockVersion})`,
         fileName: file.name,
@@ -606,6 +603,7 @@ export default function Converter({
       // Zero-converted guard: if no files were converted, treat as failure and offer Quick Report
       if (result.report.convertedCount === 0) {
         setError(t.errorZeroConverted);
+        const zeroConversionReason = getZeroConversionReasonForAnalytics(result.report.zeroConversionReason);
         freezeSnapshot(
           result.report.details
             .filter((d) => d.status !== 'converted')
@@ -616,6 +614,9 @@ export default function Converter({
             stage: 'convert',
             reason: 'zero_converted',
             detail: 'zero_output',
+            zeroConversionReason,
+            candidateCountBand: getCandidateCountBand(result.report.convertibleCandidateCount),
+            observation: observeZeroConversion(result.report.details, options),
             fileCount: result.report.totalFiles,
           }
         );
@@ -627,7 +628,7 @@ export default function Converter({
           ...sameEditionSourceVersions,
           error_category: 'ZERO_CONVERTED',
           error_message: 'ZERO_CONVERTED',
-          zero_converted_reason: getZeroConversionReasonForAnalytics(result.report.zeroConversionReason),
+          zero_converted_reason: zeroConversionReason,
           ...getZeroConversionMetricsForAnalytics(result.report),
           opt_audio_reencode: enableAudioReencode,
           size_tier: getSizeTier(file.size),
@@ -684,14 +685,18 @@ export default function Converter({
         setError(packErrorMessage(code, t) ?? (isNotFound ? (t.errorFileExpired || t.errorConversion)
           : code.includes('Invalid or corrupted ZIP archive') ? t.errorInvalidArchive : t.errorConversion));
       }
+      const workerErr = err instanceof Error ? (err as WorkerConversionError) : undefined;
+      const workerDiag = workerErr?.workerDiagnostics;
+      const errorCategory = categorizeError(err);
+      const workerFailure = getWorkerCrashReasonForAnalytics(workerDiag?.worker_crash_reason);
       if (!isNotFound) {
-        const cat = categorizeError(err);
+        const packValidationCode = workerFailure || err instanceof WorkerLoadError ? undefined : getPackValidationCode(code);
         const detail: DiagDetail =
           err instanceof WorkerLoadError
             ? 'worker_init'
-            : cat === 'OUT_OF_MEMORY'
+            : errorCategory === 'OUT_OF_MEMORY'
               ? 'memory_limit'
-              : cat === 'INVALID_ARCHIVE'
+              : errorCategory === 'INVALID_ARCHIVE'
                 ? 'zip_parse'
                 : 'runtime_error';
         freezeSnapshot(
@@ -699,15 +704,17 @@ export default function Converter({
           {
             source: 'conversion_error',
             stage: 'convert',
-            reason: err instanceof WorkerLoadError ? 'worker_load' : 'conversion_error',
-            detail,
+            readFailure: observeReadFailure(err),
+            workerFailure,
+            ...(packValidationCode ? {
+              packValidationCode,
+              reason: packValidationCode === 'UNSUPPORTED_PACK_VERSION' ? 'unsupported_version' : 'invalid_pack',
+              detail: packValidationCode === 'UNSUPPORTED_PACK_VERSION' ? 'version_unsupported' : 'pack_validation',
+            } : { reason: err instanceof WorkerLoadError ? 'worker_load' : 'conversion_error', detail }),
           }
         );
       }
 
-      const workerErr = err instanceof Error ? (err as WorkerConversionError) : undefined;
-      const workerDiag = workerErr?.workerDiagnostics;
-      const errorCategory = categorizeError(err);
       const workerAttempt =
         getWorkerAttemptForAnalytics(workerDiag?.worker_attempt) ??
         getWorkerAttemptForAnalytics(workerErr?.workerAttempt) ??
@@ -723,7 +730,7 @@ export default function Converter({
         error_message: getConversionErrorMessageForAnalytics(err),
         opt_audio_reencode: enableAudioReencode,
         size_tier: getSizeTier(file.size),
-        worker_crash_reason: getWorkerCrashReasonForAnalytics(workerDiag?.worker_crash_reason),
+        worker_crash_reason: workerFailure,
         worker_event_kind: workerDiag?.worker_event_kind,
         worker_file: getWorkerFileForAnalytics(workerDiag?.worker_file) ?? workerFile,
         worker_error_file: getWorkerErrorFileForAnalytics(workerDiag?.worker_error_file),
