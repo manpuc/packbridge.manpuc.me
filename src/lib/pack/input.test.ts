@@ -170,6 +170,24 @@ it.each(['java-to-java', 'bedrock-to-bedrock', 'java-to-bedrock', 'bedrock-to-ja
   }
 );
 
+it.each([
+  ['pack.mcmeta', 'java_metadata', stone, 'java-to-bedrock'],
+  ['manifest.json', 'bedrock_metadata', dirt, 'bedrock-to-java'],
+] as const)('records %s parse errors on rejection without rejecting valid partial packs', async (key, readFailure, path, direction) => {
+  const malformed = { [key]: strToU8('{"secret":"USER_SUPPLIED_TEXT"') };
+  await expect(convert(malformed, direction)).rejects.toMatchObject({ message: 'INVALID_PACK', readFailure });
+  const { report } = await convert({ ...malformed, [path]: a }, direction);
+  expect(report.convertedCount).toBeGreaterThan(0);
+});
+
+it('distinguishes a missing Bedrock resource module from missing files at both entry points', async () => {
+  const dataOnly = { 'manifest.json': manifest('data'), [dirt]: a };
+  const failure = { message: 'INVALID_PACK', readFailure: 'bedrock_modules' };
+  expect(() => inspect(dataOnly)).toThrow(expect.objectContaining(failure));
+  await expect(convert(dataOnly, 'bedrock-to-java')).rejects.toMatchObject(failure);
+  expect(inspect({ ...bedrock, [dirt]: a })).toBeDefined();
+});
+
 it('checks the actual payload, including definitions, before reporting success', async () => {
   await expect(convert({ [stone]: json('not an image') }, 'java-to-java')).rejects.toThrow('INVALID_PACK');
   await expect(convert({ 'assets/minecraft/lang/en_us.json': json({}) }, 'java-to-java')).rejects.toThrow('INVALID_PACK');

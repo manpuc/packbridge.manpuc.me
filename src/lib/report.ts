@@ -1,5 +1,8 @@
-import type { PackLoadBand } from './analytics';
-import { APP_VERSION } from './i18n/report';
+import { getExtClass, getZeroConversionReasonForAnalytics, type PackLoadBand } from './analytics';
+import type { Language } from './i18n/config';
+import { APP_VERSION, getReportStrings } from './i18n/report';
+import type { ZeroConversionReason } from './pack/types';
+import { observeReadFailure, technicalFields, type DiagnosticEvidence } from './report-diagnostics';
 import { BEDROCK_VERSIONS, JAVA_VERSIONS } from './pack/versions';
 
 export const REPORT_PREVIEW = import.meta.env.DEV || import.meta.env.PB_REPORT_PREVIEW === true;
@@ -78,11 +81,16 @@ export type ReportContextSource =
  * Frozen diagnostic snapshot captured at rejection / error / completion time.
  * Shared across Quick Report and Full Report (short-lived per-tab sessionStorage only).
  */
-export interface LastConversion {
+export interface LastConversion extends DiagnosticEvidence {
   attemptId: string;
   stage: DiagStage;
   reason: DiagReason;
   detail: DiagDetail;
+  // Optional for snapshots saved by earlier versions. Never store a raw exception here.
+  zeroConversionReason?: ZeroConversionReason;
+  candidateCountBand?: ReturnType<typeof getCandidateCountBand>;
+  packValidationCode?: ReturnType<typeof getPackValidationCode>;
+  extClass?: ReturnType<typeof getExtClass>;
   sizeBand: SizeBand;
   countBand: CountBand;
   packLoad?: PackLoadBand;
@@ -304,6 +312,22 @@ export function getCountBand(count?: number | null, lowerBound = false): CountBa
   return '2001-25000';
 }
 
+const VALIDATION_CODES = [
+  'INVALID_PACK', 'INVALID_PACK_JAVA', 'INVALID_PACK_BEDROCK', 'INVALID_PACK_EDITION',
+  'INVALID_PACK_MULTIPLE', 'UNSUPPORTED_PACK_VERSION',
+] as const;
+
+export function getPackValidationCode(value: unknown) {
+  return VALIDATION_CODES.find(code => code === value);
+}
+
+export function getCandidateCountBand(value: unknown) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return 'unknown';
+  if (value === 0) return '0';
+  const band = getCountBand(value);
+  return band === '<=100' ? '1-100' : band;
+}
+
 const preflightDetails = {
   unsupported_extension: 'extension_check',
   too_many_files: 'file_cap',
@@ -321,6 +345,8 @@ export function capturePreflightRejection(
   file: Pick<File, 'name' | 'size'>,
   reason: keyof typeof preflightDetails,
   packLoad: PackLoadBand,
+  failure?: unknown,
+  readStage: 'file' | 'zip' | 'pack' = 'pack',
 ): LastConversion {
   const detail = preflightDetails[reason];
   const limit = detail === 'file_cap' || detail === 'entry_cap' || detail === 'size_cap' || detail === 'ratio_cap';
@@ -329,6 +355,10 @@ export function capturePreflightRejection(
     attemptId: createAttemptId(),
     source: limit ? 'limit_rejected' : 'archive_invalid',
     stage: 'preview', packLoad, reason, detail, countBand,
+    extClass: reason === 'unsupported_extension' ? getExtClass(file.name) : undefined,
+    readFailure: observeReadFailure(failure, readStage),
+    packValidationCode: readStage !== 'file' && (reason === 'invalid_pack' || reason === 'unsupported_version')
+      ? getPackValidationCode(failure instanceof Error ? failure.message : failure) : undefined,
     countKind: countBand === 'unknown' ? 'unknown' : 'scanned',
     sizeBand: getSizeBand(file.size),
     direction: '', sourceEdition: '', sourceVersion: '', targetEdition: '', targetVersion: '',
@@ -530,6 +560,49 @@ export function truncateLogForPayload(log: string, limit = REPORT_LOG_SUBMIT_LIM
   return `${head}\n\n... [omitted ${omitted} chars of ${log.length}] ...\n\n${tail}`;
 }
 
+// Whitelist again at the report boundary: a snapshot can be restored from sessionStorage.
+// Only attach details that belong to this failure, never arbitrary keys or error messages.
+function diagnosticFields(ctx: LastConversion, lang: Language) {
+  return { ...reasonFields(ctx, lang), ...technicalFields(ctx) };
+}
+
+function reasonFields(ctx: LastConversion, lang: Language): Record<string, string> {
+  const text = getReportStrings(lang);
+  if (ctx.stage === 'convert' && ctx.reason === 'zero_converted' && ctx.detail === 'zero_output') {
+    const reason = getZeroConversionReasonForAnalytics(ctx.zeroConversionReason);
+    const band = ['0', '1-100', '101-500', '501-2000', '2001-25000', '>=25001']
+      .find(value => value === ctx.candidateCountBand);
+    return { zero_converted_reason: reason, candidate_count_band: band ?? 'unknown', error_hint: text[`hint_${reason}`] };
+  }
+  if (ctx.stage === 'preview' && ctx.reason === 'unsupported_extension' && ctx.detail === 'extension_check') {
+    const ext = ['rar', 'jar', '7z', 'folder_or_none', 'other'].find(value => value === ctx.extClass);
+    return { ext_class: ext ?? 'unknown', error_hint: text.hint_UNSUPPORTED_EXTENSION };
+  }
+  if ((ctx.stage === 'preview' || ctx.stage === 'convert') &&
+      ((ctx.reason === 'invalid_pack' && ctx.detail === 'pack_validation') ||
+       (ctx.reason === 'unsupported_version' && ctx.detail === 'version_unsupported'))) {
+    const code = getPackValidationCode(ctx.packValidationCode);
+    const compatible = code && (code === 'UNSUPPORTED_PACK_VERSION') === (ctx.reason === 'unsupported_version');
+    const key = compatible ? code : 'UNKNOWN';
+    return { pack_validation_code: key, error_hint: text[`hint_${key}`] };
+  }
+  return {};
+}
+
+export function formatDiagnosticSummary(ctx: LastConversion, lang: Language = 'en'): string {
+  if (!isValidLastConversion(ctx)) return 'unknown';
+  const extra = diagnosticFields(ctx, lang);
+  const text = getReportStrings(lang);
+  const code = extra.zero_converted_reason ?? extra.ext_class ?? extra.pack_validation_code;
+  const count = extra.candidate_count_band;
+  const sample = [extra.error_step, extra.asset_category, extra.related_option].filter(Boolean).join(' / ');
+  return [
+    `${ctx.stage} / ${ctx.reason} / ${ctx.detail}`, code, extra.error_hint,
+    count && `${text.hint_CANDIDATES}: ${count}`,
+    sample && `${text.hint_EXAMPLE}: ${sample}`, extra.error_message,
+  ].filter(Boolean).join(' · ');
+}
+
 /**
  * Builds the exact frozen payload for Quick Report.
  * Strictly excludes name, email, free text, pack binary, fileName, real path,
@@ -537,8 +610,12 @@ export function truncateLogForPayload(log: string, limit = REPORT_LOG_SUBMIT_LIM
  */
 export function buildQuickSnapshotPayload(
   ctx: LastConversion,
-  env: CoarseEnv
+  env: CoarseEnv,
+  lang: Language = 'en'
 ): Record<string, string> {
+  if (!isValidLastConversion(ctx)) {
+    return { report_mode: 'quick_anonymous', app_version: APP_VERSION, stage: 'unknown', reason: 'unknown', detail: 'unknown' };
+  }
   const srcEd: QuickEdition = ctx.sourceEdition ? ctx.sourceEdition : 'unknown';
   const dstEd: QuickEdition = ctx.targetEdition
     ? ctx.targetEdition
@@ -553,22 +630,28 @@ export function buildQuickSnapshotPayload(
     stage: ctx.stage,
     reason: ctx.reason,
     detail: ctx.detail,
+    ...diagnosticFields(ctx, lang),
     source_edition: srcEd,
     target_edition: dstEd,
     direction: dir,
     size_band: ctx.sizeBand || 'unknown',
     count_band: ctx.countBand || 'unknown',
     count_kind: ctx.countKind || 'unknown',
-    browser: env.browser,
-    os: env.os,
+    browser: ['chromium', 'webkit', 'firefox', 'other'].find(v => v === env.browser) ?? 'unknown',
+    os: ['android', 'ios', 'desktop', 'other'].find(v => v === env.os) ?? 'unknown',
   };
 
   if (ctx.sourceVersion) payload.source_version = ctx.sourceVersion;
   if (ctx.targetVersion) payload.target_version = ctx.targetVersion;
   if (ctx.packLoad) payload.pack_load = ctx.packLoad;
   if (ctx.sourceBasis) payload.source_basis = ctx.sourceBasis;
-  if (ctx.declaredFormat) payload.declared_format = ctx.declaredFormat;
-  if (ctx.declaredMinimum) payload.declared_minimum = ctx.declaredMinimum;
+  // A range or arbitrary manifest minimum could fingerprint an otherwise anonymous pack.
+  if (ctx.declaredFormat && JAVA_VERSIONS.some(v => String(v.packFormat) === ctx.declaredFormat)) {
+    payload.declared_format = ctx.declaredFormat;
+  }
+  if (ctx.declaredMinimum && BEDROCK_VERSIONS.some(v => v.minEngineVersion.join('.') === ctx.declaredMinimum)) {
+    payload.declared_minimum = ctx.declaredMinimum;
+  }
   if (ctx.referenceVersion) payload.reference_version = ctx.referenceVersion;
 
   return payload;
@@ -580,8 +663,11 @@ export function buildQuickSnapshotPayload(
 export function formatQuickReportText(
   ctx: LastConversion,
   env: CoarseEnv,
-  labels: QuickReportLabels
+  labels: QuickReportLabels,
+  lang: Language = 'en'
 ): string {
+  const payload = buildQuickSnapshotPayload(ctx, env, lang);
+  if (payload.stage === 'unknown') return labels.unknownText;
   const srcFallback = labels.unknownText;
   const dstFallback = ctx.stage === 'preview' ? labels.unselectedText : labels.unknownText;
 
@@ -596,7 +682,7 @@ export function formatQuickReportText(
     fallback: dstFallback,
   });
   const dir = deriveDirection(ctx.sourceEdition, ctx.targetEdition) ?? 'unknown';
-  const diagTriple = `${ctx.stage} / ${ctx.reason} / ${ctx.detail}`;
+  const diagTriple = formatDiagnosticSummary(ctx, lang);
 
   const lines: string[] = [
     `# PackBridge Quick Report (v${APP_VERSION})`,
@@ -609,11 +695,11 @@ export function formatQuickReportText(
   if (ctx.sourceBasis) {
     lines.push(`${labels.basis}: ${labels.basisLabels[ctx.sourceBasis]} (${ctx.sourceBasis})`);
   }
-  if (ctx.declaredFormat) {
-    lines.push(`${labels.declared}: JE pack_format ${ctx.declaredFormat}`);
+  if (payload.declared_format) {
+    lines.push(`${labels.declared}: JE pack_format ${payload.declared_format}`);
   }
-  if (ctx.declaredMinimum) {
-    lines.push(`${labels.declared}: BE min_engine_version ${ctx.declaredMinimum}`);
+  if (payload.declared_minimum) {
+    lines.push(`${labels.declared}: BE min_engine_version ${payload.declared_minimum}`);
   }
   if (ctx.referenceVersion) {
     lines.push(`${labels.reference}: ${ctx.referenceVersion}`);
@@ -622,7 +708,7 @@ export function formatQuickReportText(
   const countKindText = labels.countKindLabels[ctx.countKind] ?? ctx.countKind;
   lines.push(`${labels.sizeCount}: ${ctx.sizeBand} / ${ctx.countBand} (${countKindText}) · ${ctx.packLoad ?? 'unknown'}`);
   lines.push(`${labels.version}: v${APP_VERSION}`);
-  lines.push(`${labels.env}: ${formatCoarseEnv(env)}`);
+  lines.push(`${labels.env}: ${payload.os} / ${payload.browser}`);
   lines.push(`${labels.excluded}: ${labels.excludedVal}`);
 
   return lines.join('\n');
@@ -637,8 +723,10 @@ export function buildFullReportPayload(
   ctx: LastConversion | null,
   env: CoarseEnv,
   include: Record<ReportAutoKey, boolean>,
-  kindLabel: string
+  kindLabel: string,
+  lang: Language = 'en'
 ): Record<string, string> {
+  if (ctx && !isValidLastConversion(ctx)) ctx = null;
   const payload: Record<string, string> = {
     report_mode: 'detailed',
     type: kindLabel,
@@ -680,6 +768,7 @@ export function buildFullReportPayload(
     payload.stage = ctx.stage;
     payload.reason = ctx.reason;
     payload.detail = ctx.detail;
+    Object.assign(payload, diagnosticFields(ctx, lang));
     payload.size_band = ctx.sizeBand;
     payload.count_band = ctx.countBand;
     payload.count_kind = ctx.countKind;
@@ -704,8 +793,10 @@ export function formatFullReportText(
   ctx: LastConversion | null,
   env: CoarseEnv,
   include: Record<ReportAutoKey, boolean>,
-  labels: ReportFormatLabels
+  labels: ReportFormatLabels,
+  lang: Language = 'en'
 ): string {
+  if (ctx && !isValidLastConversion(ctx)) ctx = null;
   const lines: string[] = [`# PackBridge Report${include.version ? ` (v${APP_VERSION})` : ''}`];
   lines.push(`${labels.kind}: ${labels.kindLabel}`);
 
@@ -764,7 +855,7 @@ export function formatFullReportText(
   if (include.version) metaLines.push(`- ${labels.fieldVersion}: v${APP_VERSION}`);
   if (include.env) metaLines.push(`- ${labels.fieldEnv}: ${formatCoarseEnv(env)}`);
   if (ctx && include.diag) {
-    metaLines.push(`- ${labels.fieldDiag}: ${ctx.stage} / ${ctx.reason} / ${ctx.detail} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})`);
+    metaLines.push(`- ${labels.fieldDiag}: ${formatDiagnosticSummary(ctx, lang)} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})`);
   }
   if (ctx && include.file && ctx.fileName) {
     metaLines.push(`- ${labels.fieldFile}: ${ctx.fileName} (${formatFileSize(ctx.fileSize)})`);

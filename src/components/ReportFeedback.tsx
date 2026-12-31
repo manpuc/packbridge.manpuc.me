@@ -3,6 +3,11 @@ import { REPORT_PREVIEW } from '../lib/report';
 import type { Language } from '@/lib/i18n';
 import { getReportStrings, termsHref, type ReportStrings } from '../lib/i18n/report';
 
+// A timer can fire before React has mounted the result, especially on a busy tab.
+export function focusReportResult(node: HTMLElement | null) {
+  node?.focus();
+}
+
 export function ReportPrivacy({ lang }: { lang: Language }) {
   const s = getReportStrings(lang);
   return (

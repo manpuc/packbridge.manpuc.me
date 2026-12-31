@@ -2162,10 +2162,11 @@ footer {
 }
 
 .report-sent-panel {
-  display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 20px;
+  width: 100%;
+  max-width: 440px;
+  margin-inline: auto;
+  gap: 12px;
   padding: 12px 0 4px;
 }
 
@@ -2178,17 +2179,13 @@ footer {
   width: 100%;
 }
 
-.report-sent-check {
-  color: var(--color-success);
-  flex-shrink: 0;
+.report-sent-heading {
+  margin: 0;
 }
 
-.report-sent-heading {
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--color-text);
-  line-height: 1.3;
+.report-sent-heading:focus-visible {
+  outline: 2px solid var(--color-accent-blue);
+  outline-offset: 4px;
 }
 
 .report-sent-body {
@@ -2199,23 +2196,21 @@ footer {
   max-width: 48ch;
 }
 
-.report-sent-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  margin-top: 4px;
+.report-sent-hero .report-pill-primary {
+  margin: 8px 0 12px;
 }
 
 .report-sent-credit-wrap {
   width: 100%;
-  text-align: left;
-  margin-top: 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+.report-sent-credit-wrap .report-disclosure-btn {
+  width: 100%;
+  margin: 0;
+  font-weight: 600;
 }
 
 /* Pill-in-pill Private Receipt Strip */
@@ -2233,7 +2228,6 @@ footer {
 
 .report-shell .report-receipt-pill {
   background: #ffffff;
-  max-width: 440px;
 }
 
 [data-theme='dark'] .report-shell .report-receipt-pill {
@@ -2243,7 +2237,7 @@ footer {
 .report-receipt-pill-meta {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -2256,8 +2250,9 @@ footer {
 }
 
 .report-receipt-copy-pill {
-  min-height: 40px;
-  padding: 0 16px;
+  min-height: 44px;
+  max-width: 44%;
+  padding: 6px 12px;
   border: none;
   border-radius: var(--radius-full);
   background: var(--color-surface);
@@ -2531,6 +2526,13 @@ footer {
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   text-decoration-color: var(--color-link-underline);
+}
+
+.report-pack-email {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 44px;
 }
 
 .report-inline-link:hover,
@@ -2827,13 +2829,13 @@ footer {
     padding-inline: 12px;
   }
 
-  .report-sent-actions {
-    flex-direction: column-reverse;
-    align-items: stretch;
+  .report-receipt-code {
+    font-size: 13px;
+    letter-spacing: 0;
   }
 
-  .report-sent-actions > * {
-    width: 100%;
+  .report-receipt-pill-label {
+    white-space: normal;
   }
 
   .report-conv-flow {

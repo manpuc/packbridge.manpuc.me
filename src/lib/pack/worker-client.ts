@@ -1,3 +1,4 @@
+import { isReadFailure, PackReadError } from './read-failure';
 import type {
   PackReport,
   ConversionOptions,
@@ -217,7 +218,9 @@ export async function convertPackWithWorker(
         const blob = new Blob([data.buffer], { type: 'application/zip' });
         finishResolve({ blob, report: data.report, workerAttempt: attemptNumber, workerFile: WORKER_FILE });
       } else if (data.type === 'error') {
-        finishReject(new Error(data.error));
+        finishReject(isReadFailure(data.readFailure)
+          ? new PackReadError(data.error, data.readFailure)
+          : new Error(data.error));
       }
     };
 

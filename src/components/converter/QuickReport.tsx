@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from '@/components/ui/Icons';
-import { ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
+import { focusReportResult, ReportPrivacy, ReportRecovery, useReportRetry } from '@/components/ReportFeedback';
 import type { Language } from '@/lib/i18n';
 import { APP_VERSION, getReportStrings } from '@/lib/i18n/report';
 import {
   buildQuickSnapshotPayload,
   deriveDirection,
-  formatCoarseEnv,
+  formatDiagnosticSummary,
   formatEditionVersion,
   formatQuickReportText,
   REPORT_PREVIEW,
@@ -51,7 +51,6 @@ export function QuickReport({
   const inFlightRef = useRef(false);
   const activeAttemptRef = useRef(context.attemptId);
   const timerRef = useRef<number | null>(null);
-  const statusHeadingRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     setCoarseEnv(getCoarseEnv());
@@ -110,7 +109,11 @@ export function QuickReport({
   });
 
   const derivedDir = deriveDirection(context.sourceEdition, context.targetEdition) ?? 'unknown';
-  const diagTriple = `${context.stage} / ${context.reason} / ${context.detail}`;
+  const diagSummary = formatDiagnosticSummary(context, lang);
+  const frozenPayload = useMemo(
+    () => buildQuickSnapshotPayload(context, coarseEnv, lang),
+    [context, coarseEnv, lang]
+  );
   const sizeCountText = `${context.sizeBand} / ${context.countBand} (${countKindLabels[context.countKind]}) · ${context.packLoad ?? 'unknown'}`;
 
   const quickText = useMemo(
@@ -134,8 +137,8 @@ export function QuickReport({
         editionBedrockLong: s.editionBedrockLong,
         basisLabels,
         countKindLabels,
-      }),
-    [context, coarseEnv, s, basisLabels, countKindLabels]
+      }, lang),
+    [context, coarseEnv, s, basisLabels, countKindLabels, lang]
   );
 
   const handleSubmit = async () => {
@@ -144,7 +147,6 @@ export function QuickReport({
     inFlightRef.current = true;
 
     const sendAttemptId = context.attemptId;
-    const frozenPayload = buildQuickSnapshotPayload(context, coarseEnv);
 
     setFeedback(null);
     setSubmitState('pending');
@@ -158,13 +160,11 @@ export function QuickReport({
         if (effectiveMock === 'confirmed') {
           setReceiptId(generateMockReceiptId());
           setSubmitState('confirmed');
-          requestAnimationFrame(() => statusHeadingRef.current?.focus());
         } else if (effectiveMock === 'rejected') {
           setRetryAfterSec(30);
           setSubmitState('rejected');
         } else if (effectiveMock === 'invalidated') {
           setSubmitState('invalidated');
-          requestAnimationFrame(() => statusHeadingRef.current?.focus());
         } else {
           setSubmitState(effectiveMock);
         }
@@ -281,7 +281,7 @@ export function QuickReport({
           <ul className="pb-quick-list">
             <li>
               <span className="pb-quick-key">{s.quickKeyDiag}:</span>{' '}
-              <span className="pb-quick-val">{diagTriple}</span>
+              <span className="pb-quick-val">{diagSummary}</span>
             </li>
             <li>
               <span className="pb-quick-key">{s.quickKeySource}:</span>{' '}
@@ -303,16 +303,16 @@ export function QuickReport({
                 </span>
               </li>
             )}
-            {context.declaredFormat && (
+            {frozenPayload.declared_format && (
               <li>
                 <span className="pb-quick-key">{s.quickKeyDeclared}:</span>{' '}
-                <span className="pb-quick-val">JE pack_format {context.declaredFormat}</span>
+                <span className="pb-quick-val">JE pack_format {frozenPayload.declared_format}</span>
               </li>
             )}
-            {context.declaredMinimum && (
+            {frozenPayload.declared_minimum && (
               <li>
                 <span className="pb-quick-key">{s.quickKeyDeclared}:</span>{' '}
-                <span className="pb-quick-val">BE min_engine_version {context.declaredMinimum}</span>
+                <span className="pb-quick-val">BE min_engine_version {frozenPayload.declared_minimum}</span>
               </li>
             )}
             {context.referenceVersion && (
@@ -331,7 +331,7 @@ export function QuickReport({
             </li>
             <li>
               <span className="pb-quick-key">{s.quickKeyEnv}:</span>{' '}
-              <span className="pb-quick-val">{formatCoarseEnv(coarseEnv)}</span>
+              <span className="pb-quick-val">{frozenPayload.os} / {frozenPayload.browser}</span>
             </li>
             <li>
               <span className="pb-quick-key">{s.quickKeyExcluded}:</span>{' '}
@@ -364,9 +364,9 @@ export function QuickReport({
 
       {submitState === 'confirmed' && (
         <div className="pb-quick-inset">
-          <p ref={statusHeadingRef} tabIndex={-1} className="pb-quick-title">
+          <p ref={focusReportResult} tabIndex={-1} className="pb-quick-title">
             <span className="report-sr-only">{s.srConfirmed}</span>
-            {s.quickConfirmedTitle}
+            {s.confirmedTitle}
           </p>
           <p className="pb-quick-lead">{s.confirmedBody}</p>
           {receiptId && (
@@ -402,7 +402,7 @@ export function QuickReport({
       {submitState === 'invalidated' && (
         <div className="report-status-panel is-unconfirmed">
           <div className="report-status-copy">
-            <p ref={statusHeadingRef} tabIndex={-1} className="report-status-heading">
+            <p ref={focusReportResult} tabIndex={-1} className="report-status-heading">
               <span className="report-sr-only">{s.srInvalidated}</span>
               {s.invalidatedTitle}
             </p>

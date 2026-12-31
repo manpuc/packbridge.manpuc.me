@@ -1,3 +1,4 @@
+import { PackReadError } from './read-failure';
 import { strFromU8 } from 'fflate';
 import { detectAudioFormat } from './processors/audio';
 import { getPngDimensions } from './processors/image';
@@ -165,7 +166,13 @@ export function inspectPack(index: PackIndex, files?: Record<string, Uint8Array>
   const editions: PackType[] = [];
   if (java && (javaDeclared || !bedrockDeclared)) editions.push('java');
   if (bedrock && (!modules?.length || resource) && (bedrockDeclared || !javaDeclared)) editions.push('bedrock');
-  if (!editions.length) throw new Error('INVALID_PACK');
+  if (!editions.length) {
+    const failure = bedrock && modules?.length && !resource ? 'bedrock_modules'
+      : packMcmetaText != null && !je ? 'java_metadata'
+      : manifestText != null && !be ? 'bedrock_metadata'
+      : files ? 'input_content' : 'no_entries';
+    throw new PackReadError('INVALID_PACK', failure);
+  }
 
   if (javaDeclared && bedrockDeclared || editions.length > 1) warnings.push('warnMixedPack');
   else if (javaDeclared && bedrock) warnings.push('warnJavaStructure');

@@ -56,6 +56,20 @@ describe('conversion worker startup', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['zip_method', 'java_metadata', '__proto__', 'private/path', null])(
+    'retains only a recognized error subtype from the worker (%s)', async readFailure => {
+      const result = convertPackWithWorker(file, options, undefined, new ArrayBuffer(8));
+      workers[0].send('ready');
+      await Promise.resolve();
+      const message = readFailure === 'java_metadata' ? 'INVALID_PACK' : 'Invalid or corrupted ZIP archive';
+      workers[0].send('error', { error: message, readFailure });
+      const failure = await result.catch(e => e);
+      expect(failure.message).toBe(message);
+      expect(failure.readFailure).toBe(readFailure === 'zip_method' || readFailure === 'java_metadata' ? readFailure : undefined);
+      expect(workers).toHaveLength(1);
+    },
+  );
+
   it('reports workerAttempt 1 and WORKER_FILE without retry or recovery callbacks on first-attempt success', async () => {
     const onRecovered = vi.fn();
     const onRetryStarted = vi.fn();
