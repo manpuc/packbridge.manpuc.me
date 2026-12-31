@@ -88,6 +88,56 @@ const sectionTitles = {
 
 // Newest first. Keep release notes in Astro frontmatter so future entries never ship to the browser.
 const releases = {
+  '1.7.2': {
+    ja: [
+      '変換に失敗したとき、判別できた原因と対処方法を分かりやすく表示するようにしました。',
+      'クイック報告に、原因調査に役立つ情報を追加しました。氏名や連絡先、ファイル名は報告内容に含まれません。',
+      '不具合報告の画面を見やすく、操作しやすくしました。',
+      'パックを提供して詳しく報告したい方に向けて、報告画面に送付先のメールアドレスを掲載しました。',
+    ],
+    en: [
+      'If a conversion fails and the cause is known, PackBridge now explains what went wrong and what to try next.',
+      'Quick reports now include more details to help diagnose the problem. They leave out your name, contact details and file names.',
+      'The bug report form is easier to read and use.',
+      'The report page now lists an email address if you’d like to share a pack to help us investigate.',
+    ],
+    ko: [
+      '변환에 실패한 원인을 확인할 수 있으면 그 이유와 해결 방법을 안내합니다.',
+      '빠른 신고에 이름, 연락처, 파일 이름을 포함하지 않고도 원인 파악에 도움이 되는 정보를 보낼 수 있습니다.',
+      '오류 신고 화면을 더 읽기 쉽고 사용하기 편하게 개선했습니다.',
+      '팩을 공유해 문제를 자세히 알리고 싶은 분을 위해 신고 화면에 이메일 주소를 추가했습니다.',
+    ],
+    zh: [
+      '转换失败时，如果能确定原因，PackBridge 会说明原因并给出处理建议。',
+      '快速报告可提供更多有助于排查问题的信息，报告内容不含姓名、联系方式或文件名。',
+      '问题报告页面更清晰，操作更方便。',
+      '如果想提供资源包来详细说明问题，可以使用报告页面新增的邮箱地址。',
+    ],
+    tl: [
+      'Kapag natukoy kung bakit nabigo ang conversion, makikita mo ang dahilan at kung ano ang puwede mong subukan.',
+      'Mas maraming detalye ang maipapadala sa mabilisang ulat para matukoy ang sanhi ng problema. Hindi kasama ang pangalan mo, detalye sa pakikipag-ugnayan o mga pangalan ng file.',
+      'Mas madaling basahin at gamitin ang form sa pag-uulat ng problema.',
+      'May email address na sa pahina ng pag-uulat kung gusto mong magbahagi ng pack para masuri namin ang problema.',
+    ],
+    es: [
+      'Si la conversión falla y se conoce la causa, ahora verás qué ha ocurrido y qué puedes hacer.',
+      'El informe rápido aporta más información para investigar el problema. No incluye tu nombre, tus datos de contacto ni los nombres de los archivos.',
+      'El formulario para informar de errores es más claro y fácil de usar.',
+      'Si quieres compartir un paquete para explicar el problema en detalle, encontrarás una dirección de correo en la página del informe.',
+    ],
+    fr: [
+      'Si la conversion échoue et que la cause est connue, PackBridge explique ce qui s’est passé et propose une marche à suivre.',
+      'Le rapport rapide fournit plus de détails utiles au diagnostic, sans inclure votre nom, vos coordonnées ni les noms de fichiers.',
+      'Le formulaire de signalement est plus lisible et plus facile à utiliser.',
+      'Une adresse e-mail figure désormais sur la page de signalement si vous souhaitez partager un pack pour illustrer le problème.',
+    ],
+    de: [
+      'Wenn die Ursache einer fehlgeschlagenen Konvertierung bekannt ist, zeigt PackBridge jetzt den Grund und mögliche nächste Schritte an.',
+      'Schnellmeldungen enthalten mehr Hinweise zur Fehlersuche. Ihr Name, Ihre Kontaktdaten und Dateinamen sind darin nicht enthalten.',
+      'Das Formular für Fehlermeldungen ist übersichtlicher und einfacher zu bedienen.',
+      'Auf der Meldeseite finden Sie jetzt eine E-Mail-Adresse, falls Sie uns zur Fehlersuche ein Paket schicken möchten.',
+    ],
+  },
   '1.7.1': {
     ja: [
       '大容量のテクスチャパックへの対応を改善しました。以前はファイル数の制限で変換できなかった一部のパックが変換できるようになりました。',
@@ -443,6 +493,9 @@ export function getReleases(lang: Language, current: string) {
     .filter(([version]) => (compareVersions(stable, version) ?? -1) >= 0)
     .map(([version, translations]) => {
       const notes = translations[lang];
+      if (version === '1.7.2') {
+        return { version, notes, date: '2026-12-31', sections: [{ title: sectionTitles[lang][0], items: notes }] };
+      }
       if (version !== '1.7.1') return { version, notes };
       const [improvements, fixes] = sectionTitles[lang];
       return {

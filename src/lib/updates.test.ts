@@ -166,6 +166,13 @@ describe('public release notes', () => {
     expect(getReleases(lang, '1.6.9')[0].version).toBe('1.6.9');
     expect(versions[0]).toBe(APP_VERSION);
     expect(getReleases(lang, APP_VERSION).map(entry => entry.version)).toEqual(versions);
+    const [reportUpdate, ...through171] = getReleases(lang, '1.7.2');
+    expect(reportUpdate.version).toBe('1.7.2');
+    expect(reportUpdate.date).toBe('2026-12-31');
+    expect(reportUpdate.notes).toHaveLength(4);
+    expect(reportUpdate.notes.every(note => note.trim())).toBe(true);
+    expect(reportUpdate.sections?.map(section => section.items)).toEqual([reportUpdate.notes]);
+    expect(through171).toEqual(getReleases(lang, '1.7.1'));
     const [latest, ...previous] = getReleases(lang, '1.7.1');
     expect(latest.date).toBe('2026-12-30');
     expect(latest.sections?.map(section => section.items.length)).toEqual([4, 2]);
