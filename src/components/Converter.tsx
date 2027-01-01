@@ -973,6 +973,7 @@ export default function Converter({
     <MotionConfig reducedMotion="user">
       <div
         className="converter-root"
+        data-file-drag={isDragging || undefined}
         style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
       >
         <AnimatePresence>

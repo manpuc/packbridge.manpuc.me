@@ -64,7 +64,7 @@ const historyHref = `/${lang}/changelog`;
 	</div>
 </footer>
 
-<UpdateToast lang={lang} href={historyHref} />
+{!import.meta.env.DEV && !import.meta.env.PB_REPORT_PREVIEW && <UpdateToast lang={lang} href={historyHref} />}
 
 <style>
 	.footer-controls {
