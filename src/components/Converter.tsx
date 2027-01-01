@@ -9,7 +9,7 @@ import type { Translation, Language } from '@/lib/i18n';
 import { JAVA_VERSIONS, BEDROCK_VERSIONS, DEFAULT_JAVA_VERSION_ID, DEFAULT_BEDROCK_VERSION_ID, resolveTargetVersionAfterDetect, detectEditionAutoSwitch } from '@/lib/pack/versions';
 import { selectSubpack, type InvalidSubpack, type Subpack } from '@/lib/pack/subpacks';
 import { inspectPack, resolveBedrockSource, type PackInput } from '@/lib/pack/pack-input';
-import { observeReadFailure, observeZeroConversion, zeroConversionMessage, type DiagnosticEvidence } from '@/lib/report-diagnostics';
+import { observeReadFailure, zeroConversionMessage, type DiagnosticEvidence } from '@/lib/report-diagnostics';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { getReportStrings, reportHref, LAST_CONVERSION_KEY } from '@/lib/i18n/report';
 import {
@@ -602,8 +602,7 @@ export default function Converter({
 
       // Zero-converted guard: if no files were converted, treat as failure and offer Quick Report
       if (result.report.convertedCount === 0) {
-        const observation = observeZeroConversion(result.report.details, options);
-        setError(zeroConversionMessage(t, result.report, observation));
+        setError(zeroConversionMessage(t, result.report));
         const zeroConversionReason = getZeroConversionReasonForAnalytics(result.report.zeroConversionReason);
         freezeSnapshot(
           result.report.details
@@ -617,7 +616,7 @@ export default function Converter({
             detail: 'zero_output',
             zeroConversionReason,
             candidateCountBand: getCandidateCountBand(result.report.convertibleCandidateCount),
-            observation,
+            observation: result.report.zeroConversionObservation,
             fileCount: result.report.totalFiles,
           }
         );

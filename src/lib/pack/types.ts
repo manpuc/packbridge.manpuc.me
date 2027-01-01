@@ -1,5 +1,6 @@
 import type { AppliedSubpack, InvalidSubpack, SubpackSkip } from './subpacks';
 import type { InputWarning } from './pack-input';
+import type { ZeroConversionObservation } from '../report-diagnostics';
 
 export type PackType = 'java' | 'bedrock';
 
@@ -41,8 +42,9 @@ export interface PackReport {
   errorCount: number;
   details: ConversionResult[];
   zeroConversionReason?: ZeroConversionReason;
-  // Zero-conversion diagnostics (counts and detected format only, no file names).
+  // Zero-conversion diagnostics use fixed codes and counts, never raw messages or names.
   convertibleCandidateCount?: number;
+  zeroConversionObservation?: ZeroConversionObservation;
   detectedPackFormat?: number | null;
 }
 

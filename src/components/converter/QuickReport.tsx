@@ -7,6 +7,7 @@ import {
   buildQuickSnapshotPayload,
   deriveDirection,
   formatDiagnosticSummary,
+  formatReportLoad,
   formatEditionVersion,
   formatQuickReportText,
   REPORT_PREVIEW,
@@ -87,15 +88,6 @@ export function QuickReport({
     [s]
   );
 
-  const countKindLabels = useMemo(
-    () => ({
-      scanned: s.countKindScanned,
-      target: s.countKindTarget,
-      unknown: s.countKindUnknown,
-    }),
-    [s]
-  );
-
   const srcText = formatEditionVersion(context.sourceEdition, context.sourceVersion, {
     editionJavaLong: s.editionJavaLong,
     editionBedrockLong: s.editionBedrockLong,
@@ -114,7 +106,7 @@ export function QuickReport({
     () => buildQuickSnapshotPayload(context, coarseEnv, lang),
     [context, coarseEnv, lang]
   );
-  const sizeCountText = `${context.sizeBand} / ${context.countBand} (${countKindLabels[context.countKind]}) · ${context.packLoad ?? 'unknown'}`;
+  const sizeCountText = formatReportLoad(context, lang);
 
   const quickText = useMemo(
     () =>
@@ -136,9 +128,8 @@ export function QuickReport({
         editionJavaLong: s.editionJavaLong,
         editionBedrockLong: s.editionBedrockLong,
         basisLabels,
-        countKindLabels,
       }, lang),
-    [context, coarseEnv, s, basisLabels, countKindLabels, lang]
+    [context, coarseEnv, s, basisLabels, lang]
   );
 
   const handleSubmit = async () => {

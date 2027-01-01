@@ -1,3 +1,4 @@
+import { observeZeroConversion } from '../report-diagnostics';
 import { PackReadError, zipReadFailure } from './read-failure';
 import { unzipSync, zipSync, strToU8, strFromU8, type Zippable } from 'fflate';
 import type { ConversionOptions, ConversionResult, PackReport, ZeroConversionReason } from './types';
@@ -4826,13 +4827,17 @@ export async function convertBuffer(
     // makes the cause uncertain even if another file has a known outcome.
     const unclassifiedFiles = new Set(filePaths);
     const causes = new Set<ZeroConversionReason>();
+    const candidates: ConversionResult[] = [];
     for (const detail of report.details) {
       const evidence = zeroConversionEvidence.get(detail);
       if (evidence === undefined) {
         causes.add('MIXED_OR_UNKNOWN');
       } else {
         unclassifiedFiles.delete(detail.filename);
-        if (evidence !== 'NON_RESOURCE') causes.add(evidence);
+        if (evidence !== 'NON_RESOURCE') {
+          causes.add(evidence);
+          candidates.push(detail);
+        }
       }
     }
     if (unclassifiedFiles.size > 0 || causes.size > 1) {
@@ -4840,10 +4845,10 @@ export async function convertBuffer(
     } else {
       report.zeroConversionReason = causes.values().next().value ?? 'NO_CONVERTIBLE_ASSETS';
     }
-    report.convertibleCandidateCount = report.details.filter((detail) => {
-      const evidence = zeroConversionEvidence.get(detail);
-      return evidence !== undefined && evidence !== 'NON_RESOURCE';
-    }).length;
+    // A data file can share the exact skip message of an unmapped texture.
+    // Count and explain only the entries classified as candidates above.
+    report.convertibleCandidateCount = candidates.length;
+    report.zeroConversionObservation = observeZeroConversion(candidates, options);
     report.detectedPackFormat = detectedSourcePackFormat;
   }
 

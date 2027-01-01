@@ -1,5 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { expect, it } from 'vitest';
+import { getTranslation } from '../i18n';
+import { zeroConversionMessage } from '../report-diagnostics';
 import { convertBuffer } from './convert-core';
 import { mapJavaLangEntries } from './processors/lang';
 import { encodeRgbaToPngSync } from './processors/image';
@@ -157,6 +159,87 @@ it.each([
   expect(report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
   expect(report.convertibleCandidateCount).toBe(1);
   expect(report.details.some(d => d.filename === path && d.warning)).toBe(true);
+});
+
+it('does not promote a data skip, icon or metadata into an example when there are no candidates', async () => {
+  const { report, paths } = await convert('java-to-bedrock', {
+    'pack.mcmeta': meta, 'pack.png': png, 'data/demo/note.txt': strToU8('note'),
+  });
+  expect(paths).toHaveLength(0);
+  expect(report.totalFiles).toBe(3);
+  expect(report.convertibleCandidateCount).toBe(0);
+  expect(report.zeroConversionObservation).toBeUndefined();
+  expect(report.zeroConversionReason).toBe('NO_CONVERTIBLE_ASSETS');
+});
+
+it('counts the inactive subpack as input only and explains the selected UI texture', async () => {
+  const { report, paths } = await convert('bedrock-to-java', {
+    'manifest.json': strToU8(JSON.stringify({
+      format_version: 2, header: { name: 'Demo', min_engine_version: [1, 26, 50] },
+      modules: [{ type: 'resources' }], subpacks: [{ name: 'Active', folder_name: 'hi', memory_tier: 1 }],
+    })),
+    'subpacks/hi/': new Uint8Array(),
+    'subpacks/hi/textures/ui/demo.png': png,
+    'subpacks/other/textures/blocks/stone.png': png,
+  });
+  expect(paths).toHaveLength(0);
+  expect(report.totalFiles).toBe(3);
+  expect(report.convertibleCandidateCount).toBe(1);
+  expect(report.zeroConversionObservation).toEqual({ code: 'ui_unmapped', coversAll: true });
+});
+
+it.each([0, 1, 2])('ignores %i unrelated data files when explaining an unmapped GUI candidate', async n => {
+  const files: Record<string, Uint8Array> = {
+    'pack.mcmeta': meta,
+    'assets/minecraft/textures/gui/sprites/demo/icon.png': png,
+  };
+  for (let i = 0; i < n; i++) files['data/demo/' + i + '.txt'] = strToU8('note');
+  const { report, paths } = await convert('java-to-bedrock', files);
+  const t = getTranslation('ja');
+  expect(paths).toHaveLength(0);
+  expect(report.totalFiles).toBe(n + 2);
+  expect(report.convertibleCandidateCount).toBe(1);
+  expect(report.zeroConversionReason).toBe('UNSUPPORTED_TARGET');
+  const observation = report.zeroConversionObservation;
+  expect(zeroConversionMessage(t, report)).toBe(t.errorZeroTarget);
+  expect(observation?.code).toBe('gui_unmapped');
+});
+
+it('distinguishes one classified block from unrelated data without counting generated output', async () => {
+  const files = {
+    'pack.mcmeta': meta,
+    'assets/demo/textures/block/test.png': png,
+    'data/demo/test.txt': strToU8('note'),
+  };
+  const { report } = await convert('java-to-bedrock', files);
+  const t = getTranslation('en');
+  expect(report.convertibleCandidateCount).toBe(1);
+  const observation = report.zeroConversionObservation;
+  expect(zeroConversionMessage(t, report)).toBe(t.errorZeroUnmapped);
+  expect(observation?.role).toBe('block');
+  const ok = await convert('java-to-bedrock', { ...files, 'assets/minecraft/textures/block/stone.png': png });
+  expect(ok.paths).toContain('manifest.json');
+  expect(ok.report.convertibleCandidateCount).toBeUndefined();
+  expect(ok.report.zeroConversionObservation).toBeUndefined();
+});
+
+it('uses the same 600 candidates in both ZIP orders, distinguishing a GUI example from all blocks', async () => {
+  for (const gui of [false, true]) {
+    const files: Record<string, Uint8Array> = { 'pack.mcmeta': meta };
+    for (let i = 0; i < 600; i++) {
+      const base = gui && i ? 'minecraft/textures/gui/sprites/demo/' : 'demo/textures/block/';
+      files['assets/' + base + i + '.png'] = png;
+    }
+    for (const input of [files, Object.fromEntries(Object.entries(files).reverse())]) {
+      const { report } = await convert('java-to-bedrock', input);
+      expect(report.convertibleCandidateCount).toBe(600);
+      const observation = report.zeroConversionObservation;
+      expect(observation?.coversAll).toBe(!gui);
+      expect(observation?.code).toBe(gui ? 'gui_unmapped' : 'unmapped');
+      const t = getTranslation('en');
+      expect(zeroConversionMessage(t, report)).toBe(gui ? t.errorZeroTarget : t.errorZeroUnmapped);
+    }
+  }
 });
 
 it('adds a resource manifest for Bedrock version updates only when resources were converted', async () => {
