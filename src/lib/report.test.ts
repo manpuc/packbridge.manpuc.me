@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { getTranslation, SUPPORTED_LANGUAGES } from './i18n';
+import { getReportStrings } from './i18n/report';
 import { observeZeroConversion, zeroConversionMessage } from './report-diagnostics';
 import type { ConversionResult, ZeroConversionReason } from './pack/types';
 import {
@@ -35,12 +36,6 @@ const basisLabels = {
   unknown: '根拠なし',
 };
 
-const countKindLabels = {
-  scanned: '走査',
-  target: '対象ファイル',
-  unknown: '不明',
-};
-
 const quickLabels: QuickReportLabels = {
   diag: 'エラー診断',
   source: '変換元',
@@ -59,7 +54,6 @@ const quickLabels: QuickReportLabels = {
   editionJavaLong: 'Java 版',
   editionBedrockLong: 'Bedrock 版',
   basisLabels,
-  countKindLabels,
 };
 
 const fullLabels: ReportFormatLabels = {
@@ -535,6 +529,28 @@ describe('fixed anonymous failure details', () => {
     },
   );
 
+  it('keeps unmeasured counts distinct from measured zero, with no input label for scan limits', () => {
+    const ctx = { ...zero, zeroConversionReason: 'MIXED_OR_UNKNOWN' } as const;
+    expect(buildQuickSnapshotPayload(ctx, env).candidate_count_band).toBe('unknown');
+    expect(buildQuickSnapshotPayload({ ...ctx, candidateCountBand: '0' }, env).candidate_count_band).toBe('0');
+    const scan = capturePreflightRejection({ name: privateText, size: 235 }, 'too_many_files', 'unknown');
+    const copy = formatQuickReportText(scan, env, quickLabels, 'ja');
+    expect(copy).toContain(getReportStrings('ja').countKindScanned);
+    expect(copy).not.toContain(getReportStrings('ja').countKindTarget);
+  });
+
+  it.each(SUPPORTED_LANGUAGES)('labels the input count separately from candidates without renaming target in %s', lang => {
+    const ctx: LastConversion = { ...zero, zeroConversionReason: 'UNSUPPORTED_TARGET', candidateCountBand: '1-100' };
+    const text = getReportStrings(lang);
+    for (const payload of [buildQuickSnapshotPayload(ctx, env, lang), buildFullReportPayload(draft, ctx, env, include, 'Test', lang)]) {
+      expect(payload).toMatchObject({ count_kind: 'target', count_band: '501-2000', candidate_count_band: '1-100' });
+    }
+    for (const copy of [formatQuickReportText(ctx, env, quickLabels, lang), formatFullReportText(draft, ctx, env, include, fullLabels, lang)]) {
+      expect(copy).toContain('501-2000 (' + text.countKindTarget + ')');
+      expect(copy).toContain(text.hint_CANDIDATES + ': 1-100');
+    }
+  });
+
   const file = { name: privateText, size: 235 };
   it.each(['INVALID_PACK', 'INVALID_PACK_JAVA', 'INVALID_PACK_BEDROCK', 'INVALID_PACK_EDITION',
     'INVALID_PACK_MULTIPLE', 'UNSUPPORTED_PACK_VERSION'])('retains only the fixed validation code %s', code => {
@@ -631,8 +647,9 @@ describe('technical report evidence', () => {
     const t = getTranslation(lang);
     const details = [asset('GUI conversion disabled')];
     const message = zeroConversionMessage(t, {
-      details, zeroConversionReason: 'UNSUPPORTED_TARGET', convertibleCandidateCount: 1,
-    }, observeZeroConversion(details, options));
+      zeroConversionReason: 'UNSUPPORTED_TARGET', convertibleCandidateCount: 1,
+      zeroConversionObservation: observeZeroConversion(details, options),
+    });
     expect(message).toContain(t.enableGuiConversion);
     expect(message).toContain(t.betaFeatures);
     expect(message).not.toMatch(/[{}]/);
@@ -641,9 +658,11 @@ describe('technical report evidence', () => {
   it('shows an action only for matching zero-output evidence without exposing processor text', () => {
     const t = getTranslation('ja');
     const message = (reason: ZeroConversionReason, reasons: string[], count = reasons.length, gui = false) => {
-      const details = [...reasons, 'No convertible resource pack assets found'].map(reason => asset(reason));
-      const sample = observeZeroConversion(details, { ...options, enableGuiConversion: gui });
-      return zeroConversionMessage(t, { details, zeroConversionReason: reason, convertibleCandidateCount: count }, sample);
+      const candidates = reasons.map(reason => asset(reason));
+      return zeroConversionMessage(t, {
+        zeroConversionReason: reason, convertibleCandidateCount: count,
+        zeroConversionObservation: observeZeroConversion(candidates, { ...options, enableGuiConversion: gui }),
+      });
     };
 
     expect(message('NO_CONVERTIBLE_ASSETS', [])).toBe(t.errorZeroNoAssets);
@@ -663,6 +682,8 @@ describe('technical report evidence', () => {
   it.each([
     ['GUI conversion disabled', false, 'gui', 'gui_off', 'GUI conversion disabled'],
     ['GUI image processing failed', true, 'gui', 'gui_on', 'GUI image processing failed'],
+    ['Unmapped 1.20.2+ GUI sprite for this Bedrock target', false, 'gui', undefined, 'No Bedrock mapping for this Java GUI sprite'],
+    ['Unmapped or unsupported Bedrock UI texture for target Java version', true, 'gui', undefined, 'No supported Java mapping for this Bedrock UI texture'],
     ['Invalid or corrupt leaf texture', false, 'block', undefined, 'Invalid or corrupt block texture'],
     ['TGA decode failed', true, 'texture', undefined, 'TGA decode failed'],
     ['Invalid sounds.json format', true, 'sound', undefined, 'Invalid Java sound event definitions'],
@@ -694,6 +715,7 @@ describe('technical report evidence', () => {
   });
 
   it.each([privateValue, 'TGA decode failed: ' + privateValue, 'GUI conversion disabled\n' + privateValue,
+    'Unmapped 1.20.2+ GUI sprite for this Bedrock target' + privateValue,
     'constructor', '__proto__', 'toString', 'Invalid archive'])('drops unfamiliar text %s including suffixes', reason => {
     const ctx = { ...zero, observation: observeZeroConversion([asset(reason)], options) };
     expect(buildQuickSnapshotPayload(ctx, env).error_message).toBe('unknown');

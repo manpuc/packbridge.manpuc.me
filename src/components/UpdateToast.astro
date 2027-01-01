@@ -24,30 +24,54 @@ const copy = changelog[lang];
 			</div>
 		</div>
 		<button type="button" class="update-toast-close" aria-label={copy.close}><X size={18} /></button>
+		<span class="update-toast-progress" aria-hidden="true"></span>
 	</div>
 </div>
 
 <script>
-	import { claimUpdate, compareVersions, LAST_SEEN_KEY, reserveFallbackUpdate } from "@/lib/updates";
+	import { claimReservedUpdate, claimUpdate, compareVersions, LAST_SEEN_KEY } from "@/lib/updates";
 
 	const packSelected = () => document.querySelector(".converter-card:not(.is-empty)");
 
-	function display(toast: HTMLElement, release?: () => void) {
+	function display(toast: HTMLElement) {
 		const slot = toast.parentElement!;
 		const listeners = new AbortController();
 		const { signal } = listeners;
 		const observer = new MutationObserver(place);
+		// One timeline drives both the fill and dismissal, including pauses.
+		const clock = toast.querySelector(".update-toast-progress")!.animate(
+			{ transform: ["scaleX(0)", "scaleX(1)"] },
+			{ duration: 8000, fill: "forwards" },
+		);
+
+		let pointing = false;
+		function onPointer(event: PointerEvent) {
+			// Touch browsers can keep :hover matched after the finger lifts.
+			pointing = event.type === "pointerenter";
+			syncClock();
+		}
+
+		function syncClock() {
+			if (document.hidden || pointing || toast.matches(":focus-within") || getComputedStyle(toast).visibility !== "visible") {
+				if (clock.playState === "running") clock.pause();
+			} else if (clock.playState === "finished") {
+				close();
+			} else if (clock.playState === "paused") {
+				clock.play();
+			}
+		}
 
 		function close() {
 			toast.hidden = true;
 			observer.disconnect();
 			listeners.abort();
-			release?.();
+			clock.onfinish = null;
+			clock.cancel();
 		}
 
 		function place() {
 			// Leave the converter unobstructed once a pack has been selected.
-			if (packSelected()) return close();
+			if (!toast.isConnected || packSelected()) return close();
 			const edge = slot.getBoundingClientRect();
 			let bottom = edge.bottom;
 			for (const panel of document.querySelectorAll<HTMLElement>(".in-app-notice, .lang-suggestion-toast")) {
@@ -65,8 +89,15 @@ const copy = changelog[lang];
 			}
 			toast.style.marginBottom = `${edge.bottom - bottom}px`;
 			toast.style.visibility = bottom < toast.offsetHeight + 8 ? "hidden" : "";
+			syncClock();
 		}
 
+		clock.onfinish = syncClock;
+		toast.addEventListener("pointerenter", onPointer, { signal });
+		toast.addEventListener("pointerleave", onPointer, { signal });
+		toast.addEventListener("pointercancel", onPointer, { signal });
+		toast.addEventListener("focusout", syncClock, { signal });
+		document.addEventListener("visibilitychange", syncClock, { signal });
 		toast.querySelector("button")!.addEventListener("click", close, { signal });
 		toast.addEventListener("keydown", event => {
 			if (event.key === "Escape") close();
@@ -80,45 +111,41 @@ const copy = changelog[lang];
 		window.addEventListener("resize", place, { signal });
 		window.addEventListener("scroll", place, { signal, passive: true });
 		document.addEventListener("focusin", place, { signal });
-		observer.observe(document.body, { childList: true, subtree: true });
+		observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ["data-file-drag"] });
 		toast.hidden = false;
 		place();
 	}
 
 	async function showUpdate(toast: HTMLElement) {
+		const pending = new AbortController();
+		const { signal } = pending;
+		const leave = () => pending.abort();
 		try {
 			const version = toast.dataset.updateVersion!;
-			const seen = localStorage.getItem(LAST_SEEN_KEY);
-			if (seen === version) return;
+			const storage = localStorage;
+			const seen = storage.getItem(LAST_SEEN_KEY);
+			if (seen !== null && (compareVersions(version, seen) ?? 1) <= 0) return;
 			// Snapshot before waiting. A conversion completed during this visit is not a prior visit.
-			const priorCount = seen === null ? localStorage.getItem("pb_anon_conversion_count") : null;
-			const claim = () => toast.isConnected && claimUpdate(localStorage, version, priorCount);
-			if (navigator.locks) {
-				// Keep the version-specific lock until dismissal, without blocking newer releases.
-				await navigator.locks.request(`${LAST_SEEN_KEY}:${version}`, () => {
-					if (claim()) return new Promise<void>(release => display(toast, release));
-				});
-			} else if (seen === null ? !priorCount : (compareVersions(version, seen) ?? 0) <= 0) {
-				// First visits and rollbacks don't need a cross-tab reservation.
-				claim();
-			} else {
-				let left = false;
-				const leave = () => { left = true; };
-				window.addEventListener("pagehide", leave);
-				document.addEventListener("astro:before-swap", leave);
-				try {
-					const active = () => !left && toast.isConnected && !packSelected();
-					const won = await reserveFallbackUpdate(version, () => active() && !document.hidden);
-					// A committed reservation belongs to this page even if another tab now has focus.
-					// Keep the notice mounted for the return, with the usual dismissal listeners.
-					if (won && active() && claim()) display(toast);
-				} finally {
-					window.removeEventListener("pagehide", leave);
-					document.removeEventListener("astro:before-swap", leave);
-				}
-			}
+			const priorCount = seen === null ? storage.getItem("pb_anon_conversion_count") : null;
+			const mayNotify = seen === null ? !!priorCount : (compareVersions(version, seen, "minor") ?? 0) > 0;
+			const active = () => !signal.aborted && toast.isConnected && (!mayNotify || !packSelected());
+			const claim = () => {
+				if (!active()) return false;
+				const claimed = claimUpdate(storage, version, priorCount);
+				return mayNotify && claimed;
+			};
+			window.addEventListener("pagehide", leave, { signal });
+			document.addEventListener("astro:before-swap", leave, { signal });
+			// A tab can briefly read stale localStorage even after acquiring a Web Lock.
+			const reserve = () => claimReservedUpdate(version, () => active() && !document.hidden, claim);
+			const won = navigator.locks
+				? await navigator.locks.request(LAST_SEEN_KEY, { signal }, () => reserve().catch(claim))
+				: await reserve();
+			if (won && active()) display(toast);
 		} catch {
 			// Storage and locks can be unavailable in private or embedded browsers.
+		} finally {
+			leave();
 		}
 	}
 
@@ -144,6 +171,7 @@ const copy = changelog[lang];
 		pointer-events: none;
 	}
 	.update-toast:not([hidden]) {
+		position: relative;
 		display: flex;
 		/* Move off keyboard focus immediately, even with the global reduced-motion duration. */
 		transition-property: none;
@@ -161,8 +189,22 @@ const copy = changelog[lang];
 		background: var(--color-surface-hover);
 		box-shadow: none;
 	}
-	:global(body:has(.lang-dropdown-anchor, .drag-overlay)) .update-slot {
+	:global(body:has(.lang-dropdown-anchor, .drag-overlay, [data-file-drag])) .update-slot {
 		visibility: hidden;
+	}
+	.update-toast-progress {
+		position: absolute;
+		inset-inline: var(--radius-md);
+		bottom: 0;
+		height: 2px;
+		border-radius: var(--radius-full);
+		background: var(--color-text-muted);
+		opacity: 0.4;
+		transform-origin: left;
+		pointer-events: none;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.update-toast-progress { visibility: hidden; }
 	}
 	.update-toast-body {
 		min-width: 0;

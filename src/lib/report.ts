@@ -58,6 +58,7 @@ export type DiagDetail =
 
 export type SizeBand = '<10 MiB' | '10-50 MiB' | '50-100 MiB' | '>100 MiB' | 'unknown';
 export type CountBand = '<=100' | '101-500' | '501-2000' | '2001-25000' | '>=25001' | '>=30001' | 'unknown';
+// The wire value 'target' means non-directory files read from the input ZIP, before layer selection.
 export type CountKind = 'scanned' | 'target' | 'unknown';
 
 export type BrowserCategory = 'chromium' | 'webkit' | 'firefox' | 'other' | 'unknown';
@@ -199,7 +200,6 @@ export interface QuickReportLabels {
   editionJavaLong: string;
   editionBedrockLong: string;
   basisLabels: Record<SourceBasis, string>;
-  countKindLabels: Record<CountKind, string>;
 }
 
 export interface ReportFormatLabels {
@@ -589,6 +589,14 @@ function reasonFields(ctx: LastConversion, lang: Language): Record<string, strin
   return {};
 }
 
+export function formatReportLoad(ctx: LastConversion, lang: Language): string {
+  const text = getReportStrings(lang);
+  if (!isValidLastConversion(ctx)) return text.countKindUnknown;
+  const kind = ctx.countKind === 'target' ? text.countKindTarget
+    : ctx.countKind === 'scanned' ? text.countKindScanned : text.countKindUnknown;
+  return `${ctx.sizeBand} / ${ctx.countBand} (${kind}) · ${ctx.packLoad ?? 'unknown'}`;
+}
+
 export function formatDiagnosticSummary(ctx: LastConversion, lang: Language = 'en'): string {
   if (!isValidLastConversion(ctx)) return 'unknown';
   const extra = diagnosticFields(ctx, lang);
@@ -705,8 +713,7 @@ export function formatQuickReportText(
     lines.push(`${labels.reference}: ${ctx.referenceVersion}`);
   }
 
-  const countKindText = labels.countKindLabels[ctx.countKind] ?? ctx.countKind;
-  lines.push(`${labels.sizeCount}: ${ctx.sizeBand} / ${ctx.countBand} (${countKindText}) · ${ctx.packLoad ?? 'unknown'}`);
+  lines.push(`${labels.sizeCount}: ${formatReportLoad(ctx, lang)}`);
   lines.push(`${labels.version}: v${APP_VERSION}`);
   lines.push(`${labels.env}: ${payload.os} / ${payload.browser}`);
   lines.push(`${labels.excluded}: ${labels.excludedVal}`);
@@ -855,7 +862,7 @@ export function formatFullReportText(
   if (include.version) metaLines.push(`- ${labels.fieldVersion}: v${APP_VERSION}`);
   if (include.env) metaLines.push(`- ${labels.fieldEnv}: ${formatCoarseEnv(env)}`);
   if (ctx && include.diag) {
-    metaLines.push(`- ${labels.fieldDiag}: ${formatDiagnosticSummary(ctx, lang)} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})`);
+    metaLines.push(`- ${labels.fieldDiag}: ${formatDiagnosticSummary(ctx, lang)} (${formatReportLoad(ctx, lang)})`);
   }
   if (ctx && include.file && ctx.fileName) {
     metaLines.push(`- ${labels.fieldFile}: ${ctx.fileName} (${formatFileSize(ctx.fileSize)})`);

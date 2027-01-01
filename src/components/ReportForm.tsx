@@ -10,6 +10,7 @@ import {
   formatCoarseEnv,
   formatFileSize,
   formatDiagnosticSummary,
+  formatReportLoad,
   formatFullReportText,
   REPORT_PREVIEW,
   generateMockReceiptId,
@@ -614,7 +615,7 @@ export default function ReportForm({ lang, brand, homeHref = `/${lang}`, backToH
     {
       key: 'diag',
       label: s.fieldDiag,
-      value: ctx ? `${formatDiagnosticSummary(ctx, lang)} (${ctx.sizeBand}, ${ctx.countBand}, ${ctx.countKind}, ${ctx.packLoad ?? 'unknown'})` : '',
+      value: ctx ? `${formatDiagnosticSummary(ctx, lang)} (${formatReportLoad(ctx, lang)})` : '',
       show: Boolean(ctx),
     },
     { key: 'version', label: s.fieldVersion, value: `v${APP_VERSION}`, show: true },

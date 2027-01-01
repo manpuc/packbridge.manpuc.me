@@ -88,6 +88,40 @@ const sectionTitles = {
 
 // Newest first. Keep release notes in Astro frontmatter so future entries never ship to the browser.
 const releases = {
+  '1.7.3': {
+    ja: [
+      '変換に失敗したときの原因をより分かりやすく説明し、不具合報告の内容を改善しました。',
+      '大きな更新があったときだけお知らせするようにしました。小さな変更も更新履歴で確認できます。',
+    ],
+    en: [
+      'We improved how we explain failed conversions and what details bug reports include.',
+      'You’ll only see notifications for bigger updates. Smaller changes are still listed in the changelog.',
+    ],
+    ko: [
+      '변환 실패 원인에 대한 안내와 오류 신고에 포함되는 내용을 개선했습니다.',
+      '이제 큰 업데이트가 있을 때만 알림이 표시됩니다. 작은 변경 사항도 업데이트 내역에서 확인할 수 있습니다.',
+    ],
+    zh: [
+      '改进了转换失败时的原因说明和问题报告的内容。',
+      '现在只在有较大更新时显示通知。小改动也会列在更新日志中。',
+    ],
+    tl: [
+      'Pinahusay namin ang paliwanag kung bakit nabigo ang conversion at ang mga detalye sa ulat ng problema.',
+      'Makakatanggap ka lang ng abiso para sa malalaking update. Makikita pa rin sa listahan ng mga pagbabago ang maliliit na update.',
+    ],
+    es: [
+      'Mejoramos las explicaciones de por qué falla una conversión y la información que incluyen los informes de errores.',
+      'Solo verás avisos de las actualizaciones importantes. Los cambios menores seguirán en el historial.',
+    ],
+    fr: [
+      'Nous avons amélioré les explications en cas d’échec de la conversion et le contenu des rapports de problème.',
+      'Seules les mises à jour importantes déclenchent une notification. Les petits changements figurent toujours dans l’historique.',
+    ],
+    de: [
+      'Die Gründe für fehlgeschlagene Konvertierungen werden verständlicher erklärt. Auch die Angaben in Fehlermeldungen wurden verbessert.',
+      'Sie erhalten nur noch Hinweise auf größere Updates. Kleinere Änderungen finden Sie weiterhin im Versionsverlauf.',
+    ],
+  },
   '1.7.2': {
     ja: [
       '変換に失敗したとき、判別できた原因と対処方法を分かりやすく表示するようにしました。',
@@ -493,8 +527,9 @@ export function getReleases(lang: Language, current: string) {
     .filter(([version]) => (compareVersions(stable, version) ?? -1) >= 0)
     .map(([version, translations]) => {
       const notes = translations[lang];
-      if (version === '1.7.2') {
-        return { version, notes, date: '2026-12-31', sections: [{ title: sectionTitles[lang][0], items: notes }] };
+      if (version === '1.7.3' || version === '1.7.2') {
+        const date = version === '1.7.2' ? '2026-12-31' : undefined;
+        return { version, notes, date, sections: [{ title: sectionTitles[lang][0], items: notes }] };
       }
       if (version !== '1.7.1') return { version, notes };
       const [improvements, fixes] = sectionTitles[lang];

@@ -30,6 +30,10 @@ const examples = [
   { code: 'model_disabled', match: '3D Model conversion is disabled (Beta)', text: '3D model conversion disabled', step: 'option_gate', category: 'model', option: 'model' },
   { code: 'model_disabled_layer', match: '3D Model conversion is disabled (Beta); adult drowned texture was skipped',
     text: '3D model conversion disabled', step: 'option_gate', category: 'model', option: 'model' },
+  { code: 'gui_unmapped', match: 'Unmapped 1.20.2+ GUI sprite for this Bedrock target',
+    text: 'No Bedrock mapping for this Java GUI sprite', step: 'mapping', category: 'gui' },
+  { code: 'ui_unmapped', match: 'Unmapped or unsupported Bedrock UI texture for target Java version',
+    text: 'No supported Java mapping for this Bedrock UI texture', step: 'mapping', category: 'gui' },
   { code: 'unmapped', text: 'Unsupported or unmapped file', step: 'mapping', category: 'unknown' },
 ] as const;
 
@@ -51,7 +55,8 @@ function textureRole(path: string) {
 }
 
 type Example = typeof examples[number];
-type Observation = {
+export type ZeroConversionObservation = {
+  coversAll: boolean;
   code: Example['code'];
   enabled?: boolean;
   role?: ReturnType<typeof textureRole>;
@@ -61,10 +66,10 @@ const priority = new Map<string, number>(examples.map((example, index) =>
   ['match' in example ? example.match : example.text, index]
 ));
 
-export function observeZeroConversion(details: ConversionResult[], options: ConversionOptions): Observation | undefined {
+export function observeZeroConversion(candidates: ConversionResult[], options: ConversionOptions): ZeroConversionObservation | undefined {
   let index: number = examples.length;
-  let role: Observation['role'];
-  for (const detail of details) {
+  let role: ZeroConversionObservation['role'];
+  for (const detail of candidates) {
     if ((detail.status !== 'skipped' && detail.status !== 'error') || !detail.reason) continue;
     const rank = priority.get(detail.reason);
     if (rank === undefined || rank > index) continue;
@@ -77,36 +82,33 @@ export function observeZeroConversion(details: ConversionResult[], options: Conv
   }
   const example: Example | undefined = examples[index];
   if (!example) return;
-  if ('option' in example) return { code: example.code, enabled: options[toggles[example.option]] };
-  return role ? { code: example.code, role } : { code: example.code };
+  const message = 'match' in example ? example.match : example.text;
+  const sample = { code: example.code, coversAll: candidates.every(d => d.status !== 'converted' && d.reason === message) };
+  if ('option' in example) return { ...sample, enabled: options[toggles[example.option]] };
+  return role ? { ...sample, role } : sample;
 }
 
 // An example is useful in a report, but only give specific advice if it
 // accounts for every candidate. Metadata and icons are not candidates.
 export function zeroConversionMessage(
   t: Translation,
-  report: Pick<PackReport, 'zeroConversionReason' | 'convertibleCandidateCount' | 'details'>,
-  observation?: Observation,
+  report: Pick<PackReport, 'zeroConversionReason' | 'convertibleCandidateCount' | 'zeroConversionObservation'>,
 ): string {
   const { zeroConversionReason: reason, convertibleCandidateCount: count } = report;
   if (reason === 'NO_CONVERTIBLE_ASSETS' && count === 0) return t.errorZeroNoAssets;
   if (!count || (reason !== 'UNSUPPORTED_TARGET' && reason !== 'FORMAT_OR_DECODE_FAILED')) return t.errorZeroConverted;
 
   const fallback = reason === 'UNSUPPORTED_TARGET' ? t.errorZeroTarget : t.errorZeroFormat;
-  const example = examples.find(item => item.code === observation?.code);
+  const observation = report.zeroConversionObservation;
+  if (!observation?.coversAll) return fallback;
+  const example = examples.find(item => item.code === observation.code);
   if (!example) return fallback;
-  const message = 'match' in example ? example.match : example.text;
-  let matches = 0;
-  for (const detail of report.details) {
-    if (detail.status !== 'converted' && detail.reason === message) matches++;
-  }
-  if (matches !== count) return fallback;
 
   if (reason === 'FORMAT_OR_DECODE_FAILED') {
     return example.step === 'png_decode' ? t.errorZeroPng : fallback;
   }
   if (example.code === 'unmapped') return t.errorZeroUnmapped;
-  if (example.step === 'option_gate' && observation?.enabled === false) {
+  if (example.step === 'option_gate' && observation.enabled === false) {
     const label = t[toggles[example.option]];
     if (label) return t.errorZeroDisabled.replace('{option}', label).replace('{beta}', t.betaFeatures);
   }
@@ -114,7 +116,7 @@ export function zeroConversionMessage(
 }
 
 export interface DiagnosticEvidence {
-  observation?: Observation;
+  observation?: ZeroConversionObservation;
   readFailure?: ReadFailure | 'file_unreadable' | 'file_read';
   workerFailure?: WorkerCrashReason;
 }
