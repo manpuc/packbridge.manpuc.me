@@ -3,6 +3,10 @@ import {
   analyzeReportSafety,
   categorizeError,
   getConversionErrorMessageForAnalytics,
+  getErrorNameForAnalytics,
+  getErrorSiteForAnalytics,
+  isAnalyticsErrorName,
+  isAnalyticsErrorSite,
   getWorkerAttemptForAnalytics,
   getWorkerCrashReasonForAnalytics,
   getWorkerErrorFileForAnalytics,
@@ -319,6 +323,8 @@ describe('trackEvent', () => {
       bedrock_version: '1.21.50',
       error_category: 'WORKER_CRASH',
       error_message: 'Worker error without diagnostics',
+      error_name: 'WorkerError',
+      error_site: 'worker_onerror',
       opt_audio_reencode: false,
       size_tier: '<10MB',
       worker_crash_reason: getWorkerCrashReasonForAnalytics(undefined),
@@ -335,6 +341,8 @@ describe('trackEvent', () => {
       bedrock_version: '1.21.50',
       error_category: 'WORKER_CRASH',
       error_message: 'Worker error without diagnostics',
+      error_name: 'WorkerError',
+      error_site: 'worker_onerror',
       opt_audio_reencode: false,
       size_tier: '<10MB',
       worker_file: 'converter.worker-abc.js',
@@ -465,5 +473,75 @@ describe('analyzeReportSafety', () => {
         outputPath: 'assets/minecraft/textures/block/water_still.png.mcmeta',
       }],
     }).hasAnimations).toBe(true);
+  });
+});
+
+describe('getErrorNameForAnalytics', () => {
+  it('returns NoErrorObject for a falsy throw', () => {
+    expect(getErrorNameForAnalytics(undefined)).toBe('NoErrorObject');
+    expect(getErrorNameForAnalytics(null)).toBe('NoErrorObject');
+    expect(getErrorNameForAnalytics('')).toBe('NoErrorObject');
+  });
+
+  it('allows built-in error class names only', () => {
+    expect(getErrorNameForAnalytics(new TypeError('secret.zip'))).toBe('TypeError');
+    expect(getErrorNameForAnalytics(new RangeError('Maximum call stack'))).toBe('RangeError');
+    expect(getErrorNameForAnalytics(new SyntaxError('bad json'))).toBe('SyntaxError');
+  });
+
+  it('rounds custom and arbitrary names to OtherError / UnknownError', () => {
+    class SecretPackError extends Error { override name = 'SecretPackError'; }
+    expect(getErrorNameForAnalytics(new SecretPackError('x'))).toBe('OtherError');
+    expect(getErrorNameForAnalytics(new Error('plain'))).toBe('UnknownError');
+    expect(getErrorNameForAnalytics('thrown string with /Users/alice/pack.zip')).toBe('UnknownError');
+    expect(getErrorNameForAnalytics({ name: 'TypeError: secret.zip' })).toBe('OtherError');
+  });
+
+  it('keeps only the allowlisted DOMException name', () => {
+    expect(getErrorNameForAnalytics(new DOMException('no space', 'QuotaExceededError')))
+      .toBe('DOMException:QuotaExceededError');
+    expect(getErrorNameForAnalytics(new DOMException('x', 'SecretCustomError')))
+      .toBe('DOMException:Other');
+  });
+
+  it('restores an allowlisted name carried across the worker boundary', () => {
+    const err = new Error('Maximum call stack size exceeded');
+    err.name = 'RangeError';
+    expect(getErrorNameForAnalytics(err)).toBe('RangeError');
+    const dom = new Error('quota');
+    dom.name = 'DOMException:QuotaExceededError';
+    expect(getErrorNameForAnalytics(dom)).toBe('DOMException:QuotaExceededError');
+    const forged = new Error('x');
+    forged.name = 'DOMException:../../secret';
+    expect(getErrorNameForAnalytics(forged)).toBe('OtherError');
+  });
+
+  it('labels a plain error with worker diagnostics as WorkerError', () => {
+    const err = new Error('Worker runtime error') as Error & { workerDiagnostics: object };
+    err.workerDiagnostics = { worker_crash_reason: 'WORKER_RUNTIME_ERROR' };
+    expect(getErrorNameForAnalytics(err)).toBe('WorkerError');
+  });
+});
+
+describe('getErrorSiteForAnalytics', () => {
+  it('prefers the recorded site, then the worker crash reason, then the fallback', () => {
+    const recorded = Object.assign(new Error('x'), { errorSiteForAnalytics: 'worker_catch' });
+    expect(getErrorSiteForAnalytics(recorded, 'convert_catch')).toBe('worker_catch');
+    const forged = Object.assign(new Error('x'), { errorSiteForAnalytics: '/Users/alice' });
+    expect(getErrorSiteForAnalytics(forged, 'convert_catch')).toBe('convert_catch');
+    const crashed = Object.assign(new Error('x'), {
+      workerDiagnostics: { worker_crash_reason: 'WORKER_RUNTIME_ERROR' },
+    });
+    expect(getErrorSiteForAnalytics(crashed, 'convert_catch')).toBe('worker_onerror');
+    expect(getErrorSiteForAnalytics(new Error('x'), 'convert_catch')).toBe('convert_catch');
+    expect(getErrorSiteForAnalytics(undefined, 'convert_catch')).toBe('convert_catch');
+  });
+
+  it('validates stored snapshot values against the allowlists', () => {
+    expect(isAnalyticsErrorName('TypeError')).toBe(true);
+    expect(isAnalyticsErrorName('DOMException:AbortError')).toBe(true);
+    expect(isAnalyticsErrorName('secret.zip')).toBe(false);
+    expect(isAnalyticsErrorSite('worker_catch')).toBe(true);
+    expect(isAnalyticsErrorSite('runtime_error')).toBe(false);
   });
 });

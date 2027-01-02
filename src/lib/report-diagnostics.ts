@@ -1,3 +1,4 @@
+import { isAnalyticsErrorName, isAnalyticsErrorSite, type AnalyticsErrorName, type AnalyticsErrorSite } from './analytics';
 import type { Translation } from './i18n/types';
 import type { ConversionOptions, ConversionResult, PackReport, WorkerCrashReason } from './pack/types';
 import { isReadFailure, PackReadError, readFailures, zipReadFailure, type ReadFailure } from './pack/read-failure';
@@ -119,6 +120,9 @@ export interface DiagnosticEvidence {
   observation?: ZeroConversionObservation;
   readFailure?: ReadFailure | 'file_unreadable' | 'file_read';
   workerFailure?: WorkerCrashReason;
+  // Allowlisted error class name / fixed site only (see analytics.ts).
+  errorName?: AnalyticsErrorName;
+  errorSite?: AnalyticsErrorSite;
 }
 
 export function observeReadFailure(error: unknown, step?: 'file' | 'zip' | 'pack'): DiagnosticEvidence['readFailure'] {
@@ -135,6 +139,10 @@ const workerErrors = {
 } as const;
 
 export function technicalFields(ctx: LastConversion): Record<string, string> {
+  // Re-validate at the report boundary: the snapshot may come from sessionStorage.
+  const nameFields: Record<string, string> = {};
+  if (isAnalyticsErrorName(ctx.errorName)) nameFields.error_name = ctx.errorName;
+  if (isAnalyticsErrorSite(ctx.errorSite)) nameFields.error_site = ctx.errorSite;
   if (ctx.stage === 'convert' && ctx.reason === 'zero_converted' && ctx.detail === 'zero_output') {
     if (ctx.zeroConversionReason === 'NO_CONVERTIBLE_ASSETS') {
       return { error_step: 'resource_selection', error_message: 'No convertible resource pack assets found' };
@@ -160,10 +168,10 @@ export function technicalFields(ctx: LastConversion): Record<string, string> {
 
   const issue = ctx.readFailure;
   if (ctx.stage !== 'complete' && ctx.detail === 'zip_parse') {
-    if (issue === 'file_read') return { error_step: 'file_read', error_message: 'unknown' };
+    if (issue === 'file_read') return { error_step: 'file_read', error_message: 'unknown', ...nameFields };
     if (issue === 'file_unreadable') return { error_step: 'file_read', error_message: 'Browser could not read the selected file' };
     if (isReadFailure(issue) && issue.startsWith('zip_')) return { error_step: 'zip_read', error_message: readFailures[issue] };
-    return { error_message: 'unknown' };
+    return { error_message: 'unknown', ...nameFields };
   }
   if (ctx.stage !== 'complete' && ctx.reason === 'invalid_pack' && ctx.detail === 'pack_validation' &&
       ctx.packValidationCode === 'INVALID_PACK' && isReadFailure(issue)) {
@@ -181,9 +189,9 @@ export function technicalFields(ctx: LastConversion): Record<string, string> {
   if (ctx.stage === 'convert' && (ctx.reason === 'worker_load' || ctx.reason === 'conversion_error')) {
     const code = ctx.workerFailure;
     if (typeof code === 'string' && Object.hasOwn(workerErrors, code)) {
-      return { error_step: 'worker', error_message: workerErrors[code] };
+      return { error_step: 'worker', error_message: workerErrors[code], ...nameFields };
     }
-    return { error_message: 'unknown' };
+    return { error_message: 'unknown', ...nameFields };
   }
   return {};
 }

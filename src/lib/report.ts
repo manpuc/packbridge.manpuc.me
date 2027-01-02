@@ -1,4 +1,4 @@
-import { getExtClass, getZeroConversionReasonForAnalytics, type PackLoadBand } from './analytics';
+import { getErrorNameForAnalytics, getExtClass, getZeroConversionReasonForAnalytics, isAnalyticsErrorName, isAnalyticsErrorSite, type PackLoadBand } from './analytics';
 import type { Language } from './i18n/config';
 import { APP_VERSION, getReportStrings } from './i18n/report';
 import type { ZeroConversionReason } from './pack/types';
@@ -357,6 +357,7 @@ export function capturePreflightRejection(
     stage: 'preview', packLoad, reason, detail, countBand,
     extClass: reason === 'unsupported_extension' ? getExtClass(file.name) : undefined,
     readFailure: observeReadFailure(failure, readStage),
+    ...(failure !== undefined ? { errorName: getErrorNameForAnalytics(failure), errorSite: 'preflight_rejection' as const } : {}),
     packValidationCode: readStage !== 'file' && (reason === 'invalid_pack' || reason === 'unsupported_version')
       ? getPackValidationCode(failure instanceof Error ? failure.message : failure) : undefined,
     countKind: countBand === 'unknown' ? 'unknown' : 'scanned',
@@ -464,6 +465,8 @@ export function isValidLastConversion(raw: unknown): raw is LastConversion {
       !['<=100', '101-500', '501-2000', '2001-25000', '>=25001', '>=30001', 'unknown'].includes(obj.countBand as string) ||
       !['scanned', 'target', 'unknown'].includes(obj.countKind as string)) return false;
   if (obj.packLoad !== undefined && !['large', 'standard', 'unknown'].includes(obj.packLoad as string)) return false;
+  if (obj.errorName !== undefined && !isAnalyticsErrorName(obj.errorName)) return false;
+  if (obj.errorSite !== undefined && !isAnalyticsErrorSite(obj.errorSite)) return false;
   return validVersionFields(obj);
 }
 

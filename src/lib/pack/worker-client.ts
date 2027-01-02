@@ -1,3 +1,4 @@
+import { isAnalyticsErrorName, type AnalyticsErrorSite } from '../analytics';
 import { isReadFailure, PackReadError } from './read-failure';
 import type {
   PackReport,
@@ -77,6 +78,7 @@ export interface WorkerErrorDiagnostics {
 export type WorkerConversionError = Error & {
   workerDiagnostics?: WorkerErrorDiagnostics;
   workerAttempt?: WorkerAttempt;
+  errorSiteForAnalytics?: AnalyticsErrorSite;
 };
 
 export interface WorkerRetryStartInfo {
@@ -152,12 +154,14 @@ export async function convertPackWithWorker(
     try {
       worker = new Worker(converterWorkerUrl, { type: 'module' });
     } catch (err) {
-      reject(attachWorkerAttempt(attachWorkerDiagnostics(err, {
+      const startupError = attachWorkerDiagnostics(err, {
         worker_crash_reason: 'WORKER_STARTUP_FAILED',
         worker_file: WORKER_FILE,
         worker_phase: 'startup',
         worker_attempt: attemptNumber,
-      }), attemptNumber));
+      });
+      startupError.errorSiteForAnalytics = 'worker_startup';
+      reject(attachWorkerAttempt(startupError, attemptNumber));
       return;
     }
 
@@ -187,12 +191,14 @@ export async function convertPackWithWorker(
         messagePosted = true;
         worker.postMessage({ fileBuffer, fileName: file.name, options }, [fileBuffer]);
       } catch (err) {
-        finishReject(attachWorkerDiagnostics(err, {
+        const postError = attachWorkerDiagnostics(err, {
           worker_crash_reason: 'WORKER_MESSAGE_ERROR',
           worker_file: WORKER_FILE,
           worker_phase: 'converting',
           worker_attempt: attemptNumber,
-        }));
+        });
+        postError.errorSiteForAnalytics = 'worker_post_message';
+        finishReject(postError);
       }
     };
 
@@ -218,9 +224,12 @@ export async function convertPackWithWorker(
         const blob = new Blob([data.buffer], { type: 'application/zip' });
         finishResolve({ blob, report: data.report, workerAttempt: attemptNumber, workerFile: WORKER_FILE });
       } else if (data.type === 'error') {
-        finishReject(isReadFailure(data.readFailure)
+        const workerError: WorkerConversionError = isReadFailure(data.readFailure)
           ? new PackReadError(data.error, data.readFailure)
-          : new Error(data.error));
+          : new Error(data.error);
+        if (isAnalyticsErrorName(data.errorName)) workerError.name = data.errorName;
+        workerError.errorSiteForAnalytics = 'worker_catch';
+        finishReject(workerError);
       }
     };
 
@@ -241,6 +250,7 @@ export async function convertPackWithWorker(
         worker_phase: currentPhase(),
         worker_attempt: attemptNumber,
       };
+      error.errorSiteForAnalytics = 'worker_onerror';
       finishReject(error);
     };
 
@@ -252,6 +262,7 @@ export async function convertPackWithWorker(
         worker_phase: currentPhase(),
         worker_attempt: attemptNumber,
       };
+      error.errorSiteForAnalytics = 'worker_onmessageerror';
       finishReject(error);
     };
 

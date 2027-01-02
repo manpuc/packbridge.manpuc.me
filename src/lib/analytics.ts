@@ -27,6 +27,83 @@ declare global {
  * 厳格なイベント定義（禁忌データを排除したホワイトリスト型）
  */
 export type PackLoadBand = 'standard' | 'large' | 'unknown';
+
+export type AnalyticsErrorName =
+  | 'TypeError' | 'RangeError' | 'ReferenceError' | 'SyntaxError' | 'URIError' | 'EvalError'
+  | `DOMException:${string}`
+  | 'ErrorEvent' | 'WorkerError' | 'UnknownError' | 'NoErrorObject' | 'OtherError';
+
+export type AnalyticsErrorSite =
+  | 'worker_catch' | 'worker_onerror' | 'worker_onmessageerror'
+  | 'worker_startup' | 'worker_post_message' | 'convert_catch' | 'zero_converted' | 'preflight_rejection';
+
+const ERROR_SITES: readonly AnalyticsErrorSite[] = [
+  'worker_catch', 'worker_onerror', 'worker_onmessageerror',
+  'worker_startup', 'worker_post_message', 'convert_catch', 'zero_converted', 'preflight_rejection',
+];
+
+const PLAIN_ERROR_NAMES = ['TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError'] as const;
+
+// DOMException names are a fixed WebIDL set; anything else is rounded to Other.
+const DOM_EXCEPTION_NAMES = [
+  'AbortError', 'ConstraintError', 'DataCloneError', 'DataError', 'EncodingError',
+  'InvalidAccessError', 'InvalidStateError', 'NotAllowedError', 'NotFoundError',
+  'NotReadableError', 'NotSupportedError', 'OperationError', 'QuotaExceededError',
+  'ReadOnlyError', 'SecurityError', 'TimeoutError', 'TransactionInactiveError',
+  'UnknownError', 'VersionError',
+] as const;
+
+export function isAnalyticsErrorName(value: unknown): value is AnalyticsErrorName {
+  if (typeof value !== 'string') return false;
+  if ((PLAIN_ERROR_NAMES as readonly string[]).includes(value)) return true;
+  if (['ErrorEvent', 'WorkerError', 'UnknownError', 'NoErrorObject', 'OtherError'].includes(value)) return true;
+  if (value.startsWith('DOMException:')) {
+    const name = value.slice('DOMException:'.length);
+    return name === 'Other' || (DOM_EXCEPTION_NAMES as readonly string[]).includes(name);
+  }
+  return false;
+}
+
+export function isAnalyticsErrorSite(value: unknown): value is AnalyticsErrorSite {
+  return typeof value === 'string' && (ERROR_SITES as readonly string[]).includes(value);
+}
+
+/**
+ * Allowlisted error class name only. A falsy throw becomes NoErrorObject so a
+ * swallowed exception is distinguishable from an unclassified one.
+ */
+export function getErrorNameForAnalytics(err: unknown): AnalyticsErrorName {
+  if (!err) return 'NoErrorObject';
+  if (typeof ErrorEvent !== 'undefined' && err instanceof ErrorEvent) return 'ErrorEvent';
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException) {
+    return `DOMException:${(DOM_EXCEPTION_NAMES as readonly string[]).includes(err.name) ? err.name : 'Other'}`;
+  }
+  const name = err instanceof Error ? err.name
+    : (typeof err === 'object' && 'name' in err && typeof (err as { name?: unknown }).name === 'string'
+      ? (err as { name: string }).name : undefined);
+  if (name && isAnalyticsErrorName(name)) return name;
+  if (name === 'Error' || name === undefined) {
+    return hasWorkerDiagnostics(err) ? 'WorkerError' : 'UnknownError';
+  }
+  return 'OtherError';
+}
+
+/**
+ * Fixed failure-site code. Prefers the site recorded where the error was
+ * caught; falls back to the worker crash reason, then the caller's site.
+ */
+export function getErrorSiteForAnalytics(err: unknown, fallback: AnalyticsErrorSite): AnalyticsErrorSite {
+  if (err && typeof err === 'object' && 'errorSiteForAnalytics' in err) {
+    const site = (err as { errorSiteForAnalytics?: unknown }).errorSiteForAnalytics;
+    if (isAnalyticsErrorSite(site)) return site;
+  }
+  switch (getWorkerDiagnosticsCrashReason(err)) {
+    case 'WORKER_RUNTIME_ERROR': return 'worker_onerror';
+    case 'WORKER_MESSAGE_ERROR': return 'worker_onmessageerror';
+    case 'WORKER_STARTUP_FAILED': return 'worker_startup';
+    default: return fallback;
+  }
+}
 export type AnalyticsEventMap = {
   file_selected: {
     format: 'zip' | 'mcpack';
@@ -78,6 +155,10 @@ export type AnalyticsEventMap = {
     source_bedrock_version?: string;
     error_category: 'INVALID_ARCHIVE' | 'INVALID_PACK' | 'OUT_OF_MEMORY' | 'WORKER_CRASH' | 'FFMPEG_ERROR' | 'ZERO_CONVERTED' | 'UNKNOWN';
     error_message: string;
+    // Allowlisted error class name and fixed failure site only. Never a
+    // free-form message, filename, path, URL, or stack trace.
+    error_name: AnalyticsErrorName;
+    error_site: AnalyticsErrorSite;
     opt_audio_reencode: boolean;
     size_tier: '<10MB' | '10-50MB' | '50-100MB' | '>100MB';
     zero_converted_reason?: ZeroConversionReason;
