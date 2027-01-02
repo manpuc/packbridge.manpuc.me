@@ -1,3 +1,4 @@
+import { getErrorNameForAnalytics } from '../analytics';
 import { PackReadError } from './read-failure';
 import type { ConversionOptions } from './types';
 import { convertBuffer } from './convert-core';
@@ -29,6 +30,9 @@ self.onmessage = async (e: MessageEvent<{ fileBuffer: ArrayBuffer; fileName: str
     postMessage({
       type: 'error',
       ...(err instanceof PackReadError && err.readFailure && { readFailure: err.readFailure }),
+      // Allowlisted class name only; the original name used to be dropped here,
+      // which is why runtime_error reports arrived as error_message: unknown.
+      errorName: getErrorNameForAnalytics(err),
       error: err instanceof Error ? err.message : 'Unknown worker error'
     });
   }
